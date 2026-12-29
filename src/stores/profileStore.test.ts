@@ -99,13 +99,31 @@ describe("profileStore public surface and projections", () => {
         const { store } = await seed();
         expect(store.session.activeProfile).toBe("main");
         expect(store.session.currentPageId).toBe("0");
+        expect(Object.isFrozen(store.editor)).toBe(true);
         expect(Object.isFrozen(store.editor.page)).toBe(true);
         expect(Object.isFrozen(store.editor.page.buttons)).toBe(true);
+        expect(Object.isFrozen(store.editor.board)).toBe(true);
         expect(store.editor.board).toHaveLength(15);
+        expect(Object.isFrozen(store.editor.board[0])).toBe(true);
+        expect(Object.isFrozen(store.editor.selection)).toBe(true);
+        expect(Object.isFrozen(store.editor.selection.keys)).toBe(true);
+        expect(Object.isFrozen(store.editor.selection.pasteConflicts)).toBe(true);
+        expect(Object.isFrozen(store.editor.selected)).toBe(true);
+        expect(Object.isFrozen(store.editor.selected.steps)).toBe(true);
+        expect(Object.isFrozen(store.editor.history)).toBe(true);
+        expect(Object.isFrozen(store.editor.save)).toBe(true);
         expect(store.editor.board[0]?.occupied).toBe(false);
         expect(store.editor.save.state).toBe("saved");
 
+        expect(Object.isFrozen(store.session)).toBe(true);
         expect(Object.isFrozen(store.session.profiles)).toBe(true);
+        expect(Object.isFrozen(store.session.profiles[0])).toBe(true);
+        expect(Object.isFrozen(store.session.pages[0])).toBe(true);
+        expect(Object.isFrozen(store.editor.thumbnails)).toBe(true);
+        const thumbnail = store.editor.thumbnails["0"];
+        expect(thumbnail).toBeDefined();
+        expect(Object.isFrozen(thumbnail)).toBe(true);
+        expect(Object.isFrozen(thumbnail?.cells)).toBe(true);
         const profiles = store.session.profiles as ProfileMeta[];
         expect(() => profiles.push({ name: "mutated", isDefault: false })).toThrow();
     });
@@ -254,7 +272,7 @@ describe("profileStore session lifecycle", () => {
         expect(store.editor.page.buttons["0"]?.label).toBe("Main zero");
     });
 
-    it("flushes pending edits before switching pages", async () => {
+    it("switches pages after the document flushes pending edits (session integration)", async () => {
         vi.useFakeTimers();
         const { store } = await seed();
         store.intents.selectKey("0");
@@ -265,7 +283,7 @@ describe("profileStore session lifecycle", () => {
         expect(store.session.currentPageId).toBe("1");
     });
 
-    it("keeps a deferred invalid page in memory and restores it on return", async () => {
+    it("routes a deferred invalid page through the session (integration)", async () => {
         vi.useFakeTimers();
         const { store } = await seed({
             files: {
@@ -470,7 +488,7 @@ describe("profileStore session lifecycle", () => {
         expect(store.session.defaultProfile).toBe("Gaming Room");
     });
 
-    it("flushes pending edits before a profile delete and writes nothing afterwards", async () => {
+    it("settles profile writes before delete and clears the active profile afterwards (integration)", async () => {
         vi.useFakeTimers();
         const { store } = await seed({
             profiles: [
@@ -572,6 +590,26 @@ describe("profileStore session lifecycle", () => {
         expect(useAppStore().toasts).toContainEqual(
             expect.objectContaining({ level: "error", message: "still down" }),
         );
+    });
+
+    it("clears the selection on external reload only when a change proposal existed", async () => {
+        const { store } = await seed();
+        store.intents.selectKey("0");
+        await store.intents.reloadExternalPage();
+        expect(store.editor.selection.keys).toEqual(["0"]);
+
+        mocks.listPages.mockResolvedValue({
+            ok: true,
+            data: [
+                { id: "0", mtimeMs: 99000 },
+                { id: "1", mtimeMs: 2000 },
+            ],
+        });
+        await store.intents.checkExternalChanges();
+        expect(store.editor.save.externalChange).not.toBeNull();
+        await store.intents.reloadExternalPage();
+        expect(store.editor.selection.keys).toEqual([]);
+        expect(store.editor.save.externalChange).toBeNull();
     });
 
     it("exports a profile and reports the saved path", async () => {
@@ -750,7 +788,7 @@ describe("profileStore selection and editor intents", () => {
         expect(store.editor.selected.steps).toEqual(["PAGE:2", "PAGE:3", "PAGE:5"]);
     });
 
-    it("reports an error toast with retry when saving fails", async () => {
+    it("turns a document save error into the retry toast (integration)", async () => {
         vi.useFakeTimers();
         const { store } = await seed();
         mocks.savePage.mockResolvedValueOnce({ ok: false, error: "disk full" });

@@ -83,18 +83,20 @@ export const useProfileStore = defineStore("profile", () => {
         return document.projection();
     });
 
-    const session = computed<SessionProjection>(() => ({
-        profiles: Object.freeze(profiles.value.map((item) => ({ ...item }))),
-        activeProfile: activeProfile.value,
-        pages: Object.freeze(pages.value.map((item) => ({ ...item }))),
-        currentPageId: currentPageId.value,
-        defaultProfile: defaultProfile.value,
-        initializing: initializing.value,
-        pageLoading: pageLoading.value,
-        loadError: loadError.value,
-        hasProfile: hasProfile.value,
-        hasPage: hasPage.value,
-    }));
+    const session = computed<SessionProjection>(() =>
+        Object.freeze({
+            profiles: Object.freeze(profiles.value.map((item) => Object.freeze({ ...item }))),
+            activeProfile: activeProfile.value,
+            pages: Object.freeze(pages.value.map((item) => Object.freeze({ ...item }))),
+            currentPageId: currentPageId.value,
+            defaultProfile: defaultProfile.value,
+            initializing: initializing.value,
+            pageLoading: pageLoading.value,
+            loadError: loadError.value,
+            hasProfile: hasProfile.value,
+            hasPage: hasPage.value,
+        }),
+    );
 
     const editor = computed<EditorProjection>(() => {
         const doc = documentProjection.value;
@@ -113,19 +115,19 @@ export const useProfileStore = defineStore("profile", () => {
         const board: KeyView[] = Array.from({ length: BOARD_SIZE }, (_, index) => {
             const key = String(index);
             const button = page.buttons[key];
-            return {
+            return Object.freeze({
                 index,
                 key,
                 button,
                 occupied: isKeyOccupied(page, key),
                 selected: keys.includes(key),
                 multiSelected: keys.length > 1 && keys.includes(key),
-            };
+            });
         });
-        return {
+        return Object.freeze({
             page,
             board: Object.freeze(board),
-            selection: {
+            selection: Object.freeze({
                 keys: Object.freeze([...keys]),
                 key: selectedKey,
                 count: keys.length,
@@ -134,24 +136,24 @@ export const useProfileStore = defineStore("profile", () => {
                 canPaste,
                 canDuplicate: canCopy,
                 pasteConflicts: Object.freeze(conflicts),
-            },
-            selected: {
+            }),
+            selected: Object.freeze({
                 key: selectedKey,
                 button: selectedButton,
-                steps: selectedButton?.click ?? [],
-            },
-            history: {
+                steps: Object.freeze([...(selectedButton?.click ?? [])]),
+            }),
+            history: Object.freeze({
                 canUndo: doc.canUndo,
                 canRedo: doc.canRedo,
-            },
-            save: {
+            }),
+            save: Object.freeze({
                 state: doc.saveState,
                 dirty: doc.dirty,
                 invalidStepCount: doc.invalidStepCount,
                 externalChange: doc.externalChange,
-            },
+            }),
             thumbnails: doc.thumbnails,
-        };
+        });
     });
 
     // -----------------------------------------------------------------------
@@ -495,7 +497,9 @@ export const useProfileStore = defineStore("profile", () => {
             }
             return;
         }
-        selectedKeys.value = [];
+        if (result.reloaded === true) {
+            selectedKeys.value = [];
+        }
     }
 
     function keepLocalPage(): void {

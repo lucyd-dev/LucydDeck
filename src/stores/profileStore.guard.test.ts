@@ -40,6 +40,8 @@ describe("profile surface guard", () => {
         ...filesUnder("src/views"),
         ...filesUnder("src/components"),
         ...filesUnder("src/stores"),
+        "src/router.test.ts",
+        "src/navigation.test.ts",
     ].filter((file) => file.endsWith(".test.ts"));
 
     it("keeps views free of raw page/store mutations", () => {
