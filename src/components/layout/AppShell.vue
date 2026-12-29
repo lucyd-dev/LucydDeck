@@ -49,7 +49,7 @@ function onMediaChange(event: MediaQueryListEvent | MediaQueryList): void {
 }
 
 function onWindowFocus(): void {
-    void profile.checkExternalChanges();
+    void profile.intents.checkExternalChanges();
 }
 
 function runToastAction(toast: ToastModel): void {
@@ -58,7 +58,7 @@ function runToastAction(toast: ToastModel): void {
 }
 
 onMounted(() => {
-    void profile.initProfiles();
+    void profile.intents.init();
     void usb.refreshStatus();
     void firmware.checkForUpdate({ silent: true });
     media = window.matchMedia(NARROW_QUERY);

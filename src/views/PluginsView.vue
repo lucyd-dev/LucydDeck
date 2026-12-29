@@ -185,7 +185,7 @@ async function startRemove(plugin: PluginMeta): Promise<void> {
         removeNotes.value = referenceNotes(
             { kind: "plugin", handle: plugin.handle },
             scan.data,
-            profile.activeProfile,
+            profile.session.activeProfile,
         );
     }
 }

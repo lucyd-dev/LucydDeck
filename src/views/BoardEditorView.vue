@@ -26,7 +26,6 @@ import {
     shortcutLabel,
     type EditorShortcut,
 } from "@/editor/editorShortcuts";
-import { isKeyOccupied } from "@/editor/pageOperations";
 import { useConfirmStore } from "@/stores/confirmStore";
 import { useProfileStore } from "@/stores/profileStore";
 import { useUsbStore } from "@/stores/usbStore";
@@ -52,19 +51,19 @@ const moveDialogOpen = ref(false);
 function runShortcut(shortcut: EditorShortcut): void {
     switch (shortcut) {
         case "undo":
-            profile.undo();
+            profile.intents.undo();
             break;
         case "redo":
-            profile.redo();
+            profile.intents.redo();
             break;
         case "copy":
-            profile.copySelectedKeys();
+            profile.intents.copySelection();
             break;
         case "paste":
             void pasteFromEditor();
             break;
         case "duplicate":
-            profile.duplicateSelectedKeys();
+            profile.intents.duplicateSelection();
             break;
     }
 }
@@ -95,7 +94,7 @@ async function createFirstProfile(): Promise<void> {
     }
     creatingProfile.value = true;
     try {
-        await profile.createProfile(name);
+        await profile.intents.createProfile(name);
     } finally {
         creatingProfile.value = false;
     }
@@ -107,33 +106,33 @@ async function createFirstPage(): Promise<void> {
     }
     creatingPage.value = true;
     try {
-        await profile.createPage();
+        await profile.intents.createPage();
     } finally {
         creatingPage.value = false;
     }
 }
 
 function retryInit(): void {
-    void profile.initProfiles();
+    void profile.intents.init();
 }
 
 function retrySave(): void {
-    void profile.saveNow();
+    void profile.intents.saveNow();
 }
 
-const canEditPage = computed(() => profile.hasPage && !profile.initializing);
-const canMoveSelectedKey = computed(
-    () =>
-        canEditPage.value &&
-        profile.selectedKey !== null &&
-        isKeyOccupied(profile.currentPage, profile.selectedKey),
-);
+const canEditPage = computed(() => profile.session.hasPage && !profile.session.initializing);
+const canMoveSelectedKey = computed(() => {
+    const key = profile.editor.selection.key;
+    return (
+        canEditPage.value && key !== null && profile.editor.board[Number(key)]?.occupied === true
+    );
+});
 
 async function pasteFromEditor(): Promise<void> {
-    if (!canEditPage.value || !profile.canPaste) {
+    if (!canEditPage.value || !profile.editor.selection.canPaste) {
         return;
     }
-    const conflicts = profile.pasteConflicts();
+    const conflicts = profile.editor.selection.pasteConflicts;
     if (conflicts.length > 0) {
         const names = conflicts.map((key) => `Key ${Number(key) + 1}`).join(", ");
         const confirmed = await confirm.ask({
@@ -145,32 +144,32 @@ async function pasteFromEditor(): Promise<void> {
         if (!confirmed) {
             return;
         }
-        profile.pasteClipboard(true);
+        profile.intents.pasteSelection(true);
         return;
     }
-    profile.pasteClipboard();
+    profile.intents.pasteSelection();
 }
 
 function confirmMove(to: string, swap: boolean): void {
-    const from = profile.selectedKey;
+    const from = profile.editor.selection.key;
     moveDialogOpen.value = false;
     if (from === null) {
         return;
     }
-    profile.moveKey(from, to, swap);
+    profile.intents.moveKey(from, to, swap);
 }
 </script>
 
 <template>
     <section class="view view--board">
-        <div v-if="!profile.initializing" class="editor-chrome">
+        <div v-if="!profile.session.initializing" class="editor-chrome">
             <div class="editor-chrome__actions" role="toolbar" aria-label="Page actions">
                 <Button
                     size="sm"
                     variant="ghost"
                     :title="`Undo (${labels.undo})`"
-                    :disabled="!canEditPage || !profile.canUndo"
-                    @click="profile.undo()"
+                    :disabled="!canEditPage || !profile.editor.history.canUndo"
+                    @click="profile.intents.undo()"
                 >
                     <Undo2 :size="14" />
                     <span>Undo</span>
@@ -179,8 +178,8 @@ function confirmMove(to: string, swap: boolean): void {
                     size="sm"
                     variant="ghost"
                     :title="`Redo (${labels.redo})`"
-                    :disabled="!canEditPage || !profile.canRedo"
-                    @click="profile.redo()"
+                    :disabled="!canEditPage || !profile.editor.history.canRedo"
+                    @click="profile.intents.redo()"
                 >
                     <Redo2 :size="14" />
                     <span>Redo</span>
@@ -190,8 +189,8 @@ function confirmMove(to: string, swap: boolean): void {
                     size="sm"
                     variant="ghost"
                     :title="`Copy (${labels.copy})`"
-                    :disabled="!canEditPage || !profile.canCopy"
-                    @click="profile.copySelectedKeys()"
+                    :disabled="!canEditPage || !profile.editor.selection.canCopy"
+                    @click="profile.intents.copySelection()"
                 >
                     <Copy :size="14" />
                     <span>Copy</span>
@@ -200,7 +199,7 @@ function confirmMove(to: string, swap: boolean): void {
                     size="sm"
                     variant="ghost"
                     :title="`Paste (${labels.paste})`"
-                    :disabled="!canEditPage || !profile.canPaste"
+                    :disabled="!canEditPage || !profile.editor.selection.canPaste"
                     @click="pasteFromEditor"
                 >
                     <ClipboardPaste :size="14" />
@@ -210,8 +209,8 @@ function confirmMove(to: string, swap: boolean): void {
                     size="sm"
                     variant="ghost"
                     :title="`Duplicate (${labels.duplicate})`"
-                    :disabled="!canEditPage || !profile.canDuplicate"
-                    @click="profile.duplicateSelectedKeys()"
+                    :disabled="!canEditPage || !profile.editor.selection.canDuplicate"
+                    @click="profile.intents.duplicateSelection()"
                 >
                     <CopyPlus :size="14" />
                     <span>Duplicate</span>
@@ -229,26 +228,26 @@ function confirmMove(to: string, swap: boolean): void {
                 </Button>
             </div>
             <SaveIndicator
-                v-if="profile.hasPage"
-                :save-state="profile.saveState"
-                :invalid-step-count="profile.invalidStepCount"
+                v-if="profile.session.hasPage"
+                :save-state="profile.editor.save.state"
+                :invalid-step-count="profile.editor.save.invalidStepCount"
                 @retry="retrySave"
             />
         </div>
 
-        <LoadingState v-if="profile.initializing" label="Loading your library…" />
+        <LoadingState v-if="profile.session.initializing" label="Loading your library…" />
 
         <EmptyState
-            v-else-if="profile.loadError"
+            v-else-if="profile.session.loadError"
             tone="error"
             :icon="AlertTriangle"
             title="Could not load your library"
-            :description="profile.loadError"
+            :description="profile.session.loadError"
         >
             <Button variant="primary" @click="retryInit">Try again</Button>
         </EmptyState>
 
-        <div v-else-if="!profile.hasProfile" class="card start-panel">
+        <div v-else-if="!profile.session.hasProfile" class="card start-panel">
             <div class="start-panel__intro">
                 <span class="start-panel__mark" aria-hidden="true"><LayoutGrid :size="20" /></span>
                 <div>
@@ -316,13 +315,13 @@ function confirmMove(to: string, swap: boolean): void {
         </div>
 
         <LoadingState
-            v-else-if="profile.pageLoading && !profile.hasPage"
+            v-else-if="profile.session.pageLoading && !profile.session.hasPage"
             label="Loading page…"
             compact
         />
 
         <EmptyState
-            v-else-if="!profile.hasPage"
+            v-else-if="!profile.session.hasPage"
             :icon="FilePlus2"
             title="No pages yet"
             description="Create a page to start placing keys, icons and actions on your deck."
@@ -336,8 +335,8 @@ function confirmMove(to: string, swap: boolean): void {
         <BoardCanvas v-else />
 
         <MoveKeyDialog
-            v-if="moveDialogOpen && profile.selectedKey !== null"
-            :from="profile.selectedKey"
+            v-if="moveDialogOpen && profile.editor.selection.key !== null"
+            :from="profile.editor.selection.key"
             @confirm="confirmMove"
             @close="moveDialogOpen = false"
         />

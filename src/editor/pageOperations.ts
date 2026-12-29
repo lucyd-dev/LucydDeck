@@ -15,7 +15,7 @@ import {
 } from "@shared/schema";
 import { iconBaseName } from "@shared/icons";
 import type { ButtonConfig, PageConfig } from "@shared/types";
-import { clonePageConfig } from "./pageDocument";
+import { clonePageConfig } from "./clonePage";
 
 export interface ClipboardCell {
     /** Row offset from the top-left copied key. */

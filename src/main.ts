@@ -14,7 +14,7 @@ async function bootstrap(): Promise<void> {
 
     // The main process calls this on quit so a write inside the 400 ms
     // debounce window still reaches disk.
-    window.lucydEditorFlush = () => useProfileStore(pinia).flushPending();
+    window.lucydEditorFlush = () => useProfileStore(pinia).intents.flushPending();
 
     // The picker asks the store, so one list backs the Plugins view, the
     // sidebar count and the inspector's plugin rows.

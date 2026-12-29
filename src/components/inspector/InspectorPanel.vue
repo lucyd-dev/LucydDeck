@@ -59,7 +59,7 @@ const previewDataUrl = ref<string | null>(null);
 const previewResolved = ref(false);
 const listScroll = ref<HTMLElement | null>(null);
 
-const steps = computed(() => profile.selectedButton?.click ?? []);
+const steps = computed(() => profile.editor.selected.button?.click ?? []);
 const describedSteps = computed<StepDescription[]>(() => steps.value.map(describeStep));
 
 /** Advisory lines for `CMD:` steps no enabled plugin can serve. */
@@ -79,7 +79,7 @@ const stepAdvisories = computed<Array<string | null>>(() =>
         );
     }),
 );
-const currentImageName = computed(() => profile.selectedButton?.imageName ?? "");
+const currentImageName = computed(() => profile.editor.selected.button?.imageName ?? "");
 const missingIcon = computed(
     () => currentImageName.value !== "" && previewResolved.value && previewDataUrl.value === null,
 );
@@ -90,28 +90,28 @@ const backgroundColor = computed(() => {
     // Re-read after a theme switch so the native picker and swatch agree.
     void settings.theme;
     void settings.accent;
-    return profile.selectedButton?.backgroundColor ?? fallbackBackground();
+    return profile.editor.selected.button?.backgroundColor ?? fallbackBackground();
 });
 
 const bulkColor = computed(() => {
     void settings.theme;
     void settings.accent;
-    const first = profile.selectedKeys[0];
+    const first = profile.editor.selection.keys[0];
     if (first === undefined) {
         return fallbackBackground();
     }
-    return profile.currentPage.buttons[first]?.backgroundColor ?? fallbackBackground();
+    return profile.editor.page.buttons[first]?.backgroundColor ?? fallbackBackground();
 });
 
 const bulkHasColor = computed(() =>
-    profile.selectedKeys.some(
-        (key) => profile.currentPage.buttons[key]?.backgroundColor !== undefined,
+    profile.editor.selection.keys.some(
+        (key) => profile.editor.page.buttons[key]?.backgroundColor !== undefined,
     ),
 );
 
 const bulkStepCount = computed(() =>
-    profile.selectedKeys.reduce(
-        (total, key) => total + (profile.currentPage.buttons[key]?.click.length ?? 0),
+    profile.editor.selection.keys.reduce(
+        (total, key) => total + (profile.editor.page.buttons[key]?.click.length ?? 0),
         0,
     ),
 );
@@ -132,7 +132,7 @@ const displayVersion = computed(() => (settings.version === "" ? "dev" : `v${set
 watch(
     () =>
         [
-            profile.selectedButton?.imageName,
+            profile.editor.selected.button?.imageName,
             currentImageName.value === "" ? null : icons.previews[currentImageName.value],
         ] as const,
     async ([name]) => {
@@ -143,7 +143,7 @@ watch(
             return;
         }
         const dataUrl = await icons.ensurePreview(name);
-        if (profile.selectedButton?.imageName === name) {
+        if (profile.editor.selected.button?.imageName === name) {
             previewDataUrl.value = dataUrl;
             previewResolved.value = true;
         }
@@ -152,7 +152,12 @@ watch(
 );
 
 watch(
-    () => [profile.activeProfile, profile.currentPageId, profile.selectedKey] as const,
+    () =>
+        [
+            profile.session.activeProfile,
+            profile.session.currentPageId,
+            profile.editor.selection.key,
+        ] as const,
     () => {
         openStep.value = null;
         appendAfter.value = false;
@@ -188,33 +193,33 @@ watch(
 );
 
 function onLabelInput(event: Event): void {
-    profile.setLabel((event.target as HTMLInputElement).value);
+    profile.intents.setLabel((event.target as HTMLInputElement).value);
 }
 
 function onColorInput(event: Event): void {
-    profile.setBackgroundColor((event.target as HTMLInputElement).value);
+    profile.intents.setBackgroundColor((event.target as HTMLInputElement).value);
 }
 
 function onBulkColorInput(event: Event): void {
-    profile.setSelectedBackgroundColor((event.target as HTMLInputElement).value);
+    profile.intents.setBackgroundColor((event.target as HTMLInputElement).value);
 }
 
 function selectIcon(name: string): void {
-    profile.setImageName(name);
+    profile.intents.setImageName(name);
     if (name !== "") {
         icons.markRecent(name);
     }
 }
 
 function selectBulkIcon(name: string): void {
-    profile.setSelectedImageName(name);
+    profile.intents.setImageName(name);
     if (name !== "") {
         icons.markRecent(name);
     }
 }
 
 function onGallerySelect(name: string): void {
-    if (profile.isMultiSelect) {
+    if (profile.editor.selection.isMulti) {
         selectBulkIcon(name);
     } else {
         selectIcon(name);
@@ -223,7 +228,7 @@ function onGallerySelect(name: string): void {
 }
 
 function onImported(name: string): void {
-    if (profile.isMultiSelect) {
+    if (profile.editor.selection.isMulti) {
         selectBulkIcon(name);
     } else {
         selectIcon(name);
@@ -244,11 +249,7 @@ function openGallery(trigger: HTMLElement | null = null): void {
 }
 
 function clearKeys(): void {
-    if (profile.isMultiSelect) {
-        profile.clearSelectedKeys();
-    } else {
-        profile.clearButton();
-    }
+    profile.intents.clearKeys();
     openStep.value = null;
 }
 
@@ -264,7 +265,7 @@ function cancelAppend(): void {
 
 function addStep(action: string): void {
     const append = appendAfter.value || steps.value.length > 1;
-    profile.addAction(action, append ? "append" : "replace");
+    profile.intents.addStep(action, append ? "append" : "replace");
     appendAfter.value = false;
     openStep.value = null;
     void nextTick(() => {
@@ -279,12 +280,12 @@ function toggleStep(index: number): void {
 }
 
 function updateStep(index: number, raw: string): void {
-    profile.updateAction(index, raw);
+    profile.intents.updateStep(index, raw);
 }
 
 function removeStep(index: number): void {
     const wasOpen = openStep.value;
-    profile.removeAction(index);
+    profile.intents.removeStep(index);
     if (wasOpen === index) {
         openStep.value = null;
     } else if (wasOpen !== null && wasOpen > index) {
@@ -297,7 +298,7 @@ function moveStep(index: number, delta: -1 | 1): void {
     if (target < 0 || target >= steps.value.length) {
         return;
     }
-    profile.moveAction(index, delta);
+    profile.intents.moveStep(index, target);
     if (openStep.value === index) {
         openStep.value = target;
     } else if (openStep.value === target) {
@@ -329,7 +330,7 @@ function onDrop(index: number): void {
     if (from === null || from === index) {
         return;
     }
-    profile.moveActionTo(from, index);
+    profile.intents.moveStep(from, index);
     openStep.value = index;
 }
 
@@ -341,30 +342,35 @@ function onDragEnd(): void {
 
 <template>
     <div class="inspector-panel">
-        <div v-if="profile.externalChange" class="panel-banner" role="status">
+        <div v-if="profile.editor.save.externalChange" class="panel-banner" role="status">
             <AlertTriangle :size="13" />
             <span class="panel-banner__text">This page was changed outside the app.</span>
             <button
                 class="panel-banner__action"
                 type="button"
-                @click="profile.reloadExternalPage()"
+                @click="profile.intents.reloadExternalPage()"
             >
                 Reload
             </button>
             <button
                 class="panel-banner__action panel-banner__action--primary"
                 type="button"
-                @click="profile.keepLocalPage()"
+                @click="profile.intents.keepLocalPage()"
             >
                 Keep my changes
             </button>
         </div>
 
-        <div v-if="profile.hasPage && profile.isMultiSelect" class="inspector-panel__body">
+        <div
+            v-if="profile.session.hasPage && profile.editor.selection.isMulti"
+            class="inspector-panel__body"
+        >
             <header class="key-head key-head--bulk">
                 <div class="key-head__body">
                     <div class="key-head__title-row">
-                        <h3 class="bulk__title">{{ profile.selectedCount }} keys selected</h3>
+                        <h3 class="bulk__title">
+                            {{ profile.editor.selection.count }} keys selected
+                        </h3>
                         <Button variant="danger" size="sm" @click="clearKeys">
                             <Trash2 :size="12" />
                             <span>Clear</span>
@@ -399,7 +405,7 @@ function onDragEnd(): void {
                                 title="Clear background color for selected keys"
                                 aria-label="Clear background color for selected keys"
                                 :disabled="!bulkHasColor"
-                                @click="profile.setSelectedBackgroundColor('')"
+                                @click="profile.intents.setBackgroundColor('')"
                             >
                                 <X :size="11" />
                             </button>
@@ -434,7 +440,7 @@ function onDragEnd(): void {
         </div>
 
         <div
-            v-else-if="profile.hasPage && profile.selectedKey !== null"
+            v-else-if="profile.session.hasPage && profile.editor.selection.key !== null"
             class="inspector-panel__body"
         >
             <header class="key-head">
@@ -477,7 +483,7 @@ function onDragEnd(): void {
                         <input
                             class="key-head__title"
                             type="text"
-                            :value="profile.selectedButton?.label ?? ''"
+                            :value="profile.editor.selected.button?.label ?? ''"
                             placeholder="Unnamed key"
                             aria-label="Key label"
                             @input="onLabelInput"
@@ -518,8 +524,8 @@ function onDragEnd(): void {
                                 type="button"
                                 title="Clear background color"
                                 aria-label="Clear background color"
-                                :disabled="!profile.selectedButton?.backgroundColor"
-                                @click="profile.setBackgroundColor('')"
+                                :disabled="!profile.editor.selected.button?.backgroundColor"
+                                @click="profile.intents.setBackgroundColor('')"
                             >
                                 <X :size="11" />
                             </button>
@@ -754,7 +760,7 @@ function onDragEnd(): void {
                 :registrations="pluginRegistrations"
                 :submit-label="submitLabel"
                 :append-after="appendLabel"
-                :reset-key="profile.selectedKey"
+                :reset-key="profile.editor.selection.key"
                 @add="addStep"
                 @cancel-append="cancelAppend"
             />
@@ -762,8 +768,8 @@ function onDragEnd(): void {
 
         <div v-else class="inspector-panel__empty">
             <LayoutGrid :size="22" />
-            <p v-if="!profile.hasProfile">Select a profile to start editing.</p>
-            <p v-else-if="!profile.hasPage">This profile has no pages yet.</p>
+            <p v-if="!profile.session.hasProfile">Select a profile to start editing.</p>
+            <p v-else-if="!profile.session.hasPage">This profile has no pages yet.</p>
             <p v-else>Select a key on the deck to edit its label, appearance and actions.</p>
         </div>
 
@@ -773,10 +779,10 @@ function onDragEnd(): void {
                 <span>LucydDeck {{ displayVersion }}</span>
             </span>
             <SaveIndicator
-                v-if="profile.hasPage"
+                v-if="profile.session.hasPage"
                 class="panel-foot__status"
-                :save-state="profile.saveState"
-                :invalid-step-count="profile.invalidStepCount"
+                :save-state="profile.editor.save.state"
+                :invalid-step-count="profile.editor.save.invalidStepCount"
                 :retryable="false"
             />
         </footer>
@@ -784,7 +790,7 @@ function onDragEnd(): void {
         <IconGallery
             v-if="galleryOpen"
             :return-focus="galleryReturnFocus"
-            :selected="profile.isMultiSelect ? '' : currentImageName"
+            :selected="profile.editor.selection.isMulti ? '' : currentImageName"
             @select="onGallerySelect"
             @import="openImport"
             @close="galleryOpen = false"
