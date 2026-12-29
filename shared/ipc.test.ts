@@ -49,6 +49,7 @@ describe("shared/ipc contract", () => {
         expect(channels.icons.preview).toBe("icons:preview");
         expect(channels.sync.reconcile).toBe("sync:reconcile");
         expect(channels.sync.execute).toBe("sync:execute");
+        expect(channels.deck.snapshot).toBe("deck:snapshot");
     });
 
     it("exposes settings and the device-delete channels", () => {
@@ -67,6 +68,14 @@ describe("shared/ipc contract", () => {
 
     it("has no deck-only profile delete channel", () => {
         expect(listChannels()).not.toContain("usb:deleteProfile");
+    });
+
+    it("has no raw deck-read channels beside deck:snapshot", () => {
+        const names = listChannels();
+        expect(names).toContain("deck:snapshot");
+        expect(names).not.toContain("usb:deviceInfo");
+        expect(names).not.toContain("usb:listImages");
+        expect(names).not.toContain("usb:listProfiles");
     });
 
     it("exposes the firmware channels and keeps updater reserved", () => {

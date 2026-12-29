@@ -52,9 +52,6 @@ export const usbClient = {
     status: () => invoke(channels.usb.status, undefined),
     connect: () => invoke(channels.usb.connect, undefined),
     disconnect: () => invoke(channels.usb.disconnect, undefined),
-    deviceInfo: () => invoke(channels.usb.deviceInfo, undefined),
-    listImages: () => invoke(channels.usb.listImages, undefined),
-    listProfiles: () => invoke(channels.usb.listProfiles, undefined),
     createProfile: (name: string) => invoke(channels.usb.createProfile, { name }),
     renameProfile: (oldName: string, newName: string) =>
         invoke(channels.usb.renameProfile, { oldName, newName }),
@@ -94,6 +91,11 @@ export const syncClient = {
             plan,
             ...(options.allowRemovals === true ? { allowRemovals: true } : {}),
         }),
+};
+
+/** One pull of everything the Device view knows about the deck and library. */
+export const deckClient = {
+    snapshot: () => invoke(channels.deck.snapshot, undefined),
 };
 
 export const pluginsClient = {

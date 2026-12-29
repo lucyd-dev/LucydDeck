@@ -14,7 +14,7 @@ function profile(
                 hash: page.hash as never,
             };
             return page.id === undefined
-                ? (entry as DeviceProfileEntry["pages"][number])
+                ? (entry as unknown as DeviceProfileEntry["pages"][number])
                 : ({ id: page.id, ...entry } as DeviceProfileEntry["pages"][number]);
         }),
     };
@@ -39,7 +39,13 @@ describe("normalizeDeckInventory", () => {
         expect(result.warnings).toEqual([]);
         expect(result.inventory).toEqual({
             profiles: [
-                { name: "v1.2", pages: [{ id: "0", hash: 11 }, { id: "1", hash: null }] },
+                {
+                    name: "v1.2",
+                    pages: [
+                        { id: "0", hash: 11 },
+                        { id: "1", hash: null },
+                    ],
+                },
                 { name: "Gaming Room", pages: [{ id: "7", hash: null }] },
             ],
             icons: [
@@ -77,7 +83,13 @@ describe("normalizeDeckInventory", () => {
         );
 
         expect(result.inventory.profiles).toEqual([
-            { name: "main", pages: [{ id: "0", hash: 1 }, { id: "1", hash: 5 }] },
+            {
+                name: "main",
+                pages: [
+                    { id: "0", hash: 1 },
+                    { id: "1", hash: 5 },
+                ],
+            },
         ]);
         expect(result.warnings).toHaveLength(3);
         expect(result.warnings.every((warning) => warning.kind === "page")).toBe(true);

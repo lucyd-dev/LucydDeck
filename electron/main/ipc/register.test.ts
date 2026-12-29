@@ -6,6 +6,7 @@ import { channels } from "@shared/ipc";
 import { crc32Upload } from "@shared/crc32";
 import type { PageArtifact } from "@shared/artifact";
 import { emptyDiffPlan } from "@shared/sync";
+import { DeckSnapshotService } from "../services/DeckSnapshotService";
 import { DeleteService } from "../services/DeleteService";
 import { DeviceLock, deviceBusyMessage } from "../services/DeviceLock";
 import { FirmwareService } from "../services/FirmwareService";
@@ -54,6 +55,7 @@ describe("IPC deck ownership guards", () => {
     let storage: StorageService;
     let lock: DeviceLock;
     let device: {
+        getDeviceInfo: ReturnType<typeof vi.fn>;
         listProfiles: ReturnType<typeof vi.fn>;
         listImages: ReturnType<typeof vi.fn>;
         createProfile: ReturnType<typeof vi.fn>;
@@ -82,6 +84,12 @@ describe("IPC deck ownership guards", () => {
         fs.writeFileSync(path.join(storage.iconsDir(), "github.png"), "png");
         lock = new DeviceLock();
         device = {
+            getDeviceInfo: vi.fn(async () => ({
+                firmwareVersion: "1.0.0",
+                protocolVersion: "1",
+                board: "esp32-s3",
+                freeSpaceKb: 1024,
+            })),
             listProfiles: vi.fn(async () => []),
             listImages: vi.fn(async () => []),
             createProfile: vi.fn(async () => undefined),
@@ -107,6 +115,12 @@ describe("IPC deck ownership guards", () => {
             { onEvent: () => () => undefined },
             { lock },
         );
+        const snapshot = new DeckSnapshotService({
+            storage,
+            device: device as never,
+            isConnected: () => usb.connected,
+            lock,
+        });
         const firmware = new FirmwareService({
             usb: { resumeScanning: vi.fn(), connected: true } as never,
             device: {} as never,
@@ -130,6 +144,7 @@ describe("IPC deck ownership guards", () => {
             fileTransfer: { onEvent: () => () => undefined } as never,
             imagePipeline: {} as never,
             sync,
+            snapshot,
             firmware,
             deletes,
             plugins: { onEvent: () => () => undefined } as never,
@@ -300,6 +315,51 @@ describe("IPC deck ownership guards", () => {
             expect(lock.busy).toBe(true);
 
             release(lock);
+        },
+    );
+
+    it("returns one deck snapshot", async () => {
+        const result = await invoke(channels.deck.snapshot, undefined);
+
+        expect(result).toMatchObject({
+            ok: true,
+            data: {
+                info: {
+                    firmwareVersion: "1.0.0",
+                    protocolVersion: "1",
+                    board: "esp32-s3",
+                    freeSpaceKb: 1024,
+                },
+                inventory: expect.any(Array),
+                plan: expect.any(Object),
+                planError: null,
+            },
+        });
+        expect(device.getDeviceInfo).toHaveBeenCalledTimes(1);
+        expect(device.listProfiles).toHaveBeenCalledTimes(1);
+        expect(device.listImages).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(holders)(
+        "refuses deck:snapshot with DEVICE_BUSY while $name owns the deck",
+        async ({ activity, hold, release }) => {
+            expect(hold(lock)).toBe(true);
+
+            const refused = await invoke(channels.deck.snapshot, undefined);
+
+            expect(refused).toEqual({
+                ok: false,
+                code: "DEVICE_BUSY",
+                error: deviceBusyMessage(activity),
+            });
+            expect(device.getDeviceInfo).not.toHaveBeenCalled();
+            expect(device.listProfiles).not.toHaveBeenCalled();
+            expect(device.listImages).not.toHaveBeenCalled();
+
+            release(lock);
+            const allowed = await invoke(channels.deck.snapshot, undefined);
+            expect(allowed).toMatchObject({ ok: true });
+            expect(lock.busy).toBe(false);
         },
     );
 

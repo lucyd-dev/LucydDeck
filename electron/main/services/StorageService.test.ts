@@ -646,7 +646,11 @@ describe("StorageService library scan", () => {
                 {
                     name: "main",
                     pages: [
-                        { id: "0", mtimeMs: expect.any(Number), hash: artifactHash("main", "0", mainPage) },
+                        {
+                            id: "0",
+                            mtimeMs: expect.any(Number),
+                            hash: artifactHash("main", "0", mainPage),
+                        },
                         {
                             id: "1",
                             mtimeMs: expect.any(Number),
@@ -673,10 +677,7 @@ describe("StorageService library scan", () => {
         storage.createProfile("main");
         fs.writeFileSync(path.join(dataDir, "profiles", "main", "0.json"), "{not json");
         fs.writeFileSync(path.join(dataDir, "profiles", "main", "1.json"), '{"buttons":{}}');
-        fs.writeFileSync(
-            path.join(dataDir, "profiles", "main", "2.json"),
-            '{"buttons":{"99":{}}}',
-        );
+        fs.writeFileSync(path.join(dataDir, "profiles", "main", "2.json"), '{"buttons":{"99":{}}}');
 
         const scan = storage.scanLibrary();
 
@@ -696,12 +697,8 @@ describe("StorageService library scan", () => {
         ]);
         expect(scan.pageErrors[0].message).toContain("could not be read");
         expect(scan.pageErrors[1].message).toContain("is invalid");
-        expect(vi.mocked(log.warn)).toHaveBeenCalledWith(
-            expect.stringContaining("main/0.json"),
-        );
-        expect(vi.mocked(log.warn)).toHaveBeenCalledWith(
-            expect.stringContaining("main/2.json"),
-        );
+        expect(vi.mocked(log.warn)).toHaveBeenCalledWith(expect.stringContaining("main/0.json"));
+        expect(vi.mocked(log.warn)).toHaveBeenCalledWith(expect.stringContaining("main/2.json"));
     });
 
     it("records an icon that cannot be hashed without failing the scan", () => {
@@ -717,9 +714,7 @@ describe("StorageService library scan", () => {
         ]);
         expect(scan.iconErrors).toHaveLength(1);
         expect(scan.iconErrors[0].name).toBe("CON");
-        expect(vi.mocked(log.warn)).toHaveBeenCalledWith(
-            expect.stringContaining('icon "CON"'),
-        );
+        expect(vi.mocked(log.warn)).toHaveBeenCalledWith(expect.stringContaining('icon "CON"'));
     });
 
     it("fails the whole scan when profiles cannot be listed", () => {

@@ -4,7 +4,12 @@ import type { DeviceImageEntry, DeviceProfileEntry } from "@shared/protocol";
 import { isEntityName } from "@shared/names";
 import type { SyncProgressPayload, TransferProgressEvent } from "@shared/ipc";
 import { normalizeDeckInventory } from "@shared/deckSnapshot";
-import { type DiffPlan, type SyncResult, diffPlanDeletions, diffPlanOperations } from "@shared/sync";
+import {
+    type DiffPlan,
+    type SyncResult,
+    diffPlanDeletions,
+    diffPlanOperations,
+} from "@shared/sync";
 import type { PageArtifact } from "@shared/artifact";
 import type { StorageService } from "./StorageService";
 import { DeviceLockError } from "./DeviceLock";

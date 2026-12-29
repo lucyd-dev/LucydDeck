@@ -22,6 +22,17 @@ import type {
 } from "./inventory";
 import type { Crc32 } from "./types";
 
+export type {
+    DeckInventory,
+    DeviceIconSummary,
+    DeviceProfileSummary,
+    InventoryRow,
+    LocalIconSummary,
+    LocalInventory,
+    LocalPageSummary,
+    LocalProfileSummary,
+} from "./inventory";
+
 /** A local page that could not be read or validated; the plan fails closed. */
 export interface LibraryPageError {
     profile: string;

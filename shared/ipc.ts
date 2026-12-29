@@ -1,5 +1,4 @@
 import type { Crc32, PageConfig, PageMeta, ProfileMeta } from "./types";
-import type { DeviceImageEntry, DeviceProfileEntry } from "./protocol";
 import type { AppSettings } from "./settings";
 import type {
     FirmwareCheckRequest,
@@ -8,6 +7,7 @@ import type {
     FirmwareState,
 } from "./firmware";
 import type { DiffPlan, SyncResult } from "./sync";
+import type { DeckSnapshot } from "./deckSnapshot";
 import type { DeleteResult } from "./delete";
 import type {
     PluginCommand,
@@ -72,13 +72,13 @@ export const channels = {
         reconcile: "sync:reconcile",
         execute: "sync:execute",
     },
+    deck: {
+        snapshot: "deck:snapshot",
+    },
     usb: {
         status: "usb:status",
         connect: "usb:connect",
         disconnect: "usb:disconnect",
-        deviceInfo: "usb:deviceInfo",
-        listImages: "usb:listImages",
-        listProfiles: "usb:listProfiles",
         createProfile: "usb:createProfile",
         renameProfile: "usb:renameProfile",
         setActiveProfile: "usb:setActiveProfile",
@@ -342,13 +342,13 @@ export interface RequestMap {
     [channels.sync.reconcile]: SyncReconcileRequest;
     [channels.sync.execute]: SyncExecuteRequest;
 
+    // deck (one pull snapshot of what the app knows about the deck)
+    [channels.deck.snapshot]: undefined;
+
     // usb (Step 2 implements the HID engine)
     [channels.usb.status]: undefined;
     [channels.usb.connect]: undefined;
     [channels.usb.disconnect]: undefined;
-    [channels.usb.deviceInfo]: undefined;
-    [channels.usb.listImages]: undefined;
-    [channels.usb.listProfiles]: undefined;
     [channels.usb.createProfile]: ProfileNameRequest;
     [channels.usb.renameProfile]: RenameProfileRequest;
     [channels.usb.setActiveProfile]: ProfileNameRequest;
@@ -416,13 +416,13 @@ export interface ResponseMap {
     [channels.sync.reconcile]: IpcResponse<DiffPlan>;
     [channels.sync.execute]: IpcResponse<SyncResult>;
 
+    // deck
+    [channels.deck.snapshot]: IpcResponse<DeckSnapshot>;
+
     // usb
     [channels.usb.status]: IpcResponse<DeviceStatus>;
     [channels.usb.connect]: IpcResponse<void>;
     [channels.usb.disconnect]: IpcResponse<void>;
-    [channels.usb.deviceInfo]: IpcResponse<DeviceInfo | null>;
-    [channels.usb.listImages]: IpcResponse<DeviceImageEntry[]>;
-    [channels.usb.listProfiles]: IpcResponse<DeviceProfileEntry[]>;
     [channels.usb.createProfile]: IpcResponse<void>;
     [channels.usb.renameProfile]: IpcResponse<void>;
     [channels.usb.setActiveProfile]: IpcResponse<void>;

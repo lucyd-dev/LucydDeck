@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildInventory, summarizeInventory } from "./inventory";
-import type { DeviceInventory, LocalInventory } from "./inventory";
+import type { DeckInventory, LocalInventory } from "./inventory";
 
 const local: LocalInventory = {
     profiles: [
@@ -20,7 +20,7 @@ const local: LocalInventory = {
     ],
 };
 
-const device: DeviceInventory = {
+const device: DeckInventory = {
     profiles: [
         {
             name: "main",

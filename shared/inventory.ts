@@ -63,10 +63,13 @@ export interface DeviceIconSummary {
     hash: Crc32 | null;
 }
 
-export interface DeviceInventory {
+export interface DeckInventory {
     profiles: DeviceProfileSummary[];
     icons: DeviceIconSummary[];
 }
+
+/** @deprecated Use `DeckInventory`; kept for existing imports. */
+export type DeviceInventory = DeckInventory;
 
 export interface InventorySummary {
     inSync: number;
@@ -131,7 +134,7 @@ function row(
  * Build the inventory rows. Profiles come first, then their pages, then the
  * icon library, each group sorted for a stable render.
  */
-export function buildInventory(local: LocalInventory, device: DeviceInventory): InventoryRow[] {
+export function buildInventory(local: LocalInventory, device: DeckInventory): InventoryRow[] {
     const rows: InventoryRow[] = [];
     const localProfiles = new Map(local.profiles.map((profile) => [profile.name, profile]));
     const deviceProfiles = new Map(device.profiles.map((profile) => [profile.name, profile]));
