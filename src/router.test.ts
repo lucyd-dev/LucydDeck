@@ -24,4 +24,12 @@ describe("router section links", () => {
             expect(router.currentRoute.value.fullPath).toBe("/settings?section=advanced"),
         );
     });
+
+    it("redirects the old Settings firmware link to Device", async () => {
+        const router = createRouter({ history: createMemoryHistory(), routes });
+        await router.push("/settings?section=firmware");
+        expect(router.currentRoute.value.name).toBe("device");
+        expect(router.currentRoute.value.query.section).toBe("firmware");
+        expect(router.currentRoute.value.fullPath).toBe("/device?section=firmware");
+    });
 });

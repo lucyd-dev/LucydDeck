@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted } from "vue";
-import { CheckCircle2, Download, Loader2, RefreshCw, TriangleAlert } from "@lucide/vue";
+import { Download, Loader2, RefreshCw } from "@lucide/vue";
+import FirmwareProgress from "@/components/device/FirmwareProgress.vue";
 import Button from "@/components/ui/Button.vue";
 import { useConfirmStore } from "@/stores/confirmStore";
 import { useFirmwareStore } from "@/stores/firmwareStore";
@@ -11,18 +12,14 @@ const confirm = useConfirmStore();
 const usb = useUsbStore();
 const firmware = useFirmwareStore();
 
-const percent = computed(() => firmware.progress?.percent ?? 0);
 const latestRelease = computed(() => firmware.state.release.latest);
 const releaseStatus = computed(() => firmware.state.release.status);
-const showProgress = computed(
-    () =>
-        firmware.isBusy ||
-        firmware.state.phase === "downloading" ||
-        firmware.state.phase === "done" ||
-        firmware.state.error !== null,
-);
+const updating = computed(() => firmware.isBusy || firmware.installing);
 
 const releaseMessage = computed(() => {
+    if (updating.value) {
+        return "Firmware update in progress.";
+    }
     switch (releaseStatus.value) {
         case "checking":
             return "Checking for the latest release…";
@@ -51,6 +48,9 @@ const releaseMessage = computed(() => {
 
 /** Why the update cannot start right now, besides firmware state. */
 const updateBlockedReason = computed<string | undefined>(() => {
+    if (updating.value) {
+        return "An update is running. Do not unplug the deck.";
+    }
     if (!usb.connected) {
         return "Connect the deck to update its firmware.";
     }
@@ -111,8 +111,17 @@ onMounted(() => {
         <div class="card">
             <div class="card__header">
                 <h2 class="card__title">Deck firmware</h2>
-                <span class="badge" :class="usb.connected ? 'badge--success' : 'badge--warning'">
-                    {{ usb.connected ? "Connected" : "Not connected" }}
+                <span
+                    class="badge"
+                    :class="
+                        updating
+                            ? 'badge--info'
+                            : usb.connected
+                              ? 'badge--success'
+                              : 'badge--warning'
+                    "
+                >
+                    {{ updating ? "Updating" : usb.connected ? "Connected" : "Not connected" }}
                 </span>
             </div>
             <p class="settings-section__intro">
@@ -130,68 +139,15 @@ onMounted(() => {
                     <p class="about-item__value">{{ boardLabel(firmware.state.board) }}</p>
                 </div>
             </div>
-            <p v-if="!usb.connected" class="settings-section__intro settings-section__intro--after">
+            <p
+                v-if="!usb.connected && !updating"
+                class="settings-section__intro settings-section__intro--after"
+            >
                 Connect the deck to read its firmware version.
             </p>
         </div>
 
-        <div v-if="showProgress" class="firmware-progress">
-            <div class="firmware-progress__row">
-                <span class="firmware-progress__stage">
-                    <CheckCircle2
-                        v-if="firmware.state.phase === 'done'"
-                        :size="14"
-                        class="firmware-progress__icon firmware-progress__icon--success"
-                    />
-                    <TriangleAlert
-                        v-else-if="firmware.state.error !== null"
-                        :size="14"
-                        class="firmware-progress__icon firmware-progress__icon--error"
-                    />
-                    <Loader2 v-else :size="14" class="is-spinning" aria-hidden="true" />
-                    <span v-if="firmware.state.phase === 'done'">
-                        Firmware written. The deck is on
-                        {{ firmware.state.installedVersion || "the new version" }}.
-                    </span>
-                    <span v-else-if="firmware.state.error !== null">
-                        {{ firmware.state.error.message }}
-                    </span>
-                    <span v-else>{{ firmware.stageLabel }}</span>
-                </span>
-                <div class="firmware-progress__actions">
-                    <span
-                        v-if="firmware.state.phase === 'writing'"
-                        class="firmware-progress__percent"
-                    >
-                        {{ percent }}%
-                    </span>
-                    <Button v-if="firmware.canCancel" size="sm" @click="firmware.cancel()">
-                        Cancel
-                    </Button>
-                    <Button
-                        v-else-if="firmware.canRetry"
-                        size="sm"
-                        variant="primary"
-                        :loading="firmware.starting"
-                        :disabled="firmware.isActive"
-                        @click="firmware.retry()"
-                    >
-                        Retry
-                    </Button>
-                </div>
-            </div>
-            <div
-                v-if="firmware.state.phase === 'writing'"
-                class="progress"
-                role="progressbar"
-                aria-label="Firmware write progress"
-                :aria-valuenow="percent"
-                aria-valuemin="0"
-                aria-valuemax="100"
-            >
-                <div class="progress__bar" :style="{ width: `${percent}%` }"></div>
-            </div>
-        </div>
+        <FirmwareProgress />
 
         <div class="card">
             <div class="card__header">
@@ -242,7 +198,7 @@ onMounted(() => {
                     Release notes
                 </a>
             </p>
-            <div class="settings-row">
+            <div v-if="!updating" class="settings-row">
                 <div>
                     <p class="settings-row__label">Update</p>
                     <p class="settings-row__value">

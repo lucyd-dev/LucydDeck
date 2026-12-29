@@ -192,7 +192,7 @@ export const useDeviceStore = defineStore("device", () => {
                 useAppStore().pushToast("error", result.error);
                 return false;
             }
-            useAppStore().pushToast("success", `Deleted "${row.name}" from the device`);
+            useAppStore().pushToast("success", `Deleted "${row.name}" from the deck`);
             await refresh();
             return true;
         } finally {

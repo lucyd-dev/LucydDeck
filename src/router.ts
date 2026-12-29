@@ -1,4 +1,5 @@
 import { createRouter, createWebHashHistory } from "vue-router";
+import type { RouteLocationNormalized, RouteLocationRaw } from "vue-router";
 import DeckView from "@/views/DeckView.vue";
 import DeckSidebar from "@/views/DeckSidebar.vue";
 import DeviceView from "@/views/DeviceView.vue";
@@ -29,6 +30,10 @@ export const routes = [
         path: "/settings",
         name: "settings",
         components: { default: SettingsView, sidebar: SettingsSidebar },
+        beforeEnter: (to: RouteLocationNormalized): RouteLocationRaw | true =>
+            to.query.section === "firmware"
+                ? { name: "device", query: { ...to.query, section: "firmware" } }
+                : true,
     },
     { path: "/:pathMatch(.*)*", redirect: "/" },
 ];

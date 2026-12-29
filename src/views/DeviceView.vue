@@ -252,7 +252,7 @@ watch(
                 <EmptyState
                     v-else
                     :icon="Usb"
-                    :title="usb.connected ? 'No device information yet' : 'No deck connected'"
+                    :title="usb.connected ? 'No deck information yet' : 'No deck connected'"
                     :description="
                         usb.connected
                             ? 'Refresh to read the firmware version, deck model and free space.'

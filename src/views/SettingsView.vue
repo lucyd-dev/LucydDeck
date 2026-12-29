@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted } from "vue";
 import { FolderOpen, Upload } from "@lucide/vue";
+import FirmwareProgress from "@/components/device/FirmwareProgress.vue";
 import Button from "@/components/ui/Button.vue";
 import { useSectionQuery } from "@/composables/useSectionQuery";
 import { ACCENT_OPTIONS, THEME_OPTIONS, useSettingsStore } from "@/stores/settingsStore";
@@ -249,6 +250,7 @@ onMounted(() => {
                     </div>
                 </div>
             </div>
+            <FirmwareProgress />
         </template>
     </section>
 </template>
