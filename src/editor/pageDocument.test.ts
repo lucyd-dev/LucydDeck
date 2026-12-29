@@ -416,6 +416,7 @@ describe("PageDocument editing and dirty rules", () => {
         await doc.leaveCurrentPage();
 
         doc.renameProfile("work", "renamed");
+        expect(doc.deferredKeys()).toEqual(["renamed/0"]);
         doc.syncLibraryPages("renamed", [{ id: "0", mtimeMs: 1000 }]);
         await open(doc, "renamed", "0");
         expect(doc.projection().page.buttons["0"]?.label).toBe("In memory");

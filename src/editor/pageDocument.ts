@@ -463,33 +463,7 @@ export class PageDocument {
         this.thumbSignature = signature;
         this.thumbProfile = profile;
         this.thumbIds = pages.map((page) => page.id);
-        const seq = ++this.previewSeq;
-        const entries = new Map<string, PageConfig>();
-        const liveId = this.pageProfile === profile && this.pageId !== null ? this.pageId : null;
-        if (liveId !== null) {
-            entries.set(liveId, clonePageConfig(this.page));
-        }
-        const loads = pages
-            .filter((page) => page.id !== liveId)
-            .map(async (page) => {
-                const result = await this.storage.loadPage(profile, page.id).catch(() => null);
-                if (seq !== this.previewSeq) {
-                    return;
-                }
-                if (result?.ok) {
-                    entries.set(page.id, result.data);
-                }
-            });
-        void Promise.all(loads).then(() => {
-            if (seq !== this.previewSeq) {
-                return;
-            }
-            this.previews.clear();
-            for (const [id, page] of entries) {
-                this.previews.set(id, page);
-            }
-            this.emitChange();
-        });
+        this.loadPreviews(profile, pages);
         this.emitChange();
     }
 
@@ -652,17 +626,17 @@ export class PageDocument {
     renameProfile(oldProfile: string, newProfile: string): void {
         this.history.renameProfile(oldProfile, newProfile);
         const oldPrefix = `${oldProfile}/`;
-        const moved: Array<[string, PageConfig]> = [];
+        const moved: Array<[string, string, PageConfig]> = [];
         for (const [key, page] of this.deferredPages) {
             if (key.startsWith(oldPrefix)) {
-                moved.push([`${newProfile}/${key.slice(oldPrefix.length)}`, page]);
+                moved.push([key, `${newProfile}/${key.slice(oldPrefix.length)}`, page]);
             }
         }
-        for (const [key] of moved) {
-            this.deferredPages.delete(key);
+        for (const [oldKey] of moved) {
+            this.deferredPages.delete(oldKey);
         }
-        for (const [key, page] of moved) {
-            this.deferredPages.set(key, page);
+        for (const [, newKey, page] of moved) {
+            this.deferredPages.set(newKey, page);
         }
         if (this.retiredProfiles.delete(oldProfile)) {
             this.retiredProfiles.add(newProfile);
@@ -674,20 +648,18 @@ export class PageDocument {
             this.knownPagesProfile = newProfile;
         }
         if (this.thumbProfile === oldProfile) {
-            const pages = this.knownPages;
+            const pages = this.knownPages.map((page) => ({ ...page }));
             this.thumbProfile = newProfile;
-            this.thumbSignature = "";
-            const data = pages.map((page) => ({ ...page }));
-            this.thumbSignature = `${newProfile}|${data.map((page) => page.id).join(",")}`;
-            this.thumbIds = data.map((page) => page.id);
+            this.thumbSignature = `${newProfile}|${pages.map((page) => page.id).join(",")}`;
+            this.thumbIds = pages.map((page) => page.id);
             // Reload the previews under the new profile name, as the sidebar
             // does when the active profile's name changes.
-            this.reloadPreviews(newProfile, data);
+            this.loadPreviews(newProfile, pages);
         }
         this.emitChange();
     }
 
-    private reloadPreviews(profile: string, pages: readonly PageMeta[]): void {
+    private loadPreviews(profile: string, pages: readonly PageMeta[]): void {
         const seq = ++this.previewSeq;
         const entries = new Map<string, PageConfig>();
         const liveId = this.pageProfile === profile && this.pageId !== null ? this.pageId : null;
