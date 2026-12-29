@@ -1061,8 +1061,36 @@ describe("deviceStore Device → Files delete", () => {
         expect(mocks.deleteFile).not.toHaveBeenCalled();
     });
 
+    it("confirms a deck-only file remove with the shared copy", async () => {
+        const { store } = await setup();
+        const ask = vi.spyOn(useConfirmStore(), "ask").mockResolvedValue(true);
+        vi.spyOn(useAppStore(), "pushToast");
+
+        await expect(store.remove(deviceOnlyIcon)).resolves.toBe(true);
+
+        expect(ask).toHaveBeenCalledWith({
+            title: "Delete from deck",
+            message: 'Delete "stale" from the deck? Your library is not changed.',
+            confirmLabel: "Delete from deck",
+            danger: true,
+        });
+        expect(mocks.deleteFile).toHaveBeenCalledWith({ kind: "icon", name: "stale" });
+        expect(mocks.scanReferences).not.toHaveBeenCalled();
+    });
+
+    it("does not remove a deck-only file when the confirmation is declined", async () => {
+        const { store } = await setup();
+        vi.spyOn(useConfirmStore(), "ask").mockResolvedValue(false);
+
+        await expect(store.remove(deviceOnlyIcon)).resolves.toBe(false);
+
+        expect(mocks.deleteFile).not.toHaveBeenCalled();
+        expect(mocks.snapshot).not.toHaveBeenCalled();
+    });
+
     it("reports a missing deck file as an error", async () => {
         const { store } = await setup();
+        vi.spyOn(useConfirmStore(), "ask").mockResolvedValue(true);
         const toast = vi.spyOn(useAppStore(), "pushToast");
         mocks.deleteFile.mockResolvedValue({ ok: false, error: "File not found" });
 

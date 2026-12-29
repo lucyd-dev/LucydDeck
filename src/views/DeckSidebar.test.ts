@@ -37,6 +37,7 @@ vi.mock("@/stores/appStore", () => ({
 vi.mock("@/stores/deviceStore", () => ({
     useDeviceStore: () => ({
         deckWriteBlockedReason: undefined,
+        deletingPageId: null,
         deletePage: mocks.deletePage,
         profileDeleteBlockedReason: () => undefined,
     }),
@@ -114,5 +115,16 @@ describe("DeckSidebar thumbnails", () => {
         expect(
             wrapper.findAll(".page-card")[1]!.findAll(".page-thumb__cell")[1]!.attributes("style"),
         ).toContain("#445566");
+    });
+
+    it("delegates page deletion to the device intent", async () => {
+        const profile = useProfileStore();
+        await profile.intents.init();
+        wrapper = mount(DeckSidebar);
+        await flushPromises();
+        const deleteButton = wrapper.find('button[aria-label="Delete Page 1"]');
+        expect(deleteButton.exists()).toBe(true);
+        await deleteButton.trigger("click");
+        expect(mocks.deletePage).toHaveBeenCalledWith("0");
     });
 });

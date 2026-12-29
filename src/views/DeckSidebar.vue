@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { ref } from "vue";
 import { FilePlus2, PanelRight, Plus, Trash2 } from "@lucide/vue";
 import { BOARD_SIZE } from "@shared/schema";
 import { pageLabel } from "@shared/pages";
@@ -14,7 +13,6 @@ import { useProfileStore } from "@/stores/profileStore";
 const app = useAppStore();
 const profile = useProfileStore();
 const device = useDeviceStore();
-const deletingPageId = ref<string | null>(null);
 
 function cells(id: string): readonly (string | undefined)[] {
     return (
@@ -30,13 +28,8 @@ function createPage(): void {
     void profile.intents.createPage();
 }
 
-async function removePage(id: string): Promise<void> {
-    deletingPageId.value = id;
-    try {
-        await device.deletePage(id);
-    } finally {
-        deletingPageId.value = null;
-    }
+function removePage(id: string): void {
+    void device.deletePage(id);
 }
 </script>
 
@@ -96,7 +89,8 @@ async function removePage(id: string): Promise<void> {
                     :label="`Delete ${pageLabel(page.id)}`"
                     variant="ghost"
                     :disabled="
-                        device.deckWriteBlockedReason !== undefined || deletingPageId === page.id
+                        device.deckWriteBlockedReason !== undefined ||
+                        device.deletingPageId === page.id
                     "
                     @click="removePage(page.id)"
                 >

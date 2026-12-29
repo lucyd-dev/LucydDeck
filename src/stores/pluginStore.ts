@@ -2,9 +2,12 @@ import { ref } from "vue";
 import { defineStore } from "pinia";
 import type { PluginConfigSnapshot, PluginInspectResult, PluginMeta } from "@shared/ipc";
 import type { PluginConfigValues } from "@shared/plugins";
-import { pluginsClient } from "@/ipc/client";
+import { pluginsClient, storageClient } from "@/ipc/client";
 import { eventChannels, on } from "@/ipc/events";
 import type { PluginRegistration } from "@/actions/registry";
+import { runDeleteWithReferences } from "@/device/deleteWithReferences";
+import { pluginCommandProblem } from "@/editor/pluginCommandProblem";
+import type { DeleteWithReferencesPorts } from "@/device/deleteWithReferences";
 import { useAppStore } from "@/stores/appStore";
 
 /**
@@ -12,6 +15,16 @@ import { useAppStore } from "@/stores/appStore";
  * picker watches. Main owns the processes; this store mirrors their status and
  * turns status/registration pushes into a fresh list.
  */
+export interface PluginRemovalView {
+    handle: string;
+    name: string;
+    title: string;
+    message: string;
+    notes: readonly string[];
+    confirmLabel: string;
+    cancelLabel: string;
+}
+
 export const usePluginStore = defineStore("plugins", () => {
     const plugins = ref<PluginMeta[]>([]);
     const configs = ref<Record<string, PluginConfigSnapshot>>({});
@@ -21,6 +34,11 @@ export const usePluginStore = defineStore("plugins", () => {
     /** Bumped when a plugin's command list changes; the picker reloads on it. */
     const registrationRevision = ref(0);
     const loading = ref(false);
+    const removalState = ref<PluginRemovalView | null>(null);
+    let pendingContext: { handle: string; name: string } | null = null;
+    let pendingDecision: ((confirmed: boolean) => void) | null = null;
+    let pendingToken = 0;
+    let activeRemoval: Promise<boolean> | null = null;
 
     let initialization: Promise<boolean> | null = null;
     let refreshSeq = 0;
@@ -165,21 +183,136 @@ export const usePluginStore = defineStore("plugins", () => {
         return true;
     }
 
-    async function remove(handle: string): Promise<boolean> {
-        const result = await pluginsClient.remove(handle);
-        if (!result.ok) {
-            lastError.value = result.error;
-            useAppStore().pushToast("error", result.error);
+    const removalPorts: DeleteWithReferencesPorts = {
+        async scan(query) {
+            const result = await storageClient.scanReferences(query);
+            return result.ok ? result.data : null;
+        },
+        present(model, notesPromise) {
+            const context = pendingContext;
+            if (context === null) {
+                return Promise.resolve(false);
+            }
+            const token = ++pendingToken;
+            removalState.value = {
+                handle: context.handle,
+                name: context.name,
+                title: model.title,
+                message: model.message,
+                notes: [],
+                confirmLabel: model.confirmLabel,
+                cancelLabel: model.cancelLabel ?? "Cancel",
+            };
+            void notesPromise.then((notes) => {
+                if (token !== pendingToken || pendingContext?.handle !== context.handle) {
+                    return;
+                }
+                const current = removalState.value;
+                if (current !== null) {
+                    removalState.value = withRemovalNotes(current, notes);
+                }
+            });
+            return new Promise<boolean>((resolve) => {
+                pendingDecision = resolve;
+            });
+        },
+        toast(level, message) {
+            useAppStore().pushToast(level, message);
+        },
+        finish(_target, success) {
+            if (!success) {
+                return;
+            }
+            pendingToken++;
+            pendingContext = null;
+            pendingDecision = null;
+            removalState.value = null;
+        },
+    };
+
+    function withRemovalNotes(
+        current: PluginRemovalView,
+        notes: readonly string[],
+    ): PluginRemovalView {
+        return { ...current, notes };
+    }
+
+    async function runPluginRemoval(
+        handle: string,
+        name: string,
+        retry: boolean,
+    ): Promise<boolean> {
+        const ports: DeleteWithReferencesPorts = retry
+            ? {
+                  ...removalPorts,
+                  present: async () => Promise.resolve(true),
+              }
+            : removalPorts;
+        const flow = runDeleteWithReferences(
+            {
+                target: { kind: "plugin", handle, name },
+                context: { connected: true, activeProfile: "" },
+                call: async () => {
+                    const result = await pluginsClient.remove(handle);
+                    if (!result.ok) {
+                        lastError.value = result.error;
+                        return { kind: "plugin", ok: false, error: result.error };
+                    }
+                    return { kind: "plugin", ok: true };
+                },
+                applyAftermath: async () => {
+                    delete configs.value[handle];
+                    delete logErrors.value[handle];
+                },
+                refresh: () => refresh(),
+            },
+            ports,
+        );
+        activeRemoval = flow.then((result) => result.ok);
+        try {
+            return await activeRemoval;
+        } finally {
+            activeRemoval = null;
+        }
+    }
+
+    /**
+     * Open the removal dialog immediately; reference notes stream in while
+     * the user reads it. Returns true only after the plugin was removed.
+     */
+    async function beginRemove(handle: string): Promise<boolean> {
+        const plugin = find(handle);
+        if (plugin === undefined || activeRemoval !== null || removalState.value !== null) {
             return false;
         }
-        const name = find(handle)?.name ?? "plugin";
-        delete configs.value[handle];
-        delete logErrors.value[handle];
-        const refreshed = await refresh();
-        if (refreshed) {
-            useAppStore().pushToast("success", `Removed ${name}`);
+        pendingContext = { handle, name: plugin.name };
+        return runPluginRemoval(handle, plugin.name, false);
+    }
+
+    /** Confirm the open removal dialog; after a failure this retries it. */
+    async function confirmRemove(): Promise<boolean> {
+        const decision = pendingDecision;
+        if (decision !== null) {
+            pendingDecision = null;
+            decision(true);
+            return activeRemoval ?? false;
         }
-        return true;
+        if (removalState.value === null || pendingContext === null || activeRemoval !== null) {
+            return false;
+        }
+        return runPluginRemoval(pendingContext.handle, pendingContext.name, true);
+    }
+
+    function cancelRemove(): void {
+        if (removalState.value === null) {
+            return;
+        }
+        pendingToken++;
+        const decision = pendingDecision;
+        pendingDecision = null;
+        pendingContext = null;
+        removalState.value = null;
+        decision?.(false);
     }
 
     async function getConfig(handle: string): Promise<PluginConfigSnapshot | null> {
@@ -229,26 +362,7 @@ export const usePluginStore = defineStore("plugins", () => {
      * is ready to run. Used by the inspector's advisory line.
      */
     function commandProblem(handle: string, command: string): string | null {
-        const plugin = find(handle);
-        if (plugin === undefined) {
-            return "This action needs a plugin that is not installed.";
-        }
-        if (!plugin.enabled) {
-            return `This action needs ${plugin.name}, which is disabled.`;
-        }
-        if (plugin.status === "failed") {
-            return `This action needs ${plugin.name}, which failed to start.`;
-        }
-        if (plugin.status === "starting") {
-            return null;
-        }
-        if (plugin.status !== "running") {
-            return `This action needs ${plugin.name}, which is not running.`;
-        }
-        if (!plugin.commands.some((item) => item.name === command)) {
-            return `${plugin.name} does not offer this action anymore.`;
-        }
-        return null;
+        return pluginCommandProblem(find(handle), command);
     }
 
     return {
@@ -258,6 +372,7 @@ export const usePluginStore = defineStore("plugins", () => {
         logErrors,
         registrationRevision,
         loading,
+        removal: removalState,
         init,
         refresh,
         registrations,
@@ -266,7 +381,9 @@ export const usePluginStore = defineStore("plugins", () => {
         install,
         setEnabled,
         restart,
-        remove,
+        beginRemove,
+        confirmRemove,
+        cancelRemove,
         getConfig,
         setConfig,
         invoke,

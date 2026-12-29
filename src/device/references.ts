@@ -84,6 +84,25 @@ function lowerFirst(text: string): string {
     return text.charAt(0).toLowerCase() + text.slice(1);
 }
 
+/** Confirmation for a deck-only remove from Device → Files. */
+export function deviceFileDeleteConfirmation(name: string): string {
+    return `Delete "${name}" from the deck? Your library is not changed.`;
+}
+
+/** Success copy for a deck-only remove; errors come straight from IPC. */
+export function deviceFileDeletedMessage(name: string): string {
+    return `Deleted "${name}" from the deck`;
+}
+
+/** Plugin removal is a host-side delete with its own dialog copy. */
+export function pluginDeleteConfirmation(): string {
+    return "This plugin and its configuration will be removed. This cannot be undone.";
+}
+
+export function pluginDeletedMessage(name: string): string {
+    return `Removed ${name}`;
+}
+
 export function referenceNotes(
     query: ReferenceQuery,
     scan: ReferenceScanResult | null,

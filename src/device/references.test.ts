@@ -3,6 +3,10 @@ import {
     PARTIAL_SCAN_NOTE,
     deleteConfirmation,
     deleteOutcome,
+    deviceFileDeleteConfirmation,
+    deviceFileDeletedMessage,
+    pluginDeleteConfirmation,
+    pluginDeletedMessage,
     profileDeleteConfirmation,
     referenceSentence,
 } from "./references";
@@ -85,6 +89,22 @@ describe("profileDeleteConfirmation", () => {
         expect(profileDeleteConfirmation("Gaming Room", false)).toBe(
             "Profile “Gaming Room” and all its pages are deleted from the library. The deck is disconnected, so its copy stays, and the next sync removes it.",
         );
+    });
+});
+
+describe("device-file and plugin removal copy", () => {
+    it("keeps the deck-only confirmation and success text", () => {
+        expect(deviceFileDeleteConfirmation("stale")).toBe(
+            'Delete "stale" from the deck? Your library is not changed.',
+        );
+        expect(deviceFileDeletedMessage("stale")).toBe('Deleted "stale" from the deck');
+    });
+
+    it("keeps the plugin removal dialog and success text", () => {
+        expect(pluginDeleteConfirmation()).toBe(
+            "This plugin and its configuration will be removed. This cannot be undone.",
+        );
+        expect(pluginDeletedMessage("Hello")).toBe("Removed Hello");
     });
 });
 
