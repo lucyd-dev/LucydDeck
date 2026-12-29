@@ -37,9 +37,11 @@ jobs:
                     - name: linux
                       os: ubuntu-latest
                       args: --linux
+                      artifact_ext: AppImage
                     - name: windows
                       os: windows-latest
                       args: --win
+                      artifact_ext: exe
         runs-on: ${{ matrix.os }}
         timeout-minutes: 60
         steps:
@@ -84,10 +86,19 @@ jobs:
               shell: bash
               env:
                   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  ARTIFACT_EXT: ${{ matrix.artifact_ext }}
               run: |
+                  set -euo pipefail
                   TAG="${{ needs.release-please.outputs.tag_name }}"
                   if [ -z "$TAG" ]; then
                     echo "Error: got no tag name from release-please."
                     exit 1
                   fi
-                  gh release upload "$TAG" release/*/*.{AppImage,exe} --clobber
+                  shopt -s nullglob
+                  artifacts=(release/*/*."$ARTIFACT_EXT")
+                  if [ ${#artifacts[@]} -eq 0 ]; then
+                    echo "Error: no release artifacts matched release/*/*.$ARTIFACT_EXT"
+                    exit 1
+                  fi
+                  printf 'Uploading %s\n' "${artifacts[@]}"
+                  gh release upload "$TAG" "${artifacts[@]}" --clobber
