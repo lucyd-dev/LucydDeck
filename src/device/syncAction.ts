@@ -6,6 +6,8 @@
 // the guard can never disagree.
 // ---------------------------------------------------------------------------
 
+import { FIRMWARE_SYNC_BLOCKED_HINT } from "@shared/firmwarePresentation";
+
 export interface SyncSnapshot {
     connected: boolean;
     stale: boolean;
@@ -64,7 +66,7 @@ export function syncAction(snapshot: SyncSnapshot): SyncReading {
     if (snapshot.updating) {
         return {
             label: "Updating firmware",
-            hint: "Wait for the firmware update to finish before syncing",
+            hint: FIRMWARE_SYNC_BLOCKED_HINT,
             disabled: true,
         };
     }

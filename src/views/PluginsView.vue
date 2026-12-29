@@ -14,8 +14,6 @@ import {
 import type { PluginConfigSnapshot, PluginInspectResult, PluginMeta } from "@shared/ipc";
 import type { PluginCommand } from "@shared/plugins";
 import { humanizePluginCommandName, type PluginConfigValues } from "@shared/plugins";
-import { storageClient } from "@/ipc/client";
-import { referenceNotes } from "@/device/references";
 import Button from "@/components/ui/Button.vue";
 import Dialog from "@/components/ui/Dialog.vue";
 import EmptyState from "@/components/ui/EmptyState.vue";
@@ -25,11 +23,9 @@ import Switch from "@/components/ui/Switch.vue";
 import PluginConfigDialog from "@/components/plugins/PluginConfigDialog.vue";
 import { useAppStore } from "@/stores/appStore";
 import { usePluginStore } from "@/stores/pluginStore";
-import { useProfileStore } from "@/stores/profileStore";
 
 const store = usePluginStore();
 const app = useAppStore();
-const profile = useProfileStore();
 
 const inspecting = ref(false);
 const installing = ref(false);
@@ -40,9 +36,6 @@ const configTarget = ref<PluginMeta | null>(null);
 const configSnapshot = ref<PluginConfigSnapshot | null>(null);
 const configSaving = ref(false);
 const configError = ref<string | null>(null);
-
-const removeTarget = ref<PluginMeta | null>(null);
-const removeNotes = ref<string[]>([]);
 
 const commandsHandle = ref<string | null>(null);
 const runResults = ref<Record<string, CommandRunResult>>({});
@@ -174,36 +167,16 @@ async function saveConfig(values: PluginConfigValues): Promise<void> {
     closeConfig();
 }
 
-async function startRemove(plugin: PluginMeta): Promise<void> {
-    removeTarget.value = plugin;
-    removeNotes.value = [];
-    const scan = await storageClient.scanReferences({
-        kind: "plugin",
-        handle: plugin.handle,
-    });
-    if (scan.ok) {
-        removeNotes.value = referenceNotes(
-            { kind: "plugin", handle: plugin.handle },
-            scan.data,
-            profile.session.activeProfile,
-        );
-    }
+function startRemove(plugin: PluginMeta): void {
+    void store.beginRemove(plugin.handle);
 }
 
 function closeRemove(): void {
-    removeTarget.value = null;
-    removeNotes.value = [];
+    store.cancelRemove();
 }
 
-async function confirmRemove(): Promise<void> {
-    const target = removeTarget.value;
-    if (target === null) {
-        return;
-    }
-    const removed = await store.remove(target.handle);
-    if (removed) {
-        closeRemove();
-    }
+function confirmRemove(): void {
+    void store.confirmRemove();
 }
 
 function openCommands(plugin: PluginMeta): void {
@@ -489,21 +462,20 @@ function closeInspect(): void {
             </template>
         </Dialog>
 
-        <Dialog
-            v-if="removeTarget"
-            :title="`Remove ${removeTarget.name}?`"
-            size="sm"
-            @close="closeRemove"
-        >
+        <Dialog v-if="store.removal" :title="store.removal.title" size="sm" @close="closeRemove">
             <p class="remove-message">
-                This plugin and its configuration will be removed. This cannot be undone.
+                {{ store.removal.message }}
             </p>
-            <ul v-if="removeNotes.length > 0" class="remove-notes">
-                <li v-for="note in removeNotes" :key="note">{{ note }}</li>
+            <ul v-if="store.removal.notes.length > 0" class="remove-notes">
+                <li v-for="note in store.removal.notes" :key="note">{{ note }}</li>
             </ul>
             <template #footer>
-                <Button variant="ghost" @click="closeRemove">Cancel</Button>
-                <Button variant="danger" @click="confirmRemove">Remove</Button>
+                <Button variant="ghost" @click="closeRemove">
+                    {{ store.removal.cancelLabel }}
+                </Button>
+                <Button variant="danger" @click="confirmRemove">
+                    {{ store.removal.confirmLabel }}
+                </Button>
             </template>
         </Dialog>
 

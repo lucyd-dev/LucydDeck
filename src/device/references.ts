@@ -12,6 +12,21 @@ import type { DeleteResult } from "@shared/delete";
 
 export const PARTIAL_SCAN_NOTE = "Some pages could not be read, so this list may be incomplete.";
 
+/** Dialog titles/labels and failure fallbacks shared by the delete flow. */
+export const deleteCopy = {
+    page: { title: "Delete page", confirmLabel: "Delete page" },
+    icon: { title: "Delete icon", confirmLabel: "Delete icon" },
+    profile: { title: "Delete profile", confirmLabel: "Delete profile" },
+    plugin: { confirmLabel: "Remove", cancelLabel: "Cancel" },
+    deviceFile: { title: "Delete from deck", confirmLabel: "Delete from deck" },
+    fallbackError: "The delete could not be completed.",
+    unknownError: "unknown error",
+} as const;
+
+export function pluginDeleteTitle(name: string): string {
+    return `Remove ${name}?`;
+}
+
 /** One toast that says what the delete did to each copy. */
 export interface DeleteOutcome {
     level: "success" | "warning" | "error";
@@ -82,6 +97,25 @@ export function deleteOutcome(noun: string, result: DeleteResult): DeleteOutcome
 /** The noun continues the outcome sentence, so it starts in lower case. */
 function lowerFirst(text: string): string {
     return text.charAt(0).toLowerCase() + text.slice(1);
+}
+
+/** Confirmation for a deck-only remove from Device → Files. */
+export function deviceFileDeleteConfirmation(name: string): string {
+    return `Delete "${name}" from the deck? Your library is not changed.`;
+}
+
+/** Success copy for a deck-only remove; errors come straight from IPC. */
+export function deviceFileDeletedMessage(name: string): string {
+    return `Deleted "${name}" from the deck`;
+}
+
+/** Plugin removal is a host-side delete with its own dialog copy. */
+export function pluginDeleteConfirmation(): string {
+    return "This plugin and its configuration will be removed. This cannot be undone.";
+}
+
+export function pluginDeletedMessage(name: string): string {
+    return `Removed ${name}`;
 }
 
 export function referenceNotes(

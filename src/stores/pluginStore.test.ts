@@ -7,6 +7,7 @@ import { usePluginStore } from "./pluginStore";
 const mocks = vi.hoisted(() => ({
     listeners: new Map<string, (payload: unknown) => void>(),
     pushToast: vi.fn(),
+    scanReferences: vi.fn(),
 }));
 
 vi.mock("@/ipc/client", () => ({
@@ -20,6 +21,9 @@ vi.mock("@/ipc/client", () => ({
         getConfig: vi.fn(),
         setConfig: vi.fn(),
         invoke: vi.fn(),
+    },
+    storageClient: {
+        scanReferences: mocks.scanReferences,
     },
 }));
 
@@ -62,6 +66,7 @@ describe("pluginStore", () => {
         mocks.listeners.clear();
         vi.resetAllMocks();
         vi.mocked(pluginsClient.list).mockResolvedValue({ ok: true, data: [meta()] });
+        mocks.scanReferences.mockResolvedValue({ ok: true, data: { hits: [], partial: false } });
     });
 
     it("loads the list and maps it to picker registrations", async () => {
@@ -242,6 +247,135 @@ describe("pluginStore", () => {
             "success",
             expect.stringContaining("Saved config"),
         );
+    });
+
+    describe("plugin removal flow", () => {
+        it("opens the dialog immediately, streams notes, then removes and closes", async () => {
+            let resolveScan: (value: {
+                ok: true;
+                data: { hits: Array<{ profile: string; pageId: string }>; partial: boolean };
+            }) => void = () => {};
+            mocks.scanReferences.mockReturnValue(
+                new Promise((resolve) => {
+                    resolveScan = resolve;
+                }),
+            );
+            vi.mocked(pluginsClient.remove).mockResolvedValue({ ok: true, data: undefined });
+            vi.mocked(pluginsClient.getConfig).mockResolvedValue({
+                ok: true,
+                data: { handle: "hello", fields: [], values: {} },
+            });
+            const store = usePluginStore();
+            await store.init();
+            await store.getConfig("hello");
+            emit({ type: "log", handle: "hello", level: "error", message: "old log" });
+            expect(store.configs.hello).toBeDefined();
+            expect(store.logErrors.hello).toBe("old log");
+
+            const running = store.beginRemove("hello");
+            expect(store.removal).toEqual({
+                handle: "hello",
+                name: "Hello",
+                title: "Remove Hello?",
+                message:
+                    "This plugin and its configuration will be removed. This cannot be undone.",
+                notes: [],
+                confirmLabel: "Remove",
+                cancelLabel: "Cancel",
+            });
+            expect(mocks.scanReferences).toHaveBeenCalledWith({
+                kind: "plugin",
+                handle: "hello",
+            });
+
+            resolveScan({
+                ok: true,
+                data: { hits: [{ profile: "main", pageId: "0" }], partial: false },
+            });
+            await vi.waitFor(() =>
+                expect(store.removal?.notes).toEqual([
+                    "1 page still runs this plugin's commands: main / Page 1.",
+                ]),
+            );
+
+            vi.mocked(pluginsClient.list).mockResolvedValue({ ok: true, data: [] });
+            await store.confirmRemove();
+            await running;
+
+            expect(pluginsClient.remove).toHaveBeenCalledWith("hello");
+            expect(store.removal).toBeNull();
+            expect(store.configs.hello).toBeUndefined();
+            expect(store.logErrors.hello).toBeUndefined();
+            expect(mocks.pushToast).toHaveBeenCalledWith("success", "Removed Hello");
+        });
+
+        it("cancels without calling remove and ignores a second begin while open", async () => {
+            const store = usePluginStore();
+            await store.init();
+
+            const running = store.beginRemove("hello");
+            expect(await store.beginRemove("hello")).toBe(false);
+            store.cancelRemove();
+            expect(await running).toBe(false);
+            expect(store.removal).toBeNull();
+            expect(pluginsClient.remove).not.toHaveBeenCalled();
+        });
+
+        it("keeps the dialog and its notes open on failure and retries on confirm", async () => {
+            vi.mocked(pluginsClient.remove)
+                .mockResolvedValueOnce({ ok: false, error: "still running" })
+                .mockResolvedValueOnce({ ok: true, data: undefined });
+            mocks.scanReferences.mockResolvedValue({
+                ok: true,
+                data: { hits: [{ profile: "main", pageId: "2" }], partial: false },
+            });
+            const store = usePluginStore();
+            await store.init();
+
+            const first = store.beginRemove("hello");
+            await vi.waitFor(() =>
+                expect(store.removal?.notes).toContain(
+                    "1 page still runs this plugin's commands: main / Page 3.",
+                ),
+            );
+            expect(await store.confirmRemove()).toBe(false);
+            await first;
+            expect(store.removal?.notes).toEqual([
+                "1 page still runs this plugin's commands: main / Page 3.",
+            ]);
+            expect(store.lastError).toBe("still running");
+            expect(mocks.pushToast).toHaveBeenLastCalledWith("error", "still running");
+
+            expect(mocks.scanReferences).toHaveBeenCalledTimes(1);
+            vi.mocked(pluginsClient.list).mockResolvedValue({ ok: true, data: [] });
+            expect(await store.confirmRemove()).toBe(true);
+            expect(pluginsClient.remove).toHaveBeenCalledTimes(2);
+            expect(mocks.scanReferences).toHaveBeenCalledTimes(1);
+            expect(store.removal).toBeNull();
+            expect(mocks.pushToast).toHaveBeenLastCalledWith("success", "Removed Hello");
+        });
+
+        it("keeps the dialog open with no notes when the scan fails", async () => {
+            mocks.scanReferences.mockResolvedValue({ ok: false, error: "scan failed" });
+            vi.mocked(pluginsClient.remove).mockResolvedValue({ ok: true, data: undefined });
+            const store = usePluginStore();
+            await store.init();
+
+            const running = store.beginRemove("hello");
+            await vi.waitFor(() => expect(store.removal?.notes).toEqual([]));
+            await store.confirmRemove();
+            expect(await running).toBe(true);
+            expect(store.removal).toBeNull();
+        });
+
+        it("ignores removal for an unknown plugin", async () => {
+            const store = usePluginStore();
+            await store.init();
+
+            expect(await store.beginRemove("missing")).toBe(false);
+            expect(store.removal).toBeNull();
+            expect(mocks.scanReferences).not.toHaveBeenCalled();
+        });
     });
 
     it("keeps loading until parallel refreshes finish and lets the latest win", async () => {

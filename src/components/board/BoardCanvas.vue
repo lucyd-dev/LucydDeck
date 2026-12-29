@@ -4,6 +4,7 @@ import { useProfileStore } from "@/stores/profileStore";
 import { useConfirmStore } from "@/stores/confirmStore";
 import { iconBaseName } from "@shared/icons";
 import { BOARD_COLS, BOARD_ROWS } from "@shared/schema";
+import { iconReplaceConfirm, swapKeysConfirm } from "@/editor/editorDialogs";
 import { directionFromKey, moveBoardIndex, parseBoardIndex } from "@/editor/boardNavigation";
 import { ICON_DRAG_TYPE, KEY_DRAG_TYPE } from "@/editor/dragTypes";
 import KeyButton from "./KeyButton.vue";
@@ -69,10 +70,7 @@ async function onDrop(event: DragEvent): Promise<void> {
         const targetOccupied = profile.editor.board[Number(key)]?.occupied === true;
         if (targetOccupied && existing !== iconBaseName(name)) {
             const confirmed = await confirm.ask({
-                title: `Change the icon on Key ${Number(key) + 1}?`,
-                message: `Key ${Number(key) + 1} already has content. Replace its icon with “${name}” and keep the label, colour and actions?`,
-                confirmLabel: "Replace icon",
-                cancelLabel: "Cancel",
+                ...iconReplaceConfirm({ keyIndex: key, imageName: name }),
                 returnFocus: keyElement,
             });
             if (!confirmed) {
@@ -92,10 +90,7 @@ async function onDrop(event: DragEvent): Promise<void> {
     }
     if (profile.editor.board[Number(key)]?.occupied === true) {
         const confirmed = await confirm.ask({
-            title: "Swap keys?",
-            message: `Key ${Number(key) + 1} already has content. Swap the two keys, or cancel to keep both as they are.`,
-            confirmLabel: "Swap",
-            cancelLabel: "Cancel",
+            ...swapKeysConfirm({ keyIndex: key }),
             returnFocus: keyElement,
         });
         if (!confirmed) {

@@ -2,23 +2,26 @@
 import { Trash2 } from "@lucide/vue";
 import IconButton from "@/components/ui/IconButton.vue";
 import Tooltip from "@/components/ui/Tooltip.vue";
-import type { InventoryRow } from "@/device/inventory";
 
-defineProps<{
-    row: InventoryRow;
-    disabledReason?: string;
-    deleting?: boolean;
-}>();
+withDefaults(
+    defineProps<{
+        label: string;
+        tooltip: string;
+        disabled?: boolean;
+        deleting?: boolean;
+    }>(),
+    { disabled: false, deleting: false },
+);
 
 const emit = defineEmits<{ (event: "delete"): void }>();
 </script>
 
 <template>
-    <Tooltip :text="disabledReason ?? 'Delete from deck'">
+    <Tooltip :text="tooltip">
         <IconButton
-            :label="`Delete ${row.name} from deck`"
+            :label="label"
             variant="ghost"
-            :disabled="disabledReason !== undefined || deleting"
+            :disabled="disabled || deleting"
             @click="emit('delete')"
         >
             <Trash2 :size="14" />

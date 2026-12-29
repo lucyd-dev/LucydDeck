@@ -1,20 +1,20 @@
 <script setup lang="ts">
-import { onMounted } from "vue";
+import { computed, onMounted } from "vue";
 import { FolderOpen, Upload } from "@lucide/vue";
+import { localFlashConfirmation } from "@shared/firmwarePresentation";
 import FirmwareProgress from "@/components/device/FirmwareProgress.vue";
 import Button from "@/components/ui/Button.vue";
 import { useSectionQuery } from "@/composables/useSectionQuery";
 import { ACCENT_OPTIONS, THEME_OPTIONS, useSettingsStore } from "@/stores/settingsStore";
 import { useConfirmStore } from "@/stores/confirmStore";
 import { useFirmwareStore } from "@/stores/firmwareStore";
-import { useUsbStore } from "@/stores/usbStore";
 import { DEFAULT_SETTINGS_SECTION, SETTINGS_SECTION_IDS } from "@/views/settingsSections";
 
 const settings = useSettingsStore();
-const usb = useUsbStore();
 const firmware = useFirmwareStore();
 const confirm = useConfirmStore();
 const active = useSectionQuery("settings", SETTINGS_SECTION_IDS, DEFAULT_SETTINGS_SECTION);
+const view = computed(() => firmware.presentation);
 
 const licenses = [
     { name: "LucydDeck", license: settings.license },
@@ -27,24 +27,12 @@ const licenses = [
     { name: "lucide", license: "ISC" },
 ];
 
-function fileSize(bytes: number): string {
-    return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
-}
-
 async function chooseImage(): Promise<void> {
     const image = await firmware.chooseLocal();
     if (image === null) {
         return;
     }
-    const confirmed = await confirm.ask({
-        title: "Flash local firmware?",
-        message:
-            `This writes ${image.name} (${fileSize(image.size)}) to the deck. ` +
-            "Profiles, pages, icons and the active page stay on the deck. " +
-            "Do not unplug the deck while it is writing.",
-        confirmLabel: "Flash firmware",
-        danger: true,
-    });
+    const confirmed = await confirm.ask(localFlashConfirmation(image));
     if (!confirmed) {
         await firmware.cancel();
         return;
@@ -224,24 +212,13 @@ onMounted(() => {
                 <div class="settings-row">
                     <div>
                         <p class="settings-row__label">Local image</p>
-                        <p class="settings-row__value">
-                            {{
-                                firmware.state.image === null
-                                    ? "No image selected"
-                                    : `${firmware.state.image.name} (${fileSize(firmware.state.image.size)})`
-                            }}
-                        </p>
+                        <p class="settings-row__value">{{ view.localFlash.imageLabel }}</p>
                     </div>
                     <div class="settings-row__actions">
                         <Button
                             size="sm"
-                            :loading="firmware.picking || firmware.starting"
-                            :disabled="
-                                !usb.connected ||
-                                usb.syncing ||
-                                usb.transferring ||
-                                firmware.isActive
-                            "
+                            :loading="view.localFlash.loading"
+                            :disabled="!view.localFlash.canChoose"
                             @click="chooseImage()"
                         >
                             <Upload :size="14" />

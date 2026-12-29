@@ -33,7 +33,7 @@ const views = computed(() =>
     TOP_LEVEL_VIEWS.map((view) => ({
         ...view,
         icon: VIEW_ICONS[view.name],
-        hasUpdateDot: viewShowsFirmwareUpdate(view.name, firmware.updateAvailable),
+        hasUpdateDot: viewShowsFirmwareUpdate(view.name, firmware.presentation.updateAvailable),
     })),
 );
 
@@ -127,7 +127,7 @@ watch(
                     class="device-chip"
                     :class="`device-chip--${app.deviceStatus.state}`"
                     type="button"
-                    :disabled="usb.busy || firmware.installing"
+                    :disabled="usb.busy || firmware.presentation.installing"
                     :title="usb.connected ? 'Disconnect the deck' : 'Connect the deck'"
                     @click="usb.toggle()"
                 >

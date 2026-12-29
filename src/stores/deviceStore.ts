@@ -1,11 +1,9 @@
 import { computed, ref, shallowRef, watch } from "vue";
 import { defineStore } from "pinia";
 import type { DeckSnapshot } from "@shared/deckSnapshot";
-import type { DeviceInfo, IpcResponse, ReferenceQuery, ReferenceScanResult } from "@shared/ipc";
-import type { DeleteResult } from "@shared/delete";
+import type { DeviceInfo } from "@shared/ipc";
 import { diffPlanDeletions, diffPlanOperations, planRemovesProfiles } from "@shared/sync";
 import type { DiffPlan } from "@shared/sync";
-import { pageLabel } from "@shared/pages";
 import { deckClient, deleteClient, storageClient, usbClient } from "@/ipc/client";
 import { useAppStore } from "@/stores/appStore";
 import { useConfirmStore } from "@/stores/confirmStore";
@@ -16,11 +14,17 @@ import { useUsbStore } from "@/stores/usbStore";
 import { summarizeInventory } from "@/device/inventory";
 import type { InventoryRow } from "@/device/inventory";
 import {
-    deleteConfirmation,
-    deleteOutcome,
-    profileDeleteConfirmation,
-    referenceNotes,
-} from "@/device/references";
+    buildDeleteDialog,
+    confirmationMessage,
+    runDeleteWithReferences,
+    withDeleteNotes,
+} from "@/device/deleteWithReferences";
+import type { DeleteWithReferencesPorts } from "@/device/deleteWithReferences";
+import { syncProgressView } from "@/device/deviceView";
+import {
+    deckWriteBlockedReason as readDeckWriteBlockedReason,
+    deleteDisabledReason as readDeleteDisabledReason,
+} from "@/device/deviceWrite";
 import { syncAction as readSyncAction } from "@/device/syncAction";
 
 /**
@@ -43,6 +47,28 @@ export const useDeviceStore = defineStore("device", () => {
     const loading = ref(false);
     const stale = ref(false);
     const deletingKey = ref<string | null>(null);
+    const deletingPageId = ref<string | null>(null);
+
+    const deletePorts: DeleteWithReferencesPorts = {
+        async scan(query) {
+            const result = await storageClient.scanReferences(query);
+            return result.ok ? result.data : null;
+        },
+        async present(target, context, notesPromise) {
+            const notes = await notesPromise;
+            const full = withDeleteNotes(buildDeleteDialog(target, context()), notes);
+            return confirm.ask({
+                title: full.title,
+                message: confirmationMessage(full),
+                confirmLabel: full.confirmLabel,
+                ...(full.cancelLabel === undefined ? {} : { cancelLabel: full.cancelLabel }),
+                danger: full.danger,
+            });
+        },
+        toast(level, message) {
+            useAppStore().pushToast(level, message);
+        },
+    };
 
     const info = computed<DeviceInfo | null>(() => snapshot.value?.info ?? null);
     const inventory = computed<InventoryRow[]>(() => snapshot.value?.inventory ?? []);
@@ -57,36 +83,27 @@ export const useDeviceStore = defineStore("device", () => {
     const plannedProfileRemovals = computed(() =>
         plan.value === null ? 0 : plan.value.profilesToDelete.length,
     );
+    const writeInput = computed(() => ({
+        firmwareInstalling: firmware.presentation.installing,
+        syncing: usb.syncing,
+        connected: usb.connected,
+        stale: stale.value,
+    }));
     /** Why no deck write may start: a sync or a firmware update owns the deck. */
-    const deckWriteBlockedReason = computed<string | undefined>(() => {
-        if (firmware.installing) {
-            return "Wait for the firmware update to finish";
-        }
-        if (usb.syncing) {
-            return "Wait for the sync to finish";
-        }
-        return undefined;
-    });
-    const deleteDisabledReason = computed<string | undefined>(() => {
-        const busy = deckWriteBlockedReason.value;
-        if (busy !== undefined) {
-            return busy;
-        }
-        if (!usb.connected) {
-            return "Connect the deck to delete files from the deck";
-        }
-        if (stale.value) {
-            return "Reconnect and refresh before deleting files";
-        }
-        return undefined;
-    });
+    const deckWriteBlockedReason = computed<string | undefined>(() =>
+        readDeckWriteBlockedReason(writeInput.value),
+    );
+    const deleteDisabledReason = computed<string | undefined>(() =>
+        readDeleteDisabledReason(writeInput.value),
+    );
     const canDelete = computed(() => deleteDisabledReason.value === undefined);
+    const syncProgress = computed(() => syncProgressView(usb.syncProgress));
     const syncAction = computed(() =>
         readSyncAction({
             connected: usb.connected,
             stale: stale.value,
             syncing: usb.syncing,
-            updating: firmware.installing,
+            updating: firmware.presentation.installing,
             planLoaded: plan.value !== null,
             planError: planError.value,
             pendingChanges: operations.value,
@@ -174,101 +191,57 @@ export const useDeviceStore = defineStore("device", () => {
         return result !== null;
     }
 
+    /** Context passed to the shared delete flow. */
+    function deleteContext() {
+        return {
+            connected: usb.connected,
+            activeProfile: profile.session.activeProfile,
+        };
+    }
+
+    async function refreshAfterDelete(): Promise<boolean> {
+        await refresh();
+        return true;
+    }
+
     /**
-     * Delete one device-only file. Returns false when the call failed.
+     * Remove one device-only file from the deck. The shared flow asks for
+     * confirmation and reports the result; the library is not touched.
      */
     async function remove(row: InventoryRow): Promise<boolean> {
-        if (!canDelete.value || (row.kind !== "page" && row.kind !== "icon")) {
+        if (row.kind !== "page" && row.kind !== "icon") {
             return false;
         }
         const request =
             row.kind === "page"
                 ? { kind: "page" as const, profile: row.profile ?? "", id: row.pageId ?? "" }
                 : { kind: "icon" as const, name: row.name };
-        deletingKey.value = row.key;
-        try {
-            const result = await usbClient.deleteFile(request);
-            if (!result.ok) {
-                useAppStore().pushToast("error", result.error);
-                return false;
-            }
-            useAppStore().pushToast("success", `Deleted "${row.name}" from the deck`);
-            await refresh();
-            return true;
-        } finally {
-            deletingKey.value = null;
-        }
-    }
-
-    /** Ask the main process where a page, icon or profile is still referenced. */
-    async function scanReferences(query: ReferenceQuery): Promise<ReferenceScanResult | null> {
-        const result = await storageClient.scanReferences(query);
-        return result.ok ? result.data : null;
-    }
-
-    /**
-     * Confirm and report one two-sided delete; the main process owns both
-     * sides. The blocker is checked before the dialog, then the reference scan
-     * supplies the notes, and the aftermath runs only when the library copy is
-     * gone. A deck or library failure leaves the caller's state alone so the
-     * retry is the same action again.
-     */
-    async function deleteThroughOwner(options: {
-        noun: string;
-        request: ReferenceQuery;
-        title: string;
-        confirmLabel: string;
-        /** Defaults to the shared noun copy; a profile names its pages too. */
-        confirmation?: (connected: boolean) => string;
-        settle?: () => Promise<unknown>;
-        deleteItem: () => Promise<IpcResponse<DeleteResult>>;
-        applyAftermath?: () => Promise<void>;
-    }): Promise<boolean> {
-        const blocked = deckWriteBlockedReason.value;
-        if (blocked !== undefined) {
-            useAppStore().pushToast("warning", blocked);
-            return false;
-        }
-
-        const scan = await scanReferences(options.request);
-        const notes = referenceNotes(options.request, scan, profile.session.activeProfile);
-        const confirmation =
-            options.confirmation ??
-            ((connected: boolean) => deleteConfirmation(options.noun, connected));
-        const confirmed = await confirm.ask({
-            title: options.title,
-            message: [confirmation(usb.connected), ...notes].join(" "),
-            confirmLabel: options.confirmLabel,
-            danger: true,
-        });
-        if (!confirmed) {
-            return false;
-        }
-
-        await options.settle?.();
-
-        const result = await options.deleteItem();
-        if (!result.ok) {
-            useAppStore().pushToast("error", result.error);
-            return false;
-        }
-        const outcome = deleteOutcome(options.noun, result.data);
-        useAppStore().pushToast(outcome.level, outcome.message);
-        const deckGone =
-            result.data.deck.status === "deleted" || result.data.deck.status === "missing";
-        if (result.data.library.status !== "deleted") {
-            // The deck copy may be gone even though the library copy stayed.
-            // Refresh that deck state, but leave the library row and editor
-            // alone so the delete can be retried.
-            if (deckGone) {
-                await refresh();
-            }
-            return false;
-        }
-
-        await options.applyAftermath?.();
-        await refresh();
-        return true;
+        const result = await runDeleteWithReferences(
+            {
+                target: { kind: "device-file", row },
+                context: deleteContext,
+                blockedReason: deleteDisabledReason.value,
+                call: async () => {
+                    const response = await usbClient.deleteFile(request);
+                    return response.ok
+                        ? { kind: "device-file" as const, ok: true as const }
+                        : {
+                              kind: "device-file" as const,
+                              ok: false as const,
+                              error: response.error,
+                          };
+                },
+                refresh: refreshAfterDelete,
+                onCallStart: () => {
+                    deletingKey.value = row.key;
+                },
+                onCallEnd: () => {
+                    deletingKey.value = null;
+                },
+            },
+            deletePorts,
+        );
+        return result.ok;
     }
 
     /**
@@ -279,14 +252,21 @@ export const useDeviceStore = defineStore("device", () => {
         if (!icons.has(name)) {
             return false;
         }
-        return deleteThroughOwner({
-            noun: `Icon “${name}”`,
-            request: { kind: "icon", name },
-            title: "Delete icon",
-            confirmLabel: "Delete icon",
-            deleteItem: () => deleteClient.icon(name),
-            applyAftermath: () => icons.applyIconDeleted(name),
-        });
+        const result = await runDeleteWithReferences(
+            {
+                target: { kind: "icon", name },
+                context: deleteContext,
+                blockedReason: deckWriteBlockedReason.value,
+                call: async () => ({
+                    kind: "two-sided",
+                    response: await deleteClient.icon(name),
+                }),
+                applyAftermath: () => icons.applyIconDeleted(name),
+                refresh: refreshAfterDelete,
+            },
+            deletePorts,
+        );
+        return result.ok;
     }
 
     /**
@@ -299,15 +279,27 @@ export const useDeviceStore = defineStore("device", () => {
         if (profileName === "" || !profile.session.pages.some((page) => page.id === id)) {
             return false;
         }
-        return deleteThroughOwner({
-            noun: pageLabel(id),
-            request: { kind: "page", profile: profileName, id },
-            title: "Delete page",
-            confirmLabel: "Delete page",
-            settle: () => profile.intents.flushPending(),
-            deleteItem: () => deleteClient.page(profileName, id),
-            applyAftermath: () => profile.intents.applyPageDeleted(profileName, id),
-        });
+        deletingPageId.value = id;
+        try {
+            const result = await runDeleteWithReferences(
+                {
+                    target: { kind: "page", profile: profileName, id },
+                    context: deleteContext,
+                    blockedReason: deckWriteBlockedReason.value,
+                    settle: () => profile.intents.flushPending(),
+                    call: async () => ({
+                        kind: "two-sided",
+                        response: await deleteClient.page(profileName, id),
+                    }),
+                    applyAftermath: () => profile.intents.applyPageDeleted(profileName, id),
+                    refresh: refreshAfterDelete,
+                },
+                deletePorts,
+            );
+            return result.ok;
+        } finally {
+            deletingPageId.value = null;
+        }
     }
 
     /** The library must keep one profile, and only a profile it lists can go. */
@@ -336,16 +328,22 @@ export const useDeviceStore = defineStore("device", () => {
         if (isOnlyProfile(name)) {
             return false;
         }
-        return deleteThroughOwner({
-            noun: `Profile “${name}”`,
-            request: { kind: "profile", name },
-            title: "Delete profile",
-            confirmLabel: "Delete profile",
-            confirmation: (connected) => profileDeleteConfirmation(name, connected),
-            settle: () => profile.intents.settleProfileWrites(name),
-            deleteItem: () => deleteClient.profile(name),
-            applyAftermath: () => profile.intents.applyProfileDeleted(name),
-        });
+        const result = await runDeleteWithReferences(
+            {
+                target: { kind: "profile", name },
+                context: deleteContext,
+                blockedReason: deckWriteBlockedReason.value,
+                settle: () => profile.intents.settleProfileWrites(name),
+                call: async () => ({
+                    kind: "two-sided",
+                    response: await deleteClient.profile(name),
+                }),
+                applyAftermath: () => profile.intents.applyProfileDeleted(name),
+                refresh: refreshAfterDelete,
+            },
+            deletePorts,
+        );
+        return result.ok;
     }
 
     return {
@@ -357,6 +355,7 @@ export const useDeviceStore = defineStore("device", () => {
         loading,
         stale,
         deletingKey,
+        deletingPageId,
         summary,
         operations,
         plannedDeletions,
@@ -366,6 +365,7 @@ export const useDeviceStore = defineStore("device", () => {
         deckWriteBlockedReason,
         profileDeleteBlockedReason,
         syncAction,
+        syncProgress,
         refresh,
         syncNow,
         remove,
