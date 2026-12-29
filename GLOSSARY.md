@@ -24,6 +24,14 @@ _Avoid_: Page number, page id
 A page's identity, canonical upload bytes and CRC-32, built once by `createPageArtifact` in `shared/artifact.ts`. The bytes are what the deck receives; the CRC covers their zero-padded stream and is the hash the library lists.
 _Avoid_: Page payload, serialized page, blob
 
+**Page document**:
+The open page's working copy, undo history, dirty/revision state, save state, external-change proposal and thumbnails, owned by `PageDocument` in `src/editor/pageDocument.ts`. One write loop saves it; one dirty rule (`revision` vs the saved baseline) drives autosave, flush, delete settle and the save indicator.
+_Avoid_: Editor state, page buffer, store page
+
+**Editor session**:
+The active profile and page, library listings, selection, clipboard, loading/error state and toast policy, owned by the session store (`useProfileStore`). It exposes readonly projections and intents, never raw page buttons.
+_Avoid_: Profile store state, UI state
+
 **Entity name**:
 A name that creates a profile directory or an icon file: 1 to 64 bytes of ASCII letters, digits, space, `-` and `_`, with no leading or trailing space. A new name is sanitized to this grammar before it is stored or sent; a name already on the card is only checked for path safety.
 _Avoid_: Filename, slug, safe name

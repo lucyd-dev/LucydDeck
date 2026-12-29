@@ -50,7 +50,7 @@ The next workstream writes its own spec in the tracker.
 - `electron/main/services/`: `StorageService`, `UsbService`, `FileTransfer`, `DeviceLock`, `DeviceService`, `ImagePipelineService`, `DeckSnapshotService`, `SyncExecutor`, `DeleteService`, `FirmwareService`, `ReleaseSource`.
 - `electron/main/services/flash/`: the esptool adapter, USB port fingerprint, ROM-port locator and quit guard for local firmware flashes.
 - `electron/main/ipc/register.ts`: every channel. `electron/preload.ts` exposes `window.lucyd`.
-- `src/`: Vue 3 renderer, Pinia stores, router, `AppShell`, board, inspector and views.
+- `src/`: Vue 3 renderer, Pinia stores, router, `AppShell`, board, inspector and views. `src/editor/pageDocument.ts` is the page document seam (clone/validate, history, one write loop, external changes, thumbnails); `src/stores/profileStore.ts` is the session store exposing readonly `session`/`editor` projections and documented `intents` only.
 - `scripts/cdp.mjs`: drives the running renderer over CDP for UI checks.
 
 The wire, the opcodes and the firmware gaps are in `docs/protocol.md`. The firmware source and its `wiki/` live in the firmware repository.
