@@ -193,4 +193,41 @@ describe("DeviceView sections and copy", () => {
         expect(text).not.toContain("CRC32");
         wrapper.unmount();
     });
+
+    it("shows a loading state before the first deck information arrives", async () => {
+        let resolveSnapshot: (value: { ok: true; data: DeckSnapshot }) => void = () => {};
+        mocks.snapshot.mockReturnValueOnce(
+            new Promise((resolve) => {
+                resolveSnapshot = resolve;
+            }),
+        );
+        const router = createRouter({
+            history: createMemoryHistory(),
+            routes: [{ path: "/device", component: DeviceView }],
+        });
+        await router.push("/device?section=info");
+        await router.isReady();
+        const wrapper = mount(DeviceView, { global: { plugins: [router] } });
+        await flushPromises();
+
+        expect(wrapper.text()).toContain("Loading deck information…");
+        expect(wrapper.text()).not.toContain("No deck information yet");
+
+        resolveSnapshot({
+            ok: true,
+            data: snapshot({
+                info: {
+                    firmwareVersion: "0.4.0",
+                    protocolVersion: "1",
+                    board: "WAVESHARE_ESP32_S3_TOUCH_LCD_4_3",
+                    freeSpaceKb: 2048,
+                },
+            }),
+        });
+        await flushPromises();
+        await flushPromises();
+        expect(wrapper.text()).not.toContain("Loading deck information…");
+        expect(wrapper.text()).toContain("Deck firmware version");
+        wrapper.unmount();
+    });
 });

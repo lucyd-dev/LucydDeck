@@ -13,6 +13,7 @@ import {
 import { pageLabel } from "@shared/pages";
 import Button from "@/components/ui/Button.vue";
 import EmptyState from "@/components/ui/EmptyState.vue";
+import LoadingState from "@/components/ui/LoadingState.vue";
 import Tooltip from "@/components/ui/Tooltip.vue";
 import FirmwareSection from "@/components/device/FirmwareSection.vue";
 import HashValue from "@/components/device/HashValue.vue";
@@ -230,7 +231,13 @@ watch(
                     </span>
                 </div>
 
-                <template v-if="device.info">
+                <LoadingState
+                    v-if="device.loading && !device.info"
+                    compact
+                    label="Loading deck information…"
+                />
+
+                <template v-else-if="device.info">
                     <div class="info-grid">
                         <div class="info-item">
                             <p class="info-item__label">Deck firmware version</p>
