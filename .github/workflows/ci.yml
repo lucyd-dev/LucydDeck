@@ -11,10 +11,11 @@ concurrency:
     cancel-in-progress: true
 
 jobs:
+    # Fast sanity checks run on every pull request and every push to main.
+    # A release-please commit is built and published by the release workflow,
+    # so checking it again here only duplicates that work.
     lint-typecheck:
         name: Lint & Typecheck
-        # A release-please commit is built and published by the release workflow,
-        # so building it again here only duplicates that work.
         if: "${{ github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'chore(main): release ') }}"
         runs-on: ubuntu-latest
         timeout-minutes: 15
@@ -51,9 +52,12 @@ jobs:
             - name: Test
               run: npm run test
 
+    # Pull requests build the full installers; pushes to main only run the fast
+    # checks above. The release workflow builds and publishes release artifacts
+    # separately, so main pushes do not need a duplicate build.
     build-artifacts:
         name: Build & Upload (${{ matrix.name }})
-        if: "${{ github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'chore(main): release ') }}"
+        if: github.event_name == 'pull_request'
         strategy:
             fail-fast: false
             matrix:
