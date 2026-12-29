@@ -1,4 +1,4 @@
-import { isEntityName } from "./names";
+import { isEntityName, sanitizeEntityName } from "./names";
 import type { LibraryScan } from "./deckSnapshot";
 import type { DeckInventory } from "./inventory";
 import { type DiffPlan, type ProfileRename, emptyDiffPlan } from "./sync";
@@ -16,6 +16,32 @@ export class SyncPlanError extends Error {
         this.name = "SyncPlanError";
         this.code = code;
     }
+}
+
+/** A local icon the planner refuses to create because its name is pre-grammar. */
+export interface SkippedLegacyIcon {
+    name: string;
+    /** What `sanitizeEntityName` would produce, for the caller's log note. */
+    sanitized: string;
+}
+
+/**
+ * The local icons the legacy-name rule skips: unreadable icons are handled by
+ * the icon error policy, and an icon the deck already has may be overwritten.
+ * Shared with the caller so its log note never re-derives the rule.
+ */
+export function skippedLegacyIcons(
+    library: LibraryScan,
+    deck: DeckInventory,
+): SkippedLegacyIcon[] {
+    const unusable = new Set(library.iconErrors.map((icon) => icon.name));
+    const deckNames = new Set(deck.icons.map((icon) => icon.name));
+    return library.inventory.icons
+        .filter(
+            (icon) =>
+                !unusable.has(icon.name) && !isEntityName(icon.name) && !deckNames.has(icon.name),
+        )
+        .map((icon) => ({ name: icon.name, sanitized: sanitizeEntityName(icon.name) }));
 }
 
 export interface SyncPolicy {
@@ -225,16 +251,17 @@ export function planSync(
     const deviceIcons = new Map<string, Crc32 | null>(
         deviceInventory.icons.map((icon) => [icon.name, icon.hash]),
     );
+    const skippedLegacy = new Set(skippedLegacyIcons(scan, deviceInventory).map((icon) => icon.name));
 
     for (const icon of localIcons) {
         if (unusableIcons.has(icon.name)) {
             continue;
         }
         const localHash = icon.hash;
-        if (!isEntityName(icon.name) && !deviceIcons.has(icon.name)) {
-            // A legacy name is only writable when the deck already has that
-            // file (the firmware's overwrite exception). A new one would be
-            // rejected, so leave it out instead of aborting the whole sync.
+        // A legacy name is only writable when the deck already has that file
+        // (the firmware's overwrite exception). A new one would be rejected,
+        // so leave it out instead of aborting the whole sync.
+        if (skippedLegacy.has(icon.name)) {
             continue;
         }
         const deviceHash = deviceIcons.get(icon.name);
@@ -244,7 +271,11 @@ export function planSync(
             deviceHash === null ||
             deviceHash !== localHash
         ) {
-            plan.iconsToUpload.push({ name: icon.name });
+            plan.iconsToUpload.push(
+                isEntityName(icon.name)
+                    ? { name: icon.name }
+                    : { name: icon.name, allowLegacyName: true },
+            );
         }
     }
 

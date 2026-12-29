@@ -141,15 +141,21 @@ export class StorageService {
 
     /**
      * CRC-32 of a stored icon file (matches the device list hash), or `null`
-     * when the file does not exist. Single hashing helper for `icons:list` so
-     * the algorithm cannot drift; the library scan reads each file once.
+     * when the file does not exist. Uses the same read-and-hash helper as the
+     * library scan so the algorithm cannot drift.
      */
     iconHash(name: string): Crc32 | null {
         const file = this.iconFilePath(name);
         if (!fs.existsSync(file)) {
             return null;
         }
-        return crc32Upload(new Uint8Array(fs.readFileSync(file)));
+        return this.readIconData(file).hash;
+    }
+
+    /** Read one icon file once and hash the exact bytes read. */
+    private readIconData(file: string): { bytes: Uint8Array; hash: Crc32 } {
+        const bytes = new Uint8Array(fs.readFileSync(file));
+        return { bytes, hash: crc32Upload(bytes) };
     }
 
     /** List stored `icons/*.png` as `{name (base), path}`, sorted by name. */
@@ -444,7 +450,7 @@ export class StorageService {
     /**
      * Walk the library once and return everything inventory, planning and
      * execution need: page/icon hashes, references, any page/icon that could
-     * not be read, and the upload payloads from that same read. A page file is
+     * not be read, and the source artifacts from that same read. A page file is
      * read and hashed once (through its artifact), and an icon file is read and
      * hashed once; no `listPages()` pass runs first, so nothing is read or
      * hashed twice. No cache.
@@ -532,10 +538,9 @@ export class StorageService {
         }
         for (const icon of iconEntries) {
             try {
-                const bytes = new Uint8Array(fs.readFileSync(this.iconFilePath(icon.name)));
-                const hash = crc32Upload(bytes);
+                const { bytes, hash } = this.readIconData(this.iconFilePath(icon.name));
                 icons.push({ name: icon.name, hash });
-                iconFiles.push({ name: icon.name, bytes, hash });
+                iconFiles.push({ name: icon.name, bytes });
             } catch (error) {
                 const message = error instanceof Error ? error.message : String(error);
                 iconErrors.push({ name: icon.name, message });

@@ -677,7 +677,6 @@ describe("StorageService library scan", () => {
             {
                 name: "github",
                 bytes: new Uint8Array(png),
-                hash: crc32Upload(new Uint8Array(png)),
             },
         ]);
         expect(scan.inventory).toEqual({
@@ -710,6 +709,33 @@ describe("StorageService library scan", () => {
             ],
             icons: [{ name: "github", hash: crc32Upload(new Uint8Array(png)) }],
         });
+    });
+
+    it("reads each icon file once during the scan", () => {
+        storage.createProfile("main");
+        const png = Buffer.from([4, 5, 6]);
+        const iconPath = path.join(storage.iconsDir(), "github.png");
+        fs.writeFileSync(iconPath, png);
+        const original = fs.readFileSync.bind(fs);
+        const reads: string[] = [];
+        const spy = vi.spyOn(fs, "readFileSync").mockImplementation(((
+            ...args: Parameters<typeof fs.readFileSync>
+        ) => {
+            reads.push(String(args[0]));
+            return original(...args);
+        }) as typeof fs.readFileSync);
+
+        try {
+            const scan = storage.scanLibrary();
+
+            expect(reads.filter((file) => file === iconPath)).toHaveLength(1);
+            expect(scan.inventory.icons).toEqual([
+                { name: "github", hash: crc32Upload(new Uint8Array(png)) },
+            ]);
+            expect(scan.iconFiles).toEqual([{ name: "github", bytes: new Uint8Array(png) }]);
+        } finally {
+            spy.mockRestore();
+        }
     });
 
     it("keeps an unreadable page with an unknown hash and records the error", () => {

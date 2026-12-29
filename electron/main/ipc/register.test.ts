@@ -459,7 +459,7 @@ describe("IPC deck ownership guards", () => {
         expect(lock.busy).toBe(false);
     });
 
-    it("executes the exact snapshot plan and keeps its upload payloads in main", async () => {
+    it("executes the exact snapshot plan and keeps its source artifacts in main", async () => {
         storage.savePage("main", "0", { buttons: { "0": { label: "Hi", click: [] } } });
         const snapshot = await invoke(channels.deck.snapshot, undefined);
         const data = (snapshot as { ok: true; data: { planId: string; plan: { pagesToUpload: unknown[] } } }).data;

@@ -162,7 +162,7 @@ describe("DeckSnapshotService", () => {
         const bundle = snapshot.planFor(result.planId!);
         expect(bundle).not.toBeNull();
         expect(bundle?.plan).toBe(result.plan);
-        expect(bundle?.uploads.page({ profile: "main", id: "1" })).not.toBeNull();
+        expect(bundle?.sources.page({ profile: "main", id: "1" })).not.toBeNull();
         expect("pageArtifacts" in result).toBe(false);
         expect("iconFiles" in result).toBe(false);
         expect(JSON.stringify(result)).not.toContain("pageArtifacts");
@@ -404,6 +404,19 @@ describe("DeckSnapshotService", () => {
         expect(failed.plan).toBeNull();
         expect(failed.planId).toBeNull();
         expect(snapshot.planFor(first.planId!)).toBeNull();
+    });
+
+    it("logs a skipped legacy icon from the pure planner decision", async () => {
+        storage.createProfile("main");
+        fs.writeFileSync(path.join(storage.iconsDir(), "v1.2.png"), Buffer.from([1]));
+        device.images = [];
+
+        const result = await service().snapshot();
+
+        expect(result.plan?.iconsToUpload).toEqual([]);
+        expect(vi.mocked(log.warn)).toHaveBeenCalledWith(
+            expect.stringContaining('icon "v1.2" cannot be created on the deck'),
+        );
     });
 
 });

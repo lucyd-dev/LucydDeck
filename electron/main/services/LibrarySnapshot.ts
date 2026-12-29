@@ -1,18 +1,16 @@
 import type { PageArtifact } from "@shared/artifact";
 import type { LibraryScan } from "@shared/deckSnapshot";
 import type { SyncPageRef } from "@shared/sync";
-import type { Crc32 } from "@shared/types";
 
-/** One icon file as read and hashed by the library scan. */
+/** One icon file as read by the library scan; its hash stays in the inventory. */
 export interface LibraryIconFile {
     name: string;
     bytes: Uint8Array;
-    hash: Crc32;
 }
 
 /**
  * The one walk over the local library for a snapshot. It carries both the
- * summary facts the snapshot and planner need and the upload payloads from
+ * summary facts the snapshot and planner need and the source artifacts from
  * the same read, so no page or icon is read or hashed a second time.
  */
 export interface LibrarySnapshot extends LibraryScan {
@@ -22,14 +20,14 @@ export interface LibrarySnapshot extends LibraryScan {
     iconFiles: LibraryIconFile[];
 }
 
-/** Upload payloads pulled from the library snapshot that built the plan. */
-export interface SyncUploads {
+/** Source artifacts and icon bytes pulled from the library snapshot that built the plan. */
+export interface SyncSources {
     page(ref: SyncPageRef): PageArtifact | null;
     icon(name: string): Uint8Array | null;
 }
 
-/** Index a library snapshot's payloads for the sync executor. */
-export function uploadsForLibrarySnapshot(snapshot: LibrarySnapshot): SyncUploads {
+/** Index a library snapshot's source data for the sync executor. */
+export function sourcesForLibrarySnapshot(snapshot: LibrarySnapshot): SyncSources {
     const pages = new Map<string, PageArtifact>();
     for (const artifact of snapshot.pageArtifacts) {
         pages.set(`${artifact.identity.profile}/${artifact.identity.pageId}`, artifact);

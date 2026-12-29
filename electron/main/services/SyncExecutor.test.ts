@@ -3,7 +3,7 @@ import { createPageArtifact, type PageArtifact } from "@shared/artifact";
 import type { SyncProgressPayload, TransferProgressEvent } from "@shared/ipc";
 import { type DiffPlan, emptyDiffPlan } from "@shared/sync";
 import { DeviceLock, DeviceLockError } from "./DeviceLock";
-import type { SyncUploads } from "./LibrarySnapshot";
+import type { SyncSources } from "./LibrarySnapshot";
 import { SyncExecutor } from "./SyncExecutor";
 import type {
     SyncDeviceClient,
@@ -120,10 +120,10 @@ class MockTransfer implements SyncTransferClient {
     }
 }
 
-function uploads(input: {
+function sources(input: {
     pages?: Record<string, PageArtifact>;
     icons?: Record<string, Uint8Array>;
-} = {}): SyncUploads {
+} = {}): SyncSources {
     return {
         page: (ref) => input.pages?.[`${ref.profile}/${ref.id}`] ?? null,
         icon: (name) => input.icons?.[name] ?? null,
@@ -153,7 +153,7 @@ describe("SyncExecutor", () => {
     });
 
     it("is a no-op for an empty plan and reports done", async () => {
-        const result = await executor.execute(emptyDiffPlan(), uploads());
+        const result = await executor.execute(emptyDiffPlan(), sources());
 
         expect(device.calls).toEqual([]);
         expect(result).toEqual({
@@ -181,20 +181,36 @@ describe("SyncExecutor", () => {
 
         const result = await executor.execute(
             plan,
-            uploads({
+            sources({
                 pages: { "main/0": page },
                 icons: { icon: iconBytes },
             }),
         );
 
         expect(device.calls).toEqual(["icon:icon", "page:main/0"]);
-        expect(device.iconUploads).toEqual([
-            { name: "icon", bytes: iconBytes, options: { allowLegacyName: true } },
-        ]);
+        expect(device.iconUploads).toHaveLength(1);
+        expect(device.iconUploads[0]).toMatchObject({ name: "icon", bytes: iconBytes });
+        expect(device.iconUploads[0]?.options).toBeUndefined();
         expect(device.pageUploads).toEqual([page]);
         expect(device.pageUploads[0]).toBe(page);
         expect(result.uploadedIcons).toEqual([{ name: "icon" }]);
         expect(result.uploadedPages).toEqual([{ profile: "main", id: "0" }]);
+    });
+
+    it("uses the existing-name path only when the plan allowed a legacy icon", async () => {
+        const plan = planWith({
+            iconsToUpload: [{ name: "v1.2", allowLegacyName: true }],
+        });
+
+        await executor.execute(plan, sources({ icons: { "v1.2": Uint8Array.from([1]) } }));
+
+        expect(device.iconUploads).toEqual([
+            {
+                name: "v1.2",
+                bytes: Uint8Array.from([1]),
+                options: { allowLegacyName: true },
+            },
+        ]);
     });
 
     it("runs operations in plan order: create, rename, upload, removals, active", async () => {
@@ -212,7 +228,7 @@ describe("SyncExecutor", () => {
 
         const result = await executor.execute(
             plan,
-            uploads({ pages: { "renamed/0": page }, icons: { pic: Uint8Array.from([1]) } }),
+            sources({ pages: { "renamed/0": page }, icons: { pic: Uint8Array.from([1]) } }),
         );
 
         expect(device.calls).toEqual([
@@ -250,7 +266,7 @@ describe("SyncExecutor", () => {
             pagesToUpload: [{ profile: "main", id: "0" }],
         });
 
-        await expect(executor.execute(plan, uploads())).rejects.toThrow(
+        await expect(executor.execute(plan, sources())).rejects.toThrow(
             /page main\/0 has no artifact/,
         );
         expect(device.calls).toEqual([]);
@@ -261,7 +277,7 @@ describe("SyncExecutor", () => {
     it("refuses a plan whose icon bytes are missing before touching the deck", async () => {
         const plan = planWith({ iconsToUpload: [{ name: "pic" }] });
 
-        await expect(executor.execute(plan, uploads())).rejects.toThrow(
+        await expect(executor.execute(plan, sources())).rejects.toThrow(
             /icon "pic" has no bytes/,
         );
         expect(device.calls).toEqual([]);
@@ -276,7 +292,7 @@ describe("SyncExecutor", () => {
         device.failOn = "createProfile";
 
         await expect(
-            executor.execute(plan, uploads({ pages: { "main/0": artifact() } })),
+            executor.execute(plan, sources({ pages: { "main/0": artifact() } })),
         ).rejects.toThrow(/boom:createProfile/);
 
         expect(progress.at(-1)).toMatchObject({ phase: "aborted" });
@@ -297,7 +313,7 @@ describe("SyncExecutor", () => {
     ])("refuses to run while a $name owns the deck", async ({ hold, release }) => {
         expect(hold(lock)).toBe(true);
 
-        await expect(executor.execute(emptyDiffPlan(), uploads())).rejects.toBeInstanceOf(
+        await expect(executor.execute(emptyDiffPlan(), sources())).rejects.toBeInstanceOf(
             DeviceLockError,
         );
 
@@ -315,7 +331,7 @@ describe("SyncExecutor", () => {
         };
         const plan = planWith({ profilesToCreate: ["main"] });
 
-        await executor.execute(plan, uploads());
+        await executor.execute(plan, sources());
 
         expect(lockedDuringCall).toBe(true);
         expect(lock.busy).toBe(false);
@@ -336,7 +352,7 @@ describe("SyncExecutor", () => {
         };
         const plan = planWith({ iconsToUpload: [{ name: "pic" }] });
 
-        await executor.execute(plan, uploads({ icons: { pic: Uint8Array.from([1]) } }));
+        await executor.execute(plan, sources({ icons: { pic: Uint8Array.from([1]) } }));
 
         expect(progress).toContainEqual(
             expect.objectContaining({

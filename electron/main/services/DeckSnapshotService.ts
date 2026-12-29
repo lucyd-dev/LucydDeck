@@ -6,12 +6,12 @@ import type { DeckSnapshot } from "@shared/deckSnapshot";
 import { buildInventory } from "@shared/inventory";
 import type { DeckInventory } from "@shared/inventory";
 import type { DiffPlan } from "@shared/sync";
-import { SyncPlanError, planSync } from "@shared/syncPlan";
+import { SyncPlanError, planSync, skippedLegacyIcons } from "@shared/syncPlan";
 import { DeviceLockError } from "./DeviceLock";
 import type { DeviceLock } from "./DeviceLock";
 import type { StorageService } from "./StorageService";
-import { uploadsForLibrarySnapshot } from "./LibrarySnapshot";
-import type { SyncUploads } from "./LibrarySnapshot";
+import { sourcesForLibrarySnapshot } from "./LibrarySnapshot";
+import type { SyncSources } from "./LibrarySnapshot";
 
 /** Minimal deck surface `DeckSnapshotService` reads. */
 export interface SnapshotDeviceClient {
@@ -34,11 +34,11 @@ interface LastDeckRead {
     inventory: DeckInventory;
 }
 
-/** One plan from a snapshot together with the upload payloads that built it. */
+/** One plan from a snapshot together with the source artifacts that built it. */
 export interface DeckPlanBundle {
     planId: string;
     plan: DiffPlan;
-    uploads: SyncUploads;
+    sources: SyncSources;
 }
 
 export const SyncPlanStaleErrorCodes = {
@@ -64,7 +64,7 @@ const MAX_RETAINED_PLANS = 2;
 /**
  * Owns what the app knows about the deck. A connected request reads device
  * info and both lists exactly once plus one library scan; the plan and its
- * upload payloads are built from those same results. The last successful deck
+ * source artifacts are built from those same results. The last successful deck
  * read stays in process memory so an offline refresh can rebuild rows against
  * the fresh library without making the snapshot syncable. No persistent cache.
  */
@@ -94,9 +94,9 @@ export class DeckSnapshotService {
         return this.plans.get(planId) ?? null;
     }
 
-    private retainPlan(plan: DiffPlan, uploads: SyncUploads): string {
+    private retainPlan(plan: DiffPlan, sources: SyncSources): string {
         const planId = `plan-${++this.planSequence}`;
-        this.plans.set(planId, { planId, plan, uploads });
+        this.plans.set(planId, { planId, plan, sources });
         while (this.plans.size > MAX_RETAINED_PLANS) {
             const oldest = this.plans.keys().next().value;
             if (oldest === undefined) {
@@ -145,15 +145,23 @@ export class DeckSnapshotService {
             }
             if (
                 scan.inventory.profiles.length === 0 &&
-                normalized.inventory.profiles.length > 0 &&
-                plan.profilesToDelete.length === 0
+                normalized.inventory.profiles.length > 0
             ) {
                 log.info(
                     `[sync] the library has no profiles; leaving ${normalized.inventory.profiles.length} ` +
                         "deck profile(s) in place",
                 );
             }
-            planId = this.retainPlan(plan, uploadsForLibrarySnapshot(scan));
+            for (const skipped of skippedLegacyIcons(scan, normalized.inventory)) {
+                log.warn(
+                    `[sync] icon "${skipped.name}" cannot be created on the deck: not an entity name` +
+                        (skipped.sanitized === ""
+                            ? ""
+                            : ` (would sanitize to "${skipped.sanitized}"); rename the file to send it`) +
+                        "; skipping",
+                );
+            }
+            planId = this.retainPlan(plan, sourcesForLibrarySnapshot(scan));
         } catch (error) {
             if (!(error instanceof SyncPlanError)) {
                 throw error;

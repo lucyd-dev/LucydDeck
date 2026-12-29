@@ -14,6 +14,12 @@ export interface SyncPageRef {
 
 export interface SyncIconRef {
     name: string;
+    /**
+     * Set by the planner when an icon stored under a pre-grammar name may
+     * overwrite the deck copy under the existing-name rule. New names omit it
+     * and keep the device's new-name validation.
+     */
+    allowLegacyName?: true;
 }
 
 /**

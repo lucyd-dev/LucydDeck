@@ -3,13 +3,15 @@ import type { PageArtifact } from "@shared/artifact";
 import type { SyncProgressPayload, TransferProgressEvent } from "@shared/ipc";
 import {
     type DiffPlan,
+    type SyncIconRef,
+    type SyncPageRef,
     type SyncResult,
     diffPlanDeletions,
     diffPlanOperations,
 } from "@shared/sync";
 import { DeviceLockError } from "./DeviceLock";
 import type { DeviceLock } from "./DeviceLock";
-import type { SyncUploads } from "./LibrarySnapshot";
+import type { SyncSources } from "./LibrarySnapshot";
 
 /** Minimal device surface the sync executor needs (satisfied by `DeviceService`). */
 export interface SyncDeviceClient {
@@ -43,18 +45,14 @@ export interface SyncExecutorOptions {
     lock?: DeviceLock;
 }
 
-function pageKey(profile: string, id: string): string {
-    return `${profile}/${id}`;
-}
-
 /**
  * Executes one `DiffPlan` against the deck. It creates profiles, sends
- * detected renames, uploads icons and pages from the snapshot that built the
+ * detected renames, sends icons and pages from the snapshot that built the
  * plan, removes device files and profiles in the plan order, and activates the
  * requested profile, emitting `sync:progress` payloads throughout.
  *
- * Every decision is already in the plan and every upload payload comes from
- * the matching library snapshot; this class decides nothing.
+ * Every decision is already in the plan and every file payload comes from the
+ * matching library snapshot; this class decides nothing.
  */
 export class SyncExecutor {
     private readonly device: SyncDeviceClient;
@@ -96,46 +94,47 @@ export class SyncExecutor {
      * released however it ends; a sync never shares the deck with an update
      * or a direct write.
      */
-    async execute(plan: DiffPlan, uploads: SyncUploads): Promise<SyncResult> {
+    async execute(plan: DiffPlan, sources: SyncSources): Promise<SyncResult> {
         if (this.lock !== undefined && !this.lock.beginSync()) {
             throw new DeviceLockError(this.lock.current() ?? "update");
         }
         try {
-            return await this.executeLocked(plan, uploads);
+            return await this.executeLocked(plan, sources);
         } finally {
             this.lock?.endSync();
         }
     }
 
-    private resolveUploads(
+    private resolveSources(
         plan: DiffPlan,
-        uploads: SyncUploads,
-    ): { pages: Map<string, PageArtifact>; icons: Map<string, Uint8Array> } {
-        const pages = new Map<string, PageArtifact>();
-        for (const page of plan.pagesToUpload) {
-            const artifact = uploads.page(page);
+        sources: SyncSources,
+    ): {
+        pages: Array<{ page: SyncPageRef; artifact: PageArtifact }>;
+        icons: Array<{ icon: SyncIconRef; bytes: Uint8Array }>;
+    } {
+        const pages = plan.pagesToUpload.map((page) => {
+            const artifact = sources.page(page);
             if (artifact === null) {
                 throw new Error(
                     `Sync plan page ${page.profile}/${page.id} has no artifact in the library snapshot`,
                 );
             }
-            pages.set(pageKey(page.profile, page.id), artifact);
-        }
-        const icons = new Map<string, Uint8Array>();
-        for (const icon of plan.iconsToUpload) {
-            const bytes = uploads.icon(icon.name);
+            return { page, artifact };
+        });
+        const icons = plan.iconsToUpload.map((icon) => {
+            const bytes = sources.icon(icon.name);
             if (bytes === null) {
                 throw new Error(
                     `Sync plan icon "${icon.name}" has no bytes in the library snapshot`,
                 );
             }
-            icons.set(icon.name, bytes);
-        }
+            return { icon, bytes };
+        });
         return { pages, icons };
     }
 
-    private async executeLocked(plan: DiffPlan, uploads: SyncUploads): Promise<SyncResult> {
-        const { pages: pageArtifacts, icons: iconBytes } = this.resolveUploads(plan, uploads);
+    private async executeLocked(plan: DiffPlan, sources: SyncSources): Promise<SyncResult> {
+        const { pages: pageSources, icons: iconSources } = this.resolveSources(plan, sources);
         const total = diffPlanOperations(plan) + diffPlanDeletions(plan);
         const result: SyncResult = {
             createdProfiles: [],
@@ -190,19 +189,19 @@ export class SyncExecutor {
                 tick("rename", `${rename.from} -> ${rename.to}`);
             }
 
-            for (const icon of plan.iconsToUpload) {
-                // The planner already decided this name may be written (a
-                // legacy name only when the deck already has it); the executor
-                // uses the existing-name device path without re-checking policy.
-                await this.device.uploadIcon(icon.name, iconBytes.get(icon.name)!, {
-                    allowLegacyName: true,
-                });
+            for (const { icon, bytes } of iconSources) {
+                // The planner already decided whether this icon uses the
+                // existing-name path (a legacy name the deck already has).
+                await this.device.uploadIcon(
+                    icon.name,
+                    bytes,
+                    icon.allowLegacyName === true ? { allowLegacyName: true } : undefined,
+                );
                 result.uploadedIcons.push(icon);
                 tick("icon", icon.name);
             }
 
-            for (const page of plan.pagesToUpload) {
-                const artifact = pageArtifacts.get(pageKey(page.profile, page.id))!;
+            for (const { page, artifact } of pageSources) {
                 await this.device.uploadPage(artifact);
                 result.uploadedPages.push(page);
                 tick("page", `${page.profile}/${page.id}`);

@@ -407,7 +407,7 @@ export function registerIpcHandlers(services: IpcServices): void {
         }
         return {
             ok: true,
-            data: await sync.execute(bundle.plan, bundle.uploads),
+            data: await sync.execute(bundle.plan, bundle.sources),
         };
     });
 

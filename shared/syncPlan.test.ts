@@ -131,7 +131,7 @@ describe("planSync", () => {
             policy(),
         );
 
-        expect(plan.iconsToUpload).toEqual([{ name: "v1.2" }]);
+        expect(plan.iconsToUpload).toEqual([{ name: "v1.2", allowLegacyName: true }]);
     });
 
     it("keeps a profile whose name predates the entity grammar", () => {
@@ -220,6 +220,33 @@ describe("planSync", () => {
             expect(error).toMatchObject({
                 code: SyncPlanErrorCodes.InvalidPage,
                 message: "Page main/0.json could not be read: invalid JSON",
+            });
+        }
+    });
+
+    it("keeps the invalid-page text for a config validation error", () => {
+        const scan = library(
+            { main: { "0": undefined } },
+            {},
+            {
+                pageErrors: [
+                    {
+                        profile: "main",
+                        id: "0",
+                        message: "Page main/0.json is invalid: buttons.99 is not a key",
+                    },
+                ],
+            },
+        );
+
+        try {
+            planSync(scan, deck({}), policy());
+            throw new Error("expected planSync to throw");
+        } catch (error) {
+            expect(error).toBeInstanceOf(SyncPlanError);
+            expect(error).toMatchObject({
+                code: SyncPlanErrorCodes.InvalidPage,
+                message: expect.stringContaining("Page main/0.json is invalid:"),
             });
         }
     });
