@@ -247,7 +247,32 @@ describe("DeckSnapshotService", () => {
         await expect(service({ lock }).snapshot()).resolves.toMatchObject({ info: info() });
     });
 
-    it("keeps the last good deck read when a later snapshots fails", async () => {
+    it("rejects and keeps the last good read when the lock is taken during the read", async () => {
+        const lock = new DeviceLock();
+        const snapshot = service({ lock });
+        device.info = info("1.0.0");
+        await snapshot.snapshot();
+
+        device.info = info("2.0.0");
+        const original = device.getDeviceInfo.bind(device);
+        device.getDeviceInfo = async () => {
+            const result = await original();
+            expect(lock.beginSync()).toBe(true);
+            return result;
+        };
+
+        await expect(snapshot.snapshot()).rejects.toMatchObject({
+            code: "DEVICE_BUSY",
+            holder: "sync",
+        });
+
+        lock.endSync();
+        connected = false;
+        const offline = await snapshot.snapshot();
+        expect(offline.info).toEqual(info("1.0.0"));
+    });
+
+    it("keeps the last good deck read when a later snapshot fails", async () => {
         const snapshot = service();
         device.info = info("1.0.0");
         await snapshot.snapshot();

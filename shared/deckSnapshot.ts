@@ -8,7 +8,6 @@
 
 import type { DeviceImageEntry, DeviceProfileEntry } from "./protocol";
 import { isValidPageId, pageIdFromFilename } from "./protocol";
-import { iconBaseName } from "./icons";
 import { resolveEntityName } from "./names";
 import { iconIdentity, profileIdentity } from "./identity";
 import type { DeviceInfo } from "./ipc";
@@ -83,10 +82,6 @@ export interface DeckNormalizationResult {
     warnings: DeckNormalizationWarning[];
 }
 
-export function emptyDeckInventory(): DeckInventory {
-    return { profiles: [], icons: [] };
-}
-
 function normalizeHash(value: unknown): Crc32 | null {
     return typeof value === "number" && Number.isFinite(value) ? value >>> 0 : null;
 }
@@ -158,8 +153,15 @@ export function normalizeDeckInventory(
         }
         const image = rawImage as { filename?: unknown; hash?: unknown };
         const filename = typeof image.filename === "string" ? image.filename : "";
-        const name = filename === "" ? "" : iconBaseName(filename);
-        if (name === "" || !resolveEntityName(name, "existing").ok || !iconIdentity(name).ok) {
+        // Identity only strips the `.png` suffix. It never trims whitespace:
+        // a name that would change under trimming is discarded, not rewritten.
+        const name = filename.replace(/\.png$/i, "");
+        if (
+            name === "" ||
+            name !== name.trim() ||
+            !resolveEntityName(name, "existing").ok ||
+            !iconIdentity(name).ok
+        ) {
             warnings.push({
                 kind: "icon",
                 message: `discarded invalid deck icon "${String(image.filename)}"`,

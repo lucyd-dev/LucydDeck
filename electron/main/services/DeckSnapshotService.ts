@@ -48,11 +48,16 @@ export class DeckSnapshotService {
         this.options = options;
     }
 
-    async snapshot(): Promise<DeckSnapshot> {
+    /** Refuse while any operation owns the deck; never queue the request. */
+    private assertIdle(): void {
         const { lock } = this.options;
         if (lock !== undefined && lock.busy) {
             throw new DeviceLockError(lock.current() ?? "write");
         }
+    }
+
+    async snapshot(): Promise<DeckSnapshot> {
+        this.assertIdle();
         if (!this.options.isConnected()) {
             return this.offlineSnapshot();
         }
@@ -62,6 +67,10 @@ export class DeckSnapshotService {
             this.options.device.listImages(),
             Promise.resolve().then(() => this.options.storage.scanLibrary()),
         ]);
+        // The lock can be taken while the reads are in flight. Re-check before
+        // publishing or committing the read so a sync/update never shares the
+        // snapshot and the last good read is not overwritten by a stale mix.
+        this.assertIdle();
 
         const normalized = normalizeDeckInventory(profiles, images);
         for (const warning of normalized.warnings) {

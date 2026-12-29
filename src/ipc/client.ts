@@ -80,8 +80,6 @@ export const iconsClient = {
 };
 
 export const syncClient = {
-    reconcile: (activeProfile?: string) =>
-        invoke(channels.sync.reconcile, activeProfile === undefined ? {} : { activeProfile }),
     /**
      * Execute a plan. `allowRemovals` is set only by an explicit sync; an
      * autosync call leaves it off and the main process skips every removal.

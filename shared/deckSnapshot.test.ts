@@ -99,13 +99,15 @@ describe("normalizeDeckInventory", () => {
         const images: DeviceImageEntry[] = [
             { filename: "", hash: 1 },
             { filename: "../bad.png", hash: 2 },
+            { filename: " spaced.png", hash: 4 },
+            { filename: "space .png", hash: 5 },
             { filename: "good.png", hash: 3 },
         ];
 
         const result = normalizeDeckInventory([], images);
 
         expect(result.inventory.icons).toEqual([{ name: "good", hash: 3 }]);
-        expect(result.warnings).toHaveLength(2);
+        expect(result.warnings).toHaveLength(4);
         expect(result.warnings.every((warning) => warning.kind === "icon")).toBe(true);
     });
 });

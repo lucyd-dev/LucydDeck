@@ -68,9 +68,6 @@ export interface DeckInventory {
     icons: DeviceIconSummary[];
 }
 
-/** @deprecated Use `DeckInventory`; kept for existing imports. */
-export type DeviceInventory = DeckInventory;
-
 export interface InventorySummary {
     inSync: number;
     localOnly: number;
