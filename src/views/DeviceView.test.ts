@@ -83,6 +83,7 @@ function snapshot(overrides: Partial<DeckSnapshot> = {}): DeckSnapshot {
         inventory: [],
         plan: emptyDiffPlan(),
         planError: null,
+        planId: null,
         ...overrides,
     };
 }
