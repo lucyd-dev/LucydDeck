@@ -48,6 +48,7 @@ const types = computed<ActionTypeDef[]>(() => [
 ]);
 
 const galleryOpen = ref(false);
+const galleryReturnFocus = ref<HTMLElement | null>(null);
 const importOpen = ref(false);
 const dockOpen = ref(true);
 const openStep = ref<number | null>(null);
@@ -237,6 +238,11 @@ function openImport(): void {
     importOpen.value = true;
 }
 
+function openGallery(trigger: HTMLElement | null = null): void {
+    galleryReturnFocus.value = trigger ?? (document.activeElement as HTMLElement | null);
+    galleryOpen.value = true;
+}
+
 function clearKeys(): void {
     if (profile.isMultiSelect) {
         profile.clearSelectedKeys();
@@ -401,7 +407,7 @@ function onDragEnd(): void {
                         <IconQuickMenu
                             :selected="''"
                             @select="selectBulkIcon"
-                            @browse="galleryOpen = true"
+                            @browse="openGallery"
                         >
                             <template #trigger="{ toggle, open, menuId }">
                                 <button
@@ -435,7 +441,7 @@ function onDragEnd(): void {
                 <IconQuickMenu
                     :selected="currentImageName"
                     @select="selectIcon"
-                    @browse="galleryOpen = true"
+                    @browse="openGallery"
                 >
                     <template #trigger="{ toggle, open, menuId }">
                         <button
@@ -521,7 +527,7 @@ function onDragEnd(): void {
                         <IconQuickMenu
                             :selected="currentImageName"
                             @select="selectIcon"
-                            @browse="galleryOpen = true"
+                            @browse="openGallery"
                         >
                             <template #trigger="{ toggle, open, menuId }">
                                 <button
@@ -777,6 +783,7 @@ function onDragEnd(): void {
 
         <IconGallery
             v-if="galleryOpen"
+            :return-focus="galleryReturnFocus"
             :selected="profile.isMultiSelect ? '' : currentImageName"
             @select="onGallerySelect"
             @import="openImport"

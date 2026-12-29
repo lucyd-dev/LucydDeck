@@ -9,12 +9,15 @@ const props = withDefaults(
         closeOnBackdrop?: boolean;
         /** Let pointer and drag events pass through the backdrop (icon drag). */
         passThrough?: boolean;
+        /** Element to focus when the dialog closes instead of the captured focus. */
+        returnFocus?: HTMLElement | null;
     }>(),
     {
         description: undefined,
         size: "md",
         closeOnBackdrop: true,
         passThrough: false,
+        returnFocus: null,
     },
 );
 
@@ -27,11 +30,40 @@ let previouslyFocused: HTMLElement | null = null;
 const FOCUSABLE =
     'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+/** Hidden inputs, display:none and aria-hidden controls cannot take focus. */
+function isElementVisible(element: HTMLElement): boolean {
+    if (element instanceof HTMLInputElement && element.type === "hidden") {
+        return false;
+    }
+    let current: HTMLElement | null = element;
+    while (current !== null && current !== document.body) {
+        if (current.hidden || current.getAttribute("aria-hidden") === "true") {
+            return false;
+        }
+        const style = window.getComputedStyle(current);
+        if (
+            style.display === "none" ||
+            style.visibility === "hidden" ||
+            style.visibility === "collapse"
+        ) {
+            return false;
+        }
+        current = current.parentElement;
+    }
+    return true;
+}
+
+function firstVisible(selector: string, root: HTMLElement): HTMLElement | null {
+    return Array.from(root.querySelectorAll<HTMLElement>(selector)).find(isElementVisible) ?? null;
+}
+
 function focusables(): HTMLElement[] {
     if (panel.value === null) {
         return [];
     }
-    return Array.from(panel.value.querySelectorAll<HTMLElement>(FOCUSABLE));
+    return Array.from(panel.value.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
+        isElementVisible,
+    );
 }
 
 function onKeydown(event: KeyboardEvent): void {
@@ -73,21 +105,23 @@ function initialFocusTarget(): HTMLElement | null {
     if (panel.value === null) {
         return null;
     }
-    const explicit = panel.value.querySelector<HTMLElement>("[data-autofocus], [autofocus]");
+    const explicit = firstVisible("[data-autofocus], [autofocus]", panel.value);
     if (explicit !== null) {
         return explicit;
     }
-    const field = panel.value.querySelector<HTMLElement>(
+    const field = firstVisible(
         '.ui-dialog__body input:not([disabled]):not([type="hidden"]), ' +
             ".ui-dialog__body select:not([disabled]), " +
             ".ui-dialog__body textarea:not([disabled]), " +
             '.ui-dialog__body [contenteditable="true"]',
+        panel.value,
     );
     if (field !== null) {
         return field;
     }
-    const footerAction = panel.value.querySelector<HTMLElement>(
+    const footerAction = firstVisible(
         ".ui-dialog__footer button:not([disabled]), .ui-dialog__footer a[href]",
+        panel.value,
     );
     if (footerAction !== null) {
         return footerAction;
@@ -97,7 +131,7 @@ function initialFocusTarget(): HTMLElement | null {
 }
 
 onMounted(() => {
-    previouslyFocused = document.activeElement as HTMLElement | null;
+    previouslyFocused = props.returnFocus ?? (document.activeElement as HTMLElement | null);
     document.body.classList.add("ui-dialog-open");
     void nextTick(() => {
         initialFocusTarget()?.focus();

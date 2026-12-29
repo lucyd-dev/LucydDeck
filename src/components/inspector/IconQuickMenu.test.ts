@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
+/* eslint-disable vue/one-component-per-file */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
-import { defineComponent, h } from "vue";
+import { defineComponent, h, ref } from "vue";
 import { createPinia, setActivePinia } from "pinia";
 
 const mocks = vi.hoisted(() => ({
@@ -13,6 +14,7 @@ vi.mock("@/ipc/client", () => ({
     iconsClient: { list: mocks.iconsList, preview: mocks.iconsPreview },
 }));
 
+import Dialog from "@/components/ui/Dialog.vue";
 import IconQuickMenu from "./IconQuickMenu.vue";
 import { ICON_DRAG_TYPE } from "@/editor/dragTypes";
 import { useIconStore } from "@/stores/iconStore";
@@ -169,6 +171,121 @@ describe("IconQuickMenu icon drag", () => {
         await flushPromises();
 
         expect(document.body.querySelector(".ui-menu__panel")).toBeNull();
-        expect(document.activeElement).toBe(trigger.element);
+    });
+
+    it("does not steal focus from a confirmation dialog opened by a drop", async () => {
+        const ConfirmHost = defineComponent({
+            setup() {
+                const dialogOpen = ref(false);
+                return () =>
+                    h("div", [
+                        h(
+                            IconQuickMenu,
+                            { selected: "" },
+                            {
+                                trigger: ({ toggle }: { toggle: () => void }) =>
+                                    h(
+                                        "button",
+                                        {
+                                            class: "open-trigger",
+                                            type: "button",
+                                            onClick: toggle,
+                                        },
+                                        "Open",
+                                    ),
+                            },
+                        ),
+                        h(
+                            "button",
+                            {
+                                class: "simulate-drop",
+                                type: "button",
+                                onClick: () => {
+                                    dialogOpen.value = true;
+                                },
+                            },
+                            "Drop",
+                        ),
+                        dialogOpen.value
+                            ? h(
+                                  Dialog,
+                                  {
+                                      title: "Swap keys?",
+                                      onClose: () => {
+                                          dialogOpen.value = false;
+                                      },
+                                  },
+                                  {
+                                      default: () => h("p", "Key 2 already has content."),
+                                      footer: () => [
+                                          h(
+                                              "button",
+                                              { class: "cancel", type: "button" },
+                                              "Cancel",
+                                          ),
+                                          h("button", { class: "swap", type: "button" }, "Swap"),
+                                      ],
+                                  },
+                              )
+                            : null,
+                    ]);
+            },
+        });
+        wrapper = mount(ConfirmHost, { attachTo: document.body });
+        const trigger = wrapper.find(".open-trigger");
+        await trigger.trigger("click");
+        await flushPromises();
+        const tile = document.body.querySelector<HTMLButtonElement>(".icon-tile__select")!;
+        const transfer = dataTransfer();
+        tile.dispatchEvent(dragEvent("dragstart", transfer));
+
+        await wrapper.find(".simulate-drop").trigger("click");
+        await flushPromises();
+        expect(document.activeElement).toBe(document.body.querySelector(".cancel"));
+
+        tile.dispatchEvent(dragEvent("dragend", transfer));
+        await flushPromises();
+        expect(document.activeElement).toBe(document.body.querySelector(".cancel"));
+
+        (document.activeElement as HTMLElement).dispatchEvent(
+            new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+        );
+        await flushPromises();
+        expect(document.body.querySelector(".ui-dialog")).toBeNull();
+    });
+
+    it("emits the trigger element for the browse-all path", async () => {
+        const triggers: Array<HTMLElement | null> = [];
+        const BrowseHost = defineComponent({
+            setup() {
+                return () =>
+                    h(
+                        IconQuickMenu,
+                        {
+                            selected: "",
+                            onBrowse: (trigger: HTMLElement | null) => triggers.push(trigger),
+                        },
+                        {
+                            trigger: ({ toggle }: { toggle: () => void }) =>
+                                h(
+                                    "button",
+                                    { class: "open-trigger", type: "button", onClick: toggle },
+                                    "Open",
+                                ),
+                        },
+                    );
+            },
+        });
+        wrapper = mount(BrowseHost, { attachTo: document.body });
+        const trigger = wrapper.find(".open-trigger");
+        await trigger.trigger("click");
+        await flushPromises();
+        const browse = Array.from(
+            document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
+        ).find((item) => item.textContent?.trim() === "Browse all");
+        browse!.click();
+        await flushPromises();
+        expect(triggers).toEqual([trigger.element]);
+        expect(document.body.querySelector(".ui-menu__panel")).toBeNull();
     });
 });

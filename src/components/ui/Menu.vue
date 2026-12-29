@@ -69,9 +69,25 @@ function close(restoreFocus = true): void {
     open.value = false;
     const target = triggerElement.value;
     triggerElement.value = null;
-    if (restoreFocus && target !== null) {
-        void nextTick(() => target.focus());
+    if (!restoreFocus || target === null) {
+        return;
     }
+    void nextTick(() => {
+        // A modal that opened from this menu owns the focus now.
+        if (document.querySelector('[role="dialog"][aria-modal="true"]') !== null) {
+            return;
+        }
+        const active = document.activeElement;
+        if (
+            active !== null &&
+            active !== document.body &&
+            active !== target &&
+            root.value?.contains(active) !== true
+        ) {
+            return;
+        }
+        target.focus();
+    });
 }
 
 function onPointerDown(event: MouseEvent): void {
@@ -151,7 +167,7 @@ onBeforeUnmount(() => {
             :aria-label="ariaLabel"
             tabindex="-1"
         >
-            <slot :close="close" />
+            <slot :close="close" :trigger="triggerElement" />
         </div>
     </div>
 </template>

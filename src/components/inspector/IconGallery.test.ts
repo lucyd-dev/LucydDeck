@@ -118,4 +118,22 @@ describe("IconGallery icon drag", () => {
         wrapper = null;
         expect(document.body.classList.contains("icon-drag-active")).toBe(false);
     });
+
+    it("returns focus to the browse trigger when the gallery closes with Escape", async () => {
+        const trigger = document.createElement("button");
+        document.body.appendChild(trigger);
+        trigger.focus();
+        const gallery = mount(IconGallery, {
+            props: { selected: "", returnFocus: trigger },
+            attachTo: document.body,
+        });
+        await flushPromises();
+        const panel = document.body.querySelector<HTMLElement>(".ui-dialog__panel");
+        panel!.dispatchEvent(
+            new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+        );
+        expect(gallery.emitted("close")).toHaveLength(1);
+        gallery.unmount();
+        expect(document.activeElement).toBe(trigger);
+    });
 });

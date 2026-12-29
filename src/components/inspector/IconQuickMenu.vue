@@ -9,7 +9,7 @@ const props = defineProps<{ selected: string }>();
 
 const emit = defineEmits<{
     (event: "select", name: string): void;
-    (event: "browse"): void;
+    (event: "browse", trigger: HTMLElement | null): void;
 }>();
 
 const icons = useIconStore();
@@ -25,8 +25,8 @@ const recent = computed(() => {
         <template #trigger="{ toggle, open, menuId }">
             <slot name="trigger" v-bind="{ toggle, open, menuId }" />
         </template>
-        <template #default="{ close }">
-            <div class="icon-popover" @dragend="close()">
+        <template #default="{ close, trigger }">
+            <div class="icon-popover" @dragend="close(false)">
                 <div class="icon-popover__head">
                     <span>Icons</span>
                     <button
@@ -35,7 +35,7 @@ const recent = computed(() => {
                         role="menuitem"
                         @click="
                             close(false);
-                            emit('browse');
+                            emit('browse', trigger);
                         "
                     >
                         Browse all

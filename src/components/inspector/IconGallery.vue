@@ -8,7 +8,13 @@ import { useDeviceStore } from "@/stores/deviceStore";
 import { useIconStore } from "@/stores/iconStore";
 import IconTile from "./IconTile.vue";
 
-const props = defineProps<{ selected: string }>();
+const props = withDefaults(
+    defineProps<{
+        selected: string;
+        returnFocus?: HTMLElement | null;
+    }>(),
+    { returnFocus: null },
+);
 const emit = defineEmits<{
     (event: "select", name: string): void;
     (event: "close"): void;
@@ -49,7 +55,13 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-    <Dialog title="Icons" size="lg" :pass-through="dragging" @close="emit('close')">
+    <Dialog
+        title="Icons"
+        size="lg"
+        :pass-through="dragging"
+        :return-focus="props.returnFocus"
+        @close="emit('close')"
+    >
         <p class="icon-library__hint">
             Choose a PNG for this key, or drag an icon straight onto a key on the board. Right-click
             an icon to delete it; icons are stored at 140×140.
