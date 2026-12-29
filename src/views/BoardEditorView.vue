@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import {
     AlertTriangle,
+    ArrowLeftRight,
     ClipboardPaste,
     Copy,
     CopyPlus,
@@ -13,6 +14,7 @@ import {
     Usb,
 } from "@lucide/vue";
 import BoardCanvas from "@/components/board/BoardCanvas.vue";
+import MoveKeyDialog from "@/components/editor/MoveKeyDialog.vue";
 import SaveIndicator from "@/components/editor/SaveIndicator.vue";
 import Button from "@/components/ui/Button.vue";
 import EmptyState from "@/components/ui/EmptyState.vue";
@@ -24,11 +26,14 @@ import {
     shortcutLabel,
     type EditorShortcut,
 } from "@/editor/editorShortcuts";
+import { isKeyOccupied } from "@/editor/pageOperations";
+import { useConfirmStore } from "@/stores/confirmStore";
 import { useProfileStore } from "@/stores/profileStore";
 import { useUsbStore } from "@/stores/usbStore";
 
 const profile = useProfileStore();
 const usb = useUsbStore();
+const confirm = useConfirmStore();
 
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform ?? "");
 const labels = computed<Record<EditorShortcut, string>>(() => ({
@@ -42,6 +47,7 @@ const labels = computed<Record<EditorShortcut, string>>(() => ({
 const profileName = ref("Default");
 const creatingProfile = ref(false);
 const creatingPage = ref(false);
+const moveDialogOpen = ref(false);
 
 function runShortcut(shortcut: EditorShortcut): void {
     switch (shortcut) {
@@ -55,7 +61,7 @@ function runShortcut(shortcut: EditorShortcut): void {
             profile.copySelectedKeys();
             break;
         case "paste":
-            profile.pasteClipboard();
+            void pasteFromEditor();
             break;
         case "duplicate":
             profile.duplicateSelectedKeys();
@@ -116,6 +122,43 @@ function retrySave(): void {
 }
 
 const canEditPage = computed(() => profile.hasPage && !profile.initializing);
+const canMoveSelectedKey = computed(
+    () =>
+        canEditPage.value &&
+        profile.selectedKey !== null &&
+        isKeyOccupied(profile.currentPage, profile.selectedKey),
+);
+
+async function pasteFromEditor(): Promise<void> {
+    if (!canEditPage.value || !profile.canPaste) {
+        return;
+    }
+    const conflicts = profile.pasteConflicts();
+    if (conflicts.length > 0) {
+        const names = conflicts.map((key) => `Key ${Number(key) + 1}`).join(", ");
+        const confirmed = await confirm.ask({
+            title: "Replace keys with pasted content?",
+            message: `Pasting will replace the content on ${names}.`,
+            confirmLabel: "Replace",
+            cancelLabel: "Cancel",
+        });
+        if (!confirmed) {
+            return;
+        }
+        profile.pasteClipboard(true);
+        return;
+    }
+    profile.pasteClipboard();
+}
+
+function confirmMove(to: string, swap: boolean): void {
+    const from = profile.selectedKey;
+    moveDialogOpen.value = false;
+    if (from === null) {
+        return;
+    }
+    profile.moveKey(from, to, swap);
+}
 </script>
 
 <template>
@@ -158,7 +201,7 @@ const canEditPage = computed(() => profile.hasPage && !profile.initializing);
                     variant="ghost"
                     :title="`Paste (${labels.paste})`"
                     :disabled="!canEditPage || !profile.canPaste"
-                    @click="profile.pasteClipboard()"
+                    @click="pasteFromEditor"
                 >
                     <ClipboardPaste :size="14" />
                     <span>Paste</span>
@@ -172,6 +215,17 @@ const canEditPage = computed(() => profile.hasPage && !profile.initializing);
                 >
                     <CopyPlus :size="14" />
                     <span>Duplicate</span>
+                </Button>
+                <span class="editor-chrome__divider" aria-hidden="true"></span>
+                <Button
+                    size="sm"
+                    variant="ghost"
+                    title="Move or swap this key"
+                    :disabled="!canMoveSelectedKey"
+                    @click="moveDialogOpen = true"
+                >
+                    <ArrowLeftRight :size="14" />
+                    <span>Move key</span>
                 </Button>
             </div>
             <SaveIndicator
@@ -280,5 +334,12 @@ const canEditPage = computed(() => profile.hasPage && !profile.initializing);
         </EmptyState>
 
         <BoardCanvas v-else />
+
+        <MoveKeyDialog
+            v-if="moveDialogOpen && profile.selectedKey !== null"
+            :from="profile.selectedKey"
+            @confirm="confirmMove"
+            @close="moveDialogOpen = false"
+        />
     </section>
 </template>

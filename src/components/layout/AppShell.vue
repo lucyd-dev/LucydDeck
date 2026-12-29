@@ -107,11 +107,13 @@ watch(
                 >
                     <component :is="view.icon" :size="18" aria-hidden="true" />
                     <span class="sidebar__view-label">{{ view.label }}</span>
+                    <span v-if="view.hasUpdateDot" class="sr-only">
+                        Firmware update available
+                    </span>
                     <span
                         v-if="view.hasUpdateDot"
                         class="sidebar__view-dot"
                         aria-hidden="true"
-                        title="Firmware update available"
                     ></span>
                 </RouterLink>
             </nav>

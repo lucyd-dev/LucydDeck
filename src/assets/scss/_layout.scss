@@ -601,3 +601,18 @@
 .app-shell--with-inspector .app-shell__toasts {
     right: calc(var(--inspector-width) + var(--space-lg));
 }
+
+// Icon drag from the dialog or the narrow inspector overlay reaches the board.
+body.icon-drag-active .app-shell__scrim,
+body.icon-drag-active .app-shell__inspector,
+body.icon-drag-active .app-shell__toasts {
+    pointer-events: none;
+}
+
+body.icon-drag-active .app-shell__scrim {
+    opacity: 0;
+}
+
+body.icon-drag-active .app-shell__inspector {
+    opacity: 0.2;
+}

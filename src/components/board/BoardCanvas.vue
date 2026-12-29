@@ -2,6 +2,7 @@
 import { nextTick, ref } from "vue";
 import { useProfileStore } from "@/stores/profileStore";
 import { useConfirmStore } from "@/stores/confirmStore";
+import { iconBaseName } from "@shared/icons";
 import { BOARD_COLS, BOARD_ROWS, BOARD_SIZE } from "@shared/schema";
 import { directionFromKey, moveBoardIndex, parseBoardIndex } from "@/editor/boardNavigation";
 import { ICON_DRAG_TYPE, KEY_DRAG_TYPE } from "@/editor/dragTypes";
@@ -60,9 +61,22 @@ async function onDrop(event: DragEvent): Promise<void> {
     if (hasType(event, ICON_DRAG_TYPE)) {
         event.preventDefault();
         const name = transfer.getData(ICON_DRAG_TYPE);
-        if (name !== "") {
-            profile.setImageNameOnKey(key, name);
+        if (name === "") {
+            return;
         }
+        const existing = profile.currentPage.buttons[key]?.imageName;
+        if (isKeyOccupied(profile.currentPage, key) && existing !== iconBaseName(name)) {
+            const confirmed = await confirm.ask({
+                title: `Change the icon on Key ${Number(key) + 1}?`,
+                message: `Key ${Number(key) + 1} already has content. Replace its icon with “${name}” and keep the label, colour and actions?`,
+                confirmLabel: "Replace icon",
+                cancelLabel: "Cancel",
+            });
+            if (!confirmed) {
+                return;
+            }
+        }
+        profile.setImageNameOnKey(key, name);
         return;
     }
     if (!hasType(event, KEY_DRAG_TYPE)) {

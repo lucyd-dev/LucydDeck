@@ -7,11 +7,14 @@ const props = withDefaults(
         description?: string;
         size?: "sm" | "md" | "lg";
         closeOnBackdrop?: boolean;
+        /** Let pointer and drag events pass through the backdrop (icon drag). */
+        passThrough?: boolean;
     }>(),
     {
         description: undefined,
         size: "md",
         closeOnBackdrop: true,
+        passThrough: false,
     },
 );
 
@@ -82,7 +85,12 @@ onBeforeUnmount(() => {
 
 <template>
     <Teleport to="body">
-        <div class="ui-dialog" role="presentation" @mousedown.self="onBackdrop">
+        <div
+            class="ui-dialog"
+            :class="{ 'ui-dialog--pass-through': passThrough }"
+            role="presentation"
+            @mousedown.self="onBackdrop"
+        >
             <section
                 ref="panel"
                 class="ui-dialog__panel"
@@ -129,6 +137,16 @@ onBeforeUnmount(() => {
     padding: var(--space-xl);
     background-color: var(--color-overlay);
     backdrop-filter: blur(2px);
+}
+
+.ui-dialog--pass-through {
+    pointer-events: none;
+    background-color: transparent;
+    backdrop-filter: none;
+}
+
+.ui-dialog--pass-through .ui-dialog__panel {
+    opacity: 0.25;
 }
 
 .ui-dialog__panel {
