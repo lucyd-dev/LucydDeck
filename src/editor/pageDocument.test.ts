@@ -12,7 +12,7 @@ import {
     pageHistoryKey,
     thumbnailCells,
 } from "./pageDocument";
-import type { PageDocumentEvent, PageStoragePort } from "./pageDocument";
+import type { PageDocumentEvent, PageDocumentTimers, PageStoragePort } from "./pageDocument";
 
 function page(label: string): PageConfig {
     return { buttons: { "0": { label, click: [] } } };
@@ -245,15 +245,66 @@ function fakeStorage(initial: Record<string, PageConfig> = {}): FakeStorage {
     };
 }
 
-function makeDocument(storage: FakeStorage, options: { autosaveDelayMs?: number } = {}) {
+function makeDocument(
+    storage: FakeStorage,
+    options: {
+        autosaveDelayMs?: number;
+        now?: () => number;
+        timers?: PageDocumentTimers;
+    } = {},
+) {
     const events: PageDocumentEvent[] = [];
     const doc = new PageDocument({
         storage: storage.port,
         autosaveDelayMs: options.autosaveDelayMs ?? AUTOSAVE_DELAY_MS,
+        now: options.now,
+        timers: options.timers,
     });
     doc.subscribe((event) => events.push(event));
     return { doc, events };
 }
+
+function manualClock(start = 1000) {
+    let now = start;
+    let nextId = 1;
+    const pending = new Map<number, { at: number; run: () => void }>();
+    const timers: PageDocumentTimers = {
+        setTimeout(run, ms) {
+            const id = nextId++;
+            pending.set(id, { at: now + ms, run });
+            return id;
+        },
+        clearTimeout(handle) {
+            pending.delete(handle as number);
+        },
+    };
+    return {
+        now: () => now,
+        timers,
+        advance(ms: number) {
+            now += ms;
+            for (;;) {
+                let dueId: number | null = null;
+                let dueAt = Infinity;
+                for (const [id, entry] of pending) {
+                    if (entry.at <= now && entry.at < dueAt) {
+                        dueId = id;
+                        dueAt = entry.at;
+                    }
+                }
+                if (dueId === null) {
+                    return;
+                }
+                const entry = pending.get(dueId)!;
+                pending.delete(dueId);
+                entry.run();
+            }
+        },
+        pendingCount: () => pending.size,
+    };
+}
+
+const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
 async function open(doc: PageDocument, profile: string, id: string): Promise<void> {
     const result = await doc.loadPage(profile, id);
@@ -363,9 +414,18 @@ describe("PageDocument editing and dirty rules", () => {
             "main/0": pageOf({ "0": { label: "A", click: [] } }),
         });
         const { doc } = makeDocument(storage);
+        doc.syncLibraryPages("main", [{ id: "0", mtimeMs: storage.mtimes.get("main/0") }]);
         await open(doc, "main", "0");
         const projection = doc.projection();
+        expect(Object.isFrozen(projection)).toBe(true);
         expect(Object.isFrozen(projection.page)).toBe(true);
+        expect(Object.isFrozen(projection.thumbnails)).toBe(true);
+        const thumbnail = projection.thumbnails["0"];
+        expect(thumbnail).toBeDefined();
+        if (thumbnail !== undefined) {
+            expect(Object.isFrozen(thumbnail)).toBe(true);
+            expect(Object.isFrozen(thumbnail.cells)).toBe(true);
+        }
         expect(() => {
             (projection.page.buttons["0"] as { label?: string }).label = "Changed";
         }).toThrow();
@@ -628,5 +688,397 @@ describe("PageDocument thumbnails", () => {
 
         doc.clearLibrary();
         expect(doc.projection().thumbnails).toEqual({});
+    });
+});
+
+describe("PageDocument races, retirement and injected time", () => {
+    it("keeps a deferred invalid page when a save started before the invalid edit completes", async () => {
+        vi.useFakeTimers();
+        const storage = fakeStorage({
+            "main/0": pageOf({ "0": { click: [] } }),
+            "main/1": pageOf({ "0": { click: [] } }),
+        });
+        let finishSave!: (value: { ok: true; data: undefined }) => void;
+        storage.savePage.mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    finishSave = resolve;
+                }),
+        );
+        const { doc } = makeDocument(storage);
+        await open(doc, "main", "0");
+        doc.setKeyLabel("0", "A");
+        await vi.advanceTimersByTimeAsync(AUTOSAVE_DELAY_MS);
+        expect(storage.savePage).toHaveBeenCalledTimes(1);
+        expect(doc.projection().saveState).toBe("saving");
+
+        doc.addAction("0", "NOPE:x", "append");
+        expect(doc.projection().saveState).toBe("blocked");
+        const left = await doc.leaveCurrentPage();
+        expect(left).toEqual({ ok: true, deferred: true });
+
+        finishSave({ ok: true, data: undefined });
+        await vi.advanceTimersByTimeAsync(0);
+        await open(doc, "main", "1");
+        await open(doc, "main", "0");
+        expect(doc.projection().page.buttons["0"]?.click).toEqual(["NOPE:x"]);
+        expect(doc.projection().saveState).toBe("blocked");
+        expect(doc.dirty).toBe(true);
+    });
+
+    it("ignores an in-flight save result after reloadExternal", async () => {
+        vi.useFakeTimers();
+        const storage = fakeStorage({
+            "main/0": pageOf({ "0": { label: "A", click: [] } }),
+        });
+        const { doc } = makeDocument(storage);
+        doc.syncLibraryPages("main", [{ id: "0", mtimeMs: storage.mtimes.get("main/0") }]);
+        await open(doc, "main", "0");
+
+        storage.pages.set("main/0", pageOf({ "0": { label: "Outside", click: [] } }));
+        storage.mtimes.set("main/0", (storage.mtimes.get("main/0") ?? 0) + 5000);
+        await doc.checkExternalChange();
+        expect(doc.projection().externalChange).not.toBeNull();
+
+        let finishSave!: (value: { ok: true; data: undefined }) => void;
+        storage.savePage.mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    finishSave = resolve;
+                }),
+        );
+        doc.setKeyLabel("0", "Local");
+        await vi.advanceTimersByTimeAsync(AUTOSAVE_DELAY_MS);
+        expect(storage.savePage).toHaveBeenCalledTimes(1);
+
+        const reloaded = await doc.reloadExternal();
+        expect(reloaded).toMatchObject({ ok: true, reloaded: true });
+        expect(doc.projection().page.buttons["0"]?.label).toBe("Outside");
+
+        finishSave({ ok: true, data: undefined });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(doc.projection().page.buttons["0"]?.label).toBe("Outside");
+        expect(doc.projection().saveState).toBe("saved");
+        expect(doc.dirty).toBe(false);
+        expect(doc.projection().externalChange).toBeNull();
+    });
+
+    it("cancels a pending autosave timer when reloading from disk", async () => {
+        vi.useFakeTimers();
+        const storage = fakeStorage({
+            "main/0": pageOf({ "0": { label: "A", click: [] } }),
+        });
+        const { doc } = makeDocument(storage);
+        doc.syncLibraryPages("main", [{ id: "0", mtimeMs: storage.mtimes.get("main/0") }]);
+        await open(doc, "main", "0");
+        doc.setKeyLabel("0", "Local");
+
+        storage.pages.set("main/0", pageOf({ "0": { label: "Outside", click: [] } }));
+        storage.mtimes.set("main/0", (storage.mtimes.get("main/0") ?? 0) + 5000);
+        await doc.checkExternalChange();
+        expect(doc.projection().externalChange).not.toBeNull();
+
+        const reloaded = await doc.reloadExternal();
+        expect(reloaded.ok).toBe(true);
+        expect(doc.projection().page.buttons["0"]?.label).toBe("Outside");
+        await vi.advanceTimersByTimeAsync(AUTOSAVE_DELAY_MS + 100);
+        expect(storage.savePage).not.toHaveBeenCalled();
+    });
+
+    it("ignores in-flight and queued writes after the active page or profile is retired", async () => {
+        vi.useFakeTimers();
+        const storage = fakeStorage({
+            "main/0": pageOf({ "0": { click: [] } }),
+            "main/1": pageOf({ "0": { click: [] } }),
+        });
+        let finishSave!: (value: { ok: true; data: undefined }) => void;
+        storage.savePage.mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    finishSave = resolve;
+                }),
+        );
+        const { doc, events } = makeDocument(storage);
+        await open(doc, "main", "0");
+        doc.setKeyLabel("0", "A");
+        await vi.advanceTimersByTimeAsync(AUTOSAVE_DELAY_MS);
+        expect(storage.savePage).toHaveBeenCalledTimes(1);
+
+        doc.retirePage("main", "0");
+        finishSave({ ok: true, data: undefined });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(events.filter((event) => event.type === "pages-listed")).toEqual([]);
+        expect((await doc.loadPage("main", "0")).ok).toBe(false);
+
+        doc.setKeyLabel("1", "Queued");
+        doc.retireProfile("main");
+        await vi.advanceTimersByTimeAsync(AUTOSAVE_DELAY_MS + 100);
+        expect(storage.savePage).toHaveBeenCalledTimes(1);
+        expect((await doc.loadPage("main", "1")).ok).toBe(false);
+        doc.allowProfiles(["main"]);
+        expect((await doc.loadPage("main", "1")).ok).toBe(true);
+    });
+
+    it("clears retired pages on profile retirement, allow, and moves them on rename", async () => {
+        const storage = fakeStorage({
+            "main/0": pageOf({ "0": { click: [] } }),
+            "main/2": pageOf({ "2": { label: "Two", click: [] } }),
+        });
+        const { doc } = makeDocument(storage);
+        await open(doc, "main", "0");
+        doc.retirePage("main", "2");
+        expect((await doc.loadPage("main", "2")).ok).toBe(false);
+        doc.retireProfile("main");
+        doc.allowProfiles(["main"]);
+        expect((await doc.loadPage("main", "2")).ok).toBe(true);
+
+        doc.retirePage("main", "2");
+        doc.renameProfile("main", "renamed");
+        storage.pages.set("renamed/2", pageOf({ "2": { label: "Renamed", click: [] } }));
+        expect((await doc.loadPage("renamed", "2")).ok).toBe(false);
+        doc.retireProfile("renamed");
+        doc.allowProfiles(["renamed"]);
+        const loaded = await doc.loadPage("renamed", "2");
+        expect(loaded.ok).toBe(true);
+        expect(doc.projection().page.buttons["2"]?.label).toBe("Renamed");
+    });
+
+    it("acknowledges keep-local mtime before writing and restores it on failure", async () => {
+        vi.useFakeTimers();
+        const storage = fakeStorage({
+            "main/0": pageOf({ "0": { label: "A", click: [] } }),
+        });
+        const { doc } = makeDocument(storage);
+        doc.syncLibraryPages("main", [{ id: "0", mtimeMs: storage.mtimes.get("main/0") }]);
+        await open(doc, "main", "0");
+        const knownMtime = doc.projection().mtimeMs;
+        storage.pages.set("main/0", pageOf({ "0": { label: "Outside", click: [] } }));
+        const externalMtime = (storage.mtimes.get("main/0") ?? 0) + 5000;
+        storage.mtimes.set("main/0", externalMtime);
+        await doc.checkExternalChange();
+        expect(doc.projection().externalChange).toEqual({
+            pageId: "0",
+            mtimeMs: externalMtime,
+        });
+
+        let finishSave!: (value: { ok: false; error: string }) => void;
+        storage.savePage.mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    finishSave = resolve;
+                }),
+        );
+        doc.keepLocal();
+        expect(doc.projection().mtimeMs).toBe(externalMtime);
+        expect(doc.projection().externalChange).toBeNull();
+        finishSave({ ok: false, error: "disk full" });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(doc.projection().mtimeMs).toBe(knownMtime);
+        expect(doc.projection().externalChange).toEqual({
+            pageId: "0",
+            mtimeMs: externalMtime,
+        });
+
+        doc.keepLocal();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(doc.projection().externalChange).toBeNull();
+        expect(doc.projection().mtimeMs).toBe(storage.mtimes.get("main/0"));
+    });
+
+    it("waits for an active save before checking external changes", async () => {
+        vi.useFakeTimers();
+        const storage = fakeStorage({
+            "main/0": pageOf({ "0": { click: [] } }),
+        });
+        const { doc } = makeDocument(storage);
+        doc.syncLibraryPages("main", [{ id: "0", mtimeMs: storage.mtimes.get("main/0") }]);
+        await open(doc, "main", "0");
+
+        let finishSave!: (value: { ok: true; data: undefined }) => void;
+        storage.savePage.mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    finishSave = resolve;
+                }),
+        );
+        doc.setKeyLabel("0", "Local");
+        await vi.advanceTimersByTimeAsync(AUTOSAVE_DELAY_MS);
+        const listPagesCalls = storage.listPages.mock.calls.length;
+        const check = doc.checkExternalChange();
+        await Promise.resolve();
+        expect(storage.listPages.mock.calls.length).toBe(listPagesCalls);
+
+        storage.pages.set("main/0", pageOf({ "0": { label: "Local", click: [] } }));
+        storage.mtimes.set("main/0", 9000);
+        finishSave({ ok: true, data: undefined });
+        await check;
+        expect(doc.projection().externalChange).toBeNull();
+    });
+
+    it("sets a provisional mtime after savePage resolves, before listPages answers", async () => {
+        const storage = fakeStorage({
+            "main/0": pageOf({ "0": { click: [] } }),
+        });
+        const clock = manualClock(50000);
+        const { doc } = makeDocument(storage, {
+            now: clock.now,
+            timers: clock.timers,
+            autosaveDelayMs: 400,
+        });
+        await open(doc, "main", "0");
+        let finishList!: (value: { ok: true; data: PageMeta[] }) => void;
+        storage.listPages.mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    finishList = resolve;
+                }),
+        );
+        doc.setKeyLabel("0", "Local");
+        clock.advance(400);
+        await tick();
+        expect(doc.projection().mtimeMs).toBe(clock.now());
+        finishList({ ok: true, data: [{ id: "0", mtimeMs: 60000 }] });
+        await tick();
+        expect(doc.projection().mtimeMs).toBe(60000);
+    });
+
+    it("invalidates a pending preview load when the profile is renamed", async () => {
+        const storage = fakeStorage({
+            "main/0": pageOf({ "0": { backgroundColor: "#111111", click: [] } }),
+            "main/1": pageOf({ "1": { backgroundColor: "#222222", click: [] } }),
+        });
+        storage.pages.set("renamed/0", pageOf({ "0": { backgroundColor: "#111111", click: [] } }));
+        storage.pages.set("renamed/1", pageOf({ "1": { backgroundColor: "#333333", click: [] } }));
+        storage.mtimes.set("renamed/0", 1000);
+        storage.mtimes.set("renamed/1", 2000);
+        let resolveOld!: (value: { ok: true; data: PageConfig }) => void;
+        let resolveNew!: (value: { ok: true; data: PageConfig }) => void;
+        storage.loadPage.mockImplementation((profile: string, id: string) => {
+            if (profile === "main" && id === "1") {
+                return new Promise((resolve) => {
+                    resolveOld = resolve;
+                });
+            }
+            if (profile === "renamed" && id === "1") {
+                return new Promise((resolve) => {
+                    resolveNew = resolve;
+                });
+            }
+            return storage.loadImpl(profile, id);
+        });
+        const { doc } = makeDocument(storage);
+        doc.syncLibraryPages("main", [
+            { id: "0", mtimeMs: 1000 },
+            { id: "1", mtimeMs: 2000 },
+        ]);
+        await open(doc, "main", "0");
+        expect(resolveOld).toBeDefined();
+        doc.renameProfile("main", "renamed");
+        expect(resolveNew).toBeDefined();
+        resolveNew({ ok: true, data: pageOf({ "1": { backgroundColor: "#333333", click: [] } }) });
+        await tick();
+        resolveOld({ ok: true, data: pageOf({ "1": { backgroundColor: "#222222", click: [] } }) });
+        await tick();
+        expect(doc.projection().thumbnails["1"]?.cells[1]).toBe("#333333");
+    });
+
+    it("rejects a structurally invalid load without changing the active document or timer", async () => {
+        const clock = manualClock(1000);
+        const storage = fakeStorage({
+            "main/0": pageOf({ "0": { label: "A", click: [] } }),
+            "main/1": pageOf({ "1": { click: [] } }),
+        });
+        const { doc } = makeDocument(storage, {
+            now: clock.now,
+            timers: clock.timers,
+            autosaveDelayMs: 400,
+        });
+        await open(doc, "main", "0");
+        doc.setKeyLabel("0", "Pending");
+        const revisionBefore = doc.projection().revision;
+        storage.loadPage.mockResolvedValueOnce({
+            ok: true,
+            data: { buttons: [] },
+        });
+        const result = await doc.loadPage("main", "1");
+        expect(result.ok).toBe(false);
+        expect(doc.activePageId).toBe("0");
+        expect(doc.projection().page.buttons["0"]?.label).toBe("Pending");
+        expect(doc.projection().revision).toBe(revisionBefore);
+        expect(doc.projection().saveState).toBe("dirty");
+        expect(doc.dirty).toBe(true);
+        clock.advance(400);
+        await tick();
+        expect(storage.savePage).toHaveBeenCalledTimes(1);
+        const payload = storage.savePage.mock.calls[0]?.[2] as PageConfig;
+        expect(payload.buttons["0"]?.label).toBe("Pending");
+    });
+
+    it("sends canonical page JSON at the write boundary", async () => {
+        const storage = fakeStorage({
+            "main/0": pageOf({
+                "2": { label: "B", click: [] },
+                "0": { label: "A", click: [] },
+            }),
+        });
+        const { doc } = makeDocument(storage);
+        await open(doc, "main", "0");
+        doc.setKeyLabel("0", "");
+        doc.setKeyLabel("2", "B2");
+        await doc.saveNow();
+        const sent = storage.savePage.mock.calls[0]?.[2] as PageConfig;
+        expect(sent).toEqual({ buttons: { "2": { click: [], label: "B2" } } });
+    });
+
+    it("updates cached thumbnails on write and after a disk reload", async () => {
+        const storage = fakeStorage({
+            "main/0": pageOf({ "0": { backgroundColor: "#111111", click: [] } }),
+            "main/1": pageOf({ "1": { backgroundColor: "#222222", click: [] } }),
+        });
+        const { doc } = makeDocument(storage);
+        doc.syncLibraryPages("main", [
+            { id: "0", mtimeMs: storage.mtimes.get("main/0") },
+            { id: "1", mtimeMs: storage.mtimes.get("main/1") },
+        ]);
+        await open(doc, "main", "0");
+        doc.setKeysBackground(["0"], "#333333", "key:0:background");
+        await doc.flushPending();
+        await open(doc, "main", "1");
+        await tick();
+        expect(doc.projection().thumbnails["0"]?.cells[0]).toBe("#333333");
+        expect(doc.projection().thumbnails["1"]?.cells[1]).toBe("#222222");
+
+        storage.pages.set("main/0", pageOf({ "0": { backgroundColor: "#444444", click: [] } }));
+        storage.mtimes.set("main/0", (storage.mtimes.get("main/0") ?? 0) + 5000);
+        const reloaded = await doc.loadPage("main", "0", {
+            fromDisk: true,
+            mtimeMs: storage.mtimes.get("main/0"),
+        });
+        expect(reloaded.ok).toBe(true);
+        expect(doc.projection().thumbnails["0"]?.cells[0]).toBe("#444444");
+    });
+
+    it("uses injected timers and clock for debounce and coalescing", async () => {
+        const clock = manualClock(1000);
+        const storage = fakeStorage({
+            "main/0": pageOf({ "0": { click: [] } }),
+        });
+        const { doc } = makeDocument(storage, {
+            now: clock.now,
+            timers: clock.timers,
+            autosaveDelayMs: 400,
+        });
+        await open(doc, "main", "0");
+        doc.setKeyLabel("0", "H");
+        clock.advance(100);
+        doc.setKeyLabel("0", "Ho");
+        clock.advance(399);
+        expect(storage.savePage).not.toHaveBeenCalled();
+        clock.advance(1);
+        await tick();
+        expect(storage.savePage).toHaveBeenCalledTimes(1);
+        expect(clock.pendingCount()).toBe(0);
+        doc.undo();
+        expect(doc.projection().page.buttons["0"]?.label).toBeUndefined();
     });
 });

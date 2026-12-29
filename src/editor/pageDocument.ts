@@ -226,7 +226,8 @@ export interface PageDocumentLoadOptions {
 }
 
 export type PageDocumentLoadResult =
-    { ok: true } | { ok: false; error: string | null; stale?: boolean };
+    | { ok: true; reloaded?: boolean }
+    | { ok: false; error: string | null; stale?: boolean; reloaded?: boolean };
 
 export type PageDocumentCreateResult = { ok: true } | { ok: false; error: string };
 
@@ -328,6 +329,7 @@ export class PageDocument {
     private autosaveTimer: unknown = null;
     private activeSave: Promise<boolean> | null = null;
     private saveAgain = false;
+    private documentGeneration = 0;
     private loadSeq = 0;
     private previewSeq = 0;
 
@@ -418,17 +420,17 @@ export class PageDocument {
             const live =
                 this.pageId === id && this.pageProfile === this.thumbProfile ? this.page : null;
             const page = live ?? this.previews.get(id);
-            entries[id] = {
+            entries[id] = Object.freeze({
                 id,
                 cells: page === undefined ? EMPTY_CELLS : thumbnailCells(page),
-            };
+            });
         }
         return Object.freeze(entries);
     }
 
     projection(): PageDocumentProjection {
         const page = this.pageId === null ? emptyPageConfig() : clonePageConfig(this.page);
-        return {
+        return Object.freeze({
             profile: this.pageProfile,
             pageId: this.pageId,
             page: freezePageConfig(page),
@@ -440,9 +442,11 @@ export class PageDocument {
             canUndo: this.canUndo(),
             canRedo: this.canRedo(),
             externalChange:
-                this.externalChangeValue === null ? null : { ...this.externalChangeValue },
+                this.externalChangeValue === null
+                    ? null
+                    : Object.freeze({ ...this.externalChangeValue }),
             thumbnails: this.computeThumbnails(),
-        };
+        });
     }
 
     // -----------------------------------------------------------------------
@@ -503,20 +507,34 @@ export class PageDocument {
         if (profile === "") {
             return { ok: false, error: null };
         }
-        this.breakCoalescing();
         const seq = ++this.loadSeq;
         const key = pageHistoryKey(profile, id);
         if (this.retiredProfiles.has(profile) || this.retiredPages.has(key)) {
             return { ok: false, error: null };
         }
+        const previousKey = this.activeKey();
+        const reload = options.fromDisk === true;
+        if (reload) {
+            // Reloading from disk deliberately discards the open working copy:
+            // stop its timers and make any in-flight write stale.
+            this.clearAutosaveTimer();
+            this.documentGeneration++;
+            this.saveAgain = false;
+        }
 
-        if (options.fromDisk === true) {
+        if (reload) {
             this.deferredPages.delete(key);
         } else {
             const deferred = this.deferredPages.get(key);
             if (deferred !== undefined) {
                 if (seq !== this.loadSeq) {
                     return { ok: false, error: null, stale: true };
+                }
+                this.clearAutosaveTimer();
+                this.documentGeneration++;
+                this.saveAgain = false;
+                if (previousKey !== null && previousKey !== key) {
+                    this.history.breakCoalescing(previousKey);
                 }
                 this.deferredPages.delete(key);
                 this.pageProfile = profile;
@@ -548,6 +566,12 @@ export class PageDocument {
         if (!cloned.ok) {
             return { ok: false, error: cloned.error };
         }
+        this.clearAutosaveTimer();
+        this.documentGeneration++;
+        this.saveAgain = false;
+        if (previousKey !== null && previousKey !== key) {
+            this.history.breakCoalescing(previousKey);
+        }
         this.pageProfile = profile;
         this.pageId = id;
         this.page = cloned.page;
@@ -556,7 +580,7 @@ export class PageDocument {
         this.savedRevision = this.revision;
         this.saveStateValue = "saved";
         this.externalChangeValue = null;
-        if (options.fromDisk === true) {
+        if (reload) {
             this.history.clear(key);
         }
         this.history.breakCoalescing(key);
@@ -569,6 +593,8 @@ export class PageDocument {
     clearDocument(): void {
         this.breakCoalescing();
         this.clearAutosaveTimer();
+        this.documentGeneration++;
+        this.saveAgain = false;
         this.loadSeq++;
         this.pageProfile = "";
         this.pageId = null;
@@ -601,6 +627,8 @@ export class PageDocument {
         }
         if (this.isActive(profile, id)) {
             this.clearAutosaveTimer();
+            this.documentGeneration++;
+            this.saveAgain = false;
         }
         this.emitChange();
     }
@@ -610,8 +638,16 @@ export class PageDocument {
         this.retiredProfiles.add(profile);
         this.history.clearProfile(profile);
         this.clearDeferredProfile(profile);
+        const prefix = `${profile}/`;
+        for (const key of [...this.retiredPages]) {
+            if (key.startsWith(prefix)) {
+                this.retiredPages.delete(key);
+            }
+        }
         if (this.pageProfile === profile) {
             this.clearAutosaveTimer();
+            this.documentGeneration++;
+            this.saveAgain = false;
         }
         if (this.thumbProfile === profile || this.knownPagesProfile === profile) {
             this.previewSeq++;
@@ -630,6 +666,12 @@ export class PageDocument {
     allowProfiles(profiles: readonly string[]): void {
         for (const name of profiles) {
             this.retiredProfiles.delete(name);
+            const prefix = `${name}/`;
+            for (const key of [...this.retiredPages]) {
+                if (key.startsWith(prefix)) {
+                    this.retiredPages.delete(key);
+                }
+            }
         }
     }
 
@@ -648,6 +690,19 @@ export class PageDocument {
         for (const [, newKey, page] of moved) {
             this.deferredPages.set(newKey, page);
         }
+        const newPrefix = `${newProfile}/`;
+        const movedRetired: string[] = [];
+        for (const key of [...this.retiredPages]) {
+            if (key.startsWith(oldPrefix)) {
+                movedRetired.push(`${newPrefix}${key.slice(oldPrefix.length)}`);
+                this.retiredPages.delete(key);
+            } else if (key.startsWith(newPrefix)) {
+                this.retiredPages.delete(key);
+            }
+        }
+        for (const key of movedRetired) {
+            this.retiredPages.add(key);
+        }
         if (this.retiredProfiles.delete(oldProfile)) {
             this.retiredProfiles.add(newProfile);
         }
@@ -660,6 +715,8 @@ export class PageDocument {
         if (this.thumbProfile === oldProfile) {
             this.thumbProfile = newProfile;
             this.thumbSignature = `${newProfile}|${this.thumbIds.join(",")}`;
+            this.previewSeq++;
+            this.loadPreviews(newProfile, this.knownPages);
         }
         this.emitChange();
     }
@@ -768,36 +825,44 @@ export class PageDocument {
         }
 
         const revision = this.revision;
+        const generation = this.documentGeneration;
         const page = serializePageConfig(clonePageConfig(this.page));
         this.saveStateValue = "saving";
         this.emitChange();
         const result = await this.storage.savePage(profile, id, page).catch(() => null);
 
+        const stale = (): boolean =>
+            generation !== this.documentGeneration ||
+            !this.isActive(profile, id) ||
+            this.isRetired(profile, id);
+        if (stale()) {
+            return false;
+        }
         if (result === null || !result.ok) {
             const error = result === null ? "Could not save the page." : result.error;
-            if (this.isActive(profile, id)) {
-                this.saveStateValue = "error";
-                if (this.savedRevision === this.revision) {
-                    this.savedRevision = this.revision - 1;
-                }
-                this.emitChange();
+            this.saveStateValue = "error";
+            if (this.savedRevision === this.revision) {
+                this.savedRevision = this.revision - 1;
             }
+            this.emitChange();
             this.emit({ type: "save-error", error });
             return false;
         }
 
-        if (!this.isActive(profile, id)) {
-            return true;
-        }
         this.savedRevision = revision;
-        this.deferredPages.delete(pageHistoryKey(profile, id));
-        if (revision === this.revision && this.thumbProfile === profile) {
-            this.storePreview(id, page);
+        // Mark the local write known immediately so an external check during
+        // the following listPages call cannot flag our own save.
+        this.mtimeMs = this.now();
+        if (revision === this.revision) {
+            this.deferredPages.delete(pageHistoryKey(profile, id));
+            if (this.thumbProfile === profile) {
+                this.storePreview(id, page);
+            }
         }
 
         const pagesResult = await this.storage.listPages(profile).catch(() => null);
-        if (!this.isActive(profile, id)) {
-            return true;
+        if (stale()) {
+            return false;
         }
         if (pagesResult?.ok) {
             this.knownPagesProfile = profile;
@@ -843,6 +908,12 @@ export class PageDocument {
             if (this.activeSave === task) {
                 this.activeSave = null;
             }
+            if (this.saveAgain) {
+                this.saveAgain = false;
+                if (this.dirty && this.pageId !== null) {
+                    void this.saveNow();
+                }
+            }
         }
     }
 
@@ -874,6 +945,8 @@ export class PageDocument {
             }
             this.deferredPages.set(key, clonePageConfig(this.page));
             this.clearAutosaveTimer();
+            this.documentGeneration++;
+            this.saveAgain = false;
             this.savedRevision = this.revision;
             this.emitChange();
             return { ok: true, deferred: true };
@@ -886,6 +959,11 @@ export class PageDocument {
     // -----------------------------------------------------------------------
 
     async checkExternalChange(): Promise<void> {
+        // Wait for our own write first: its listPages result updates the known
+        // mtime, so the app never flags itself as an external edit.
+        while (this.activeSave !== null) {
+            await this.activeSave;
+        }
         if (this.pageProfile === "" || this.pageId === null) {
             return;
         }
@@ -911,9 +989,9 @@ export class PageDocument {
     async reloadExternal(): Promise<PageDocumentLoadResult> {
         const change = this.externalChangeValue;
         if (change === null) {
-            return { ok: true };
+            return { ok: true, reloaded: false };
         }
-        let result: PageDocumentLoadResult = { ok: true };
+        let result: PageDocumentLoadResult = { ok: true, reloaded: false };
         if (change.pageId === this.pageId) {
             this.externalChangeValue = null;
             result = await this.loadPage(this.pageProfile, change.pageId, {
@@ -922,7 +1000,7 @@ export class PageDocument {
         }
         this.externalChangeValue = null;
         this.emitChange();
-        return result;
+        return { ...result, reloaded: result.ok };
     }
 
     keepLocal(): void {
@@ -934,12 +1012,19 @@ export class PageDocument {
             this.emitChange();
             return;
         }
+        const previousMtime = this.mtimeMs;
+        if (change !== null) {
+            this.mtimeMs = change.mtimeMs;
+        }
         this.clearAutosaveTimer();
         this.revision++;
         this.emitChange();
         void this.saveNow().then((ok) => {
-            if (!ok && change !== null && this.isActive(profile, id)) {
-                this.externalChangeValue = change;
+            if (!ok && this.isActive(profile, id)) {
+                this.mtimeMs = previousMtime;
+                if (change !== null) {
+                    this.externalChangeValue = change;
+                }
                 this.emitChange();
             }
         });
