@@ -6,3 +6,4 @@ package-lock.json
 *.bin
 *.jpg
 prototype/
+CHANGELOG.md
