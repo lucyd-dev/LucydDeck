@@ -62,11 +62,17 @@ withDefaults(
 
 .ui-textarea:focus {
     border-color: var(--color-accent);
-    outline: none;
+}
+
+.ui-textarea:focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 1px;
+    box-shadow: var(--shadow-focus);
 }
 
 .ui-textarea--invalid {
     border-color: var(--color-error);
+    background-color: var(--color-error-subtle);
 }
 
 .ui-textarea:disabled {

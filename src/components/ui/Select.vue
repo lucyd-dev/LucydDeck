@@ -49,7 +49,12 @@ withDefaults(
 
 .ui-select:focus {
     border-color: var(--color-accent);
-    outline: none;
+}
+
+.ui-select:focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 1px;
+    box-shadow: var(--shadow-focus);
 }
 
 .ui-select:disabled {

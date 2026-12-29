@@ -16,7 +16,7 @@ body {
     background-color: var(--color-bg);
     color: var(--color-text);
     font-family: var(--font-sans);
-    line-height: 1.45;
+    line-height: var(--leading-normal);
     overflow: hidden;
 }
 
@@ -24,8 +24,8 @@ body {
     position: absolute;
     inset: 0;
     display: flex;
-    min-width: 1024px;
-    min-height: 680px;
+    min-width: 0;
+    min-height: 0;
 }
 
 * {
@@ -57,7 +57,7 @@ body {
 }
 
 ::selection {
-    background-color: var(--color-accent-soft);
+    background-color: var(--color-selected-bg);
 }
 
 button,
@@ -70,6 +70,11 @@ textarea {
 
 button {
     cursor: pointer;
+}
+
+button:disabled,
+[aria-disabled="true"] {
+    cursor: not-allowed;
 }
 
 a {
@@ -86,9 +91,25 @@ kbd {
     font-family: var(--font-mono);
 }
 
+// Focus is always visible as a ring, not colour alone.
 :focus-visible {
-    outline: 2px solid var(--color-accent);
-    outline-offset: 1px;
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
+}
+
+[aria-busy="true"] {
+    cursor: progress;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        scroll-behavior: auto !important;
+        transition-duration: 0.01ms !important;
+    }
 }
 
 // Readable by a screen reader, invisible on screen.

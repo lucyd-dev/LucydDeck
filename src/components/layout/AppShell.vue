@@ -12,6 +12,7 @@ import { useConfirmStore } from "@/stores/confirmStore";
 import { useFirmwareStore } from "@/stores/firmwareStore";
 import { useProfileStore } from "@/stores/profileStore";
 import { useUsbStore } from "@/stores/usbStore";
+import type { Toast as ToastModel } from "@/stores/appStore";
 import { NARROW_QUERY } from "@/layout";
 
 const route = useRoute();
@@ -49,6 +50,11 @@ function onMediaChange(event: MediaQueryListEvent | MediaQueryList): void {
 
 function onWindowFocus(): void {
     void profile.checkExternalChanges();
+}
+
+function runToastAction(toast: ToastModel): void {
+    toast.action?.run();
+    app.dismissToast(toast.id);
 }
 
 onMounted(() => {
@@ -151,7 +157,9 @@ watch(
                 :key="toast.id"
                 :level="toast.level"
                 :message="toast.message"
+                :action-label="toast.action?.label"
                 @dismiss="app.dismissToast(toast.id)"
+                @action="runToastAction(toast)"
             />
         </TransitionGroup>
 

@@ -65,11 +65,17 @@ withDefaults(
 
 .ui-input:focus {
     border-color: var(--color-accent);
-    outline: none;
+}
+
+.ui-input:focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 1px;
+    box-shadow: var(--shadow-focus);
 }
 
 .ui-input--invalid {
     border-color: var(--color-error);
+    background-color: var(--color-error-subtle);
 }
 
 .ui-input:disabled {

@@ -7,6 +7,7 @@ withDefaults(
         disabled?: boolean;
         loading?: boolean;
         block?: boolean;
+        selected?: boolean;
     }>(),
     {
         variant: "secondary",
@@ -15,6 +16,7 @@ withDefaults(
         disabled: false,
         loading: false,
         block: false,
+        selected: false,
     },
 );
 </script>
@@ -25,10 +27,16 @@ withDefaults(
         :class="[
             `ui-button--${variant}`,
             `ui-button--${size}`,
-            { 'ui-button--block': block, 'ui-button--loading': loading },
+            {
+                'ui-button--block': block,
+                'ui-button--loading': loading,
+                'ui-button--selected': selected,
+            },
         ]"
         :type="type"
         :disabled="disabled || loading"
+        :aria-busy="loading || undefined"
+        :aria-pressed="selected || undefined"
     >
         <span v-if="loading" class="ui-button__spinner" aria-hidden="true"></span>
         <slot />
@@ -41,20 +49,33 @@ withDefaults(
     align-items: center;
     justify-content: center;
     gap: var(--space-xs);
+    min-height: 30px;
     border: 1px solid var(--color-border);
     border-radius: var(--radius-sm);
     background-color: var(--color-bg-hover);
     color: var(--color-text);
-    font-weight: 600;
+    font-weight: var(--weight-semibold);
     line-height: 1.2;
     transition:
         border-color var(--transition-fast),
         background-color var(--transition-fast),
-        color var(--transition-fast);
+        color var(--transition-fast),
+        box-shadow var(--transition-fast);
 }
 
 .ui-button:hover:not(:disabled) {
-    border-color: var(--color-text-faint);
+    border-color: var(--color-border-strong);
+    background-color: color-mix(in srgb, var(--color-bg-hover) 78%, var(--color-text) 5%);
+}
+
+.ui-button:active:not(:disabled) {
+    transform: translateY(0.5px);
+}
+
+.ui-button:focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
+    box-shadow: var(--shadow-focus);
 }
 
 .ui-button:disabled {
@@ -63,6 +84,7 @@ withDefaults(
 }
 
 .ui-button--sm {
+    min-height: 26px;
     padding: var(--space-2xs) var(--space-sm);
     font-size: 0.78rem;
 }
@@ -106,13 +128,19 @@ withDefaults(
 
 .ui-button--danger {
     border-color: color-mix(in srgb, var(--color-error) 55%, var(--color-border));
-    background-color: color-mix(in srgb, var(--color-error) 14%, transparent);
+    background-color: var(--color-error-subtle);
     color: var(--color-error);
 }
 
 .ui-button--danger:hover:not(:disabled) {
     border-color: var(--color-error);
     background-color: color-mix(in srgb, var(--color-error) 22%, transparent);
+}
+
+.ui-button--selected {
+    border-color: var(--color-selected-border);
+    background-color: var(--color-selected-bg);
+    color: var(--color-accent);
 }
 
 .ui-button__spinner {

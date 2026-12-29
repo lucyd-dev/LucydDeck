@@ -78,4 +78,22 @@ describe("appStore toasts", () => {
         vi.advanceTimersByTime(4000);
         expect(app.toasts).toHaveLength(0);
     });
+
+    it("keeps a retry action on an error toast and lets a repeat refresh it", () => {
+        const app = useAppStore();
+        const retry = vi.fn();
+        app.pushToast("error", "Could not load plugins", {
+            action: { label: "Retry", run: retry },
+        });
+        expect(app.toasts[0]?.action?.label).toBe("Retry");
+        app.toasts[0]?.action?.run();
+        expect(retry).toHaveBeenCalledTimes(1);
+
+        const secondRetry = vi.fn();
+        app.pushToast("error", "Could not load plugins", {
+            action: { label: "Try again", run: secondRetry },
+        });
+        expect(app.toasts).toHaveLength(1);
+        expect(app.toasts[0]?.action?.label).toBe("Try again");
+    });
 });

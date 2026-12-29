@@ -6,10 +6,22 @@ import { on } from "@/ipc/events";
 import { eventChannels } from "@/ipc/events";
 import { NARROW_QUERY } from "@/layout";
 
+export interface ToastAction {
+    label: string;
+    run: () => void;
+}
+
 export interface Toast {
     id: number;
     level: ToastPayload["level"];
     message: string;
+    action?: ToastAction;
+}
+
+export interface PushToastOptions {
+    action?: ToastAction;
+    /** Override the default lifetime for this toast. */
+    ttlMs?: number;
 }
 
 let nextToastId = 1;
@@ -45,25 +57,37 @@ export const useAppStore = defineStore("app", () => {
         }
     }
 
-    function scheduleDismiss(id: number, level: ToastPayload["level"]): void {
+    function scheduleDismiss(id: number, level: ToastPayload["level"], ttlMs?: number): void {
         clearToastTimer(id);
         toastTimers.set(
             id,
-            setTimeout(() => dismissToast(id), TOAST_TTL_MS[level]),
+            setTimeout(() => dismissToast(id), ttlMs ?? TOAST_TTL_MS[level]),
         );
     }
 
-    function pushToast(level: ToastPayload["level"], message: string): void {
+    function pushToast(
+        level: ToastPayload["level"],
+        message: string,
+        options: PushToastOptions = {},
+    ): void {
         // A repeated message restarts the existing toast instead of stacking a
         // second copy; a sync loop should not paper the screen.
         const existing = toasts.value.find(
             (toast) => toast.level === level && toast.message === message,
         );
         if (existing !== undefined) {
-            scheduleDismiss(existing.id, existing.level);
+            if (options.action !== undefined) {
+                existing.action = options.action;
+            }
+            scheduleDismiss(existing.id, existing.level, options.ttlMs);
             return;
         }
-        const toast: Toast = { id: nextToastId++, level, message };
+        const toast: Toast = {
+            id: nextToastId++,
+            level,
+            message,
+            ...(options.action === undefined ? {} : { action: options.action }),
+        };
         toasts.value.push(toast);
         while (toasts.value.length > TOAST_LIMIT) {
             const oldest = toasts.value[0];
@@ -72,7 +96,7 @@ export const useAppStore = defineStore("app", () => {
             }
             dismissToast(oldest.id);
         }
-        scheduleDismiss(toast.id, level);
+        scheduleDismiss(toast.id, level, options.ttlMs);
     }
 
     function dismissToast(id: number): void {

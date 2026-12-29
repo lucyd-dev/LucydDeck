@@ -10,6 +10,18 @@
         "Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
     --font-mono: "JetBrains Mono", "Cascadia Code", Consolas, "Courier New", monospace;
     --font-size-root: 14px;
+    --text-xs: 0.7rem;
+    --text-sm: 0.78rem;
+    --text-base: 0.85rem;
+    --text-md: 0.95rem;
+    --text-lg: 1.2rem;
+    --weight-regular: 400;
+    --weight-medium: 500;
+    --weight-semibold: 600;
+    --weight-bold: 700;
+    --leading-tight: 1.25;
+    --leading-normal: 1.45;
+    --leading-relaxed: 1.55;
 
     // Spacing
     --space-2xs: 2px;
@@ -26,15 +38,23 @@
     --radius-lg: 10px;
     --radius-full: 999px;
 
-    // Layout
+    // Layout, layers and motion
     --sidebar-width: 240px;
     // The chosen board-panel prototype sets a 400px inspector so the key
     // header, action list and Add Action dock fit without a section rail.
     --inspector-width: 400px;
+    --z-inspector: 150;
+    --z-scrim: 140;
     --z-menu: 200;
     --z-dialog: 300;
     --z-toasts: 1000;
-    --transition-fast: 120ms ease;
+    --motion-fast: 120ms;
+    --motion-base: 180ms;
+    --motion-slow: 260ms;
+    --ease-standard: ease;
+    --ease-out: cubic-bezier(0.2, 0, 0, 1);
+    --transition-fast: var(--motion-fast) var(--ease-standard);
+    --transition-base: var(--motion-base) var(--ease-standard);
 
     // Dark theme (default)
     --color-bg: #14171d;
@@ -111,4 +131,17 @@
 :root {
     --color-accent-soft: color-mix(in srgb, var(--color-accent) 16%, transparent);
     --color-accent-border: color-mix(in srgb, var(--color-accent) 50%, transparent);
+
+    // Semantic state aliases. They reference the theme colours above, so
+    // Dark, Light, System and every accent preset keep working.
+    --color-focus: var(--color-accent);
+    --color-selected-bg: var(--color-accent-soft);
+    --color-selected-border: var(--color-accent-border);
+    --color-border-strong: color-mix(in srgb, var(--color-text-faint) 65%, var(--color-border));
+    --color-info: var(--color-accent);
+    --color-info-subtle: var(--color-accent-soft);
+    --color-success-subtle: color-mix(in srgb, var(--color-success) 12%, transparent);
+    --color-warning-subtle: color-mix(in srgb, var(--color-warning) 12%, transparent);
+    --color-error-subtle: color-mix(in srgb, var(--color-error) 12%, transparent);
+    --shadow-focus: 0 0 0 2px var(--color-accent-soft);
 }
