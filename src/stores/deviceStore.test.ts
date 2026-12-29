@@ -876,6 +876,56 @@ describe("deviceStore snapshot ref", () => {
         expect(store.syncAction.hint).toContain("Connect the deck");
     });
 
+    it("shows a failed plan explicitly and disables sync", async () => {
+        const { store } = setup();
+        const usb = useUsbStore();
+        const execute = vi.spyOn(usb, "executePlan");
+        const error = "Page main/0.json could not be read: invalid JSON";
+        const failed = makeSnapshot({ plan: null, planError: error });
+        mocks.snapshot.mockResolvedValueOnce({ ok: true, data: failed });
+
+        await store.refresh();
+
+        expect(store.plan).toBeNull();
+        expect(store.planError).toBe(error);
+        expect(store.syncAction).toEqual({ label: "Sync", hint: error, disabled: true });
+        await expect(store.syncNow()).resolves.toBe(false);
+        expect(execute).not.toHaveBeenCalled();
+    });
+
+    it("discards a late offline answer after reconnect", async () => {
+        const { store, usb } = setup();
+        usb.status = { state: DeviceState.Disconnected, label: "Disconnected" };
+        let resolveOffline: (value: ReturnType<typeof okSnapshot>) => void = () => undefined;
+        mocks.snapshot.mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    resolveOffline = resolve;
+                }),
+        );
+        const offlineRefresh = store.refresh();
+
+        usb.status = { state: DeviceState.Connected, label: "Connected" };
+        const live = makeSnapshot({ info: deviceInfo, inventory: [row] });
+        mocks.snapshot.mockResolvedValueOnce({ ok: true, data: live });
+        await store.refresh();
+
+        resolveOffline(
+            okSnapshot({
+                inventory: [],
+                plan: null,
+                planError: "The deck is disconnected; reconnect and refresh before syncing.",
+            }),
+        );
+        await offlineRefresh;
+
+        expect(store.snapshot).toBe(live);
+        expect(store.info).toEqual(deviceInfo);
+        expect(store.inventory).toEqual([row]);
+        expect(store.stale).toBe(false);
+        expect(store.loading).toBe(false);
+    });
+
     it("discards a live result that arrives after the deck disconnected", async () => {
         const { store, usb } = setup();
         const first = makeSnapshot({ info: deviceInfo, inventory: [row] });

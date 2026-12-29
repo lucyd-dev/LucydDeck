@@ -64,6 +64,21 @@ describe("syncAction", () => {
         });
     });
 
+    it("shows why the review could not be built instead of saying it is loading", () => {
+        expect(
+            syncAction(
+                snapshot({
+                    planLoaded: false,
+                    planError: "Page main/0.json could not be read: invalid JSON",
+                }),
+            ),
+        ).toEqual({
+            label: "Sync",
+            hint: "Page main/0.json could not be read: invalid JSON",
+            disabled: true,
+        });
+    });
+
     it("reads In sync when nothing is planned in either direction", () => {
         expect(syncAction(snapshot())).toEqual({
             label: "In sync",

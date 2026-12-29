@@ -88,6 +88,7 @@ export const useDeviceStore = defineStore("device", () => {
             syncing: usb.syncing,
             updating: firmware.installing,
             planLoaded: plan.value !== null,
+            planError: planError.value,
             pendingChanges: operations.value,
             plannedRemovals: plannedDeletions.value,
             plannedProfileRemovals: plannedProfileRemovals.value,
@@ -103,15 +104,22 @@ export const useDeviceStore = defineStore("device", () => {
         },
     );
 
+    let refreshSeq = 0;
+
     /**
      * Pull one deck snapshot. The last accepted snapshot stays in place on any
-     * failure, and a disconnect mid-request discards the late result.
+     * failure; only the newest request may publish, so a late offline answer
+     * cannot overwrite a newer live snapshot after a reconnect.
      */
     async function refresh(): Promise<void> {
+        const request = ++refreshSeq;
         const wasConnected = usb.connected;
         loading.value = true;
         try {
             const result = await deckClient.snapshot();
+            if (request !== refreshSeq) {
+                return;
+            }
             if (!result.ok) {
                 useAppStore().pushToast("error", result.error);
                 stale.value = inventory.value.length > 0;
@@ -124,7 +132,9 @@ export const useDeviceStore = defineStore("device", () => {
             snapshot.value = result.data;
             stale.value = usb.connected ? false : inventory.value.length > 0;
         } finally {
-            loading.value = false;
+            if (request === refreshSeq) {
+                loading.value = false;
+            }
         }
     }
 
