@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { sectionTarget } from "./navigation";
-import { TOP_LEVEL_VIEWS, parseSection } from "./navigation";
+import { TOP_LEVEL_VIEWS, parseSection, viewShowsFirmwareUpdate } from "./navigation";
 
 describe("top-level navigation", () => {
     it("names every view and keeps a direct route for it", () => {
@@ -10,6 +10,12 @@ describe("top-level navigation", () => {
             { name: "device", label: "Device", to: "/device" },
             { name: "settings", label: "Settings", to: "/settings" },
         ]);
+    });
+
+    it("puts the firmware update indicator on Device only", () => {
+        expect(viewShowsFirmwareUpdate("device", true)).toBe(true);
+        expect(viewShowsFirmwareUpdate("device", false)).toBe(false);
+        expect(viewShowsFirmwareUpdate("settings", true)).toBe(false);
     });
 });
 

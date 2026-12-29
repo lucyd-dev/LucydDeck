@@ -73,10 +73,10 @@ export const useDeviceStore = defineStore("device", () => {
             return busy;
         }
         if (!usb.connected) {
-            return "Connect the deck to delete device files";
+            return "Connect the deck to delete files from the deck";
         }
         if (stale.value) {
-            return "Reconnect and refresh the inventory first";
+            return "Reconnect and refresh before deleting files";
         }
         return undefined;
     });

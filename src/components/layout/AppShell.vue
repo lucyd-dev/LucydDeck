@@ -5,7 +5,7 @@ import { LayoutGrid, Plug, Settings as SettingsIcon, Usb, Zap } from "@lucide/vu
 import ConfirmDialog from "@/components/ui/ConfirmDialog.vue";
 import Toast from "@/components/ui/Toast.vue";
 import InspectorPanel from "@/components/inspector/InspectorPanel.vue";
-import { TOP_LEVEL_VIEWS } from "@/navigation";
+import { TOP_LEVEL_VIEWS, viewShowsFirmwareUpdate } from "@/navigation";
 import type { ViewName } from "@/navigation";
 import { useAppStore } from "@/stores/appStore";
 import { useConfirmStore } from "@/stores/confirmStore";
@@ -33,7 +33,7 @@ const views = computed(() =>
     TOP_LEVEL_VIEWS.map((view) => ({
         ...view,
         icon: VIEW_ICONS[view.name],
-        hasUpdateDot: view.name === "settings" && firmware.updateAvailable,
+        hasUpdateDot: viewShowsFirmwareUpdate(view.name, firmware.updateAvailable),
     })),
 );
 

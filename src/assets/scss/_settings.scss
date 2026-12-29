@@ -188,6 +188,16 @@
     margin: var(--space-md) 0 0;
 }
 
+.firmware-section {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-lg);
+}
+
+.firmware-section .card + .card {
+    margin-top: 0;
+}
+
 .firmware-status {
     display: flex;
     flex-wrap: wrap;

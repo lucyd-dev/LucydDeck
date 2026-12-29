@@ -74,7 +74,7 @@ export function syncAction(snapshot: SyncSnapshot): SyncReading {
     if (snapshot.stale) {
         return {
             label: "Sync",
-            hint: "Reconnect and refresh the inventory before syncing",
+            hint: "Reconnect and refresh before syncing",
             disabled: true,
         };
     }

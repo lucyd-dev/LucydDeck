@@ -35,8 +35,8 @@ const section = useSectionQuery("device", DEVICE_SECTION_IDS, DEFAULT_DEVICE_SEC
         </nav>
 
         <p v-if="device.stale" class="sidebar__hint">
-            The device disconnected. The last inventory stays visible, but sync and cleanup are
-            disabled.
+            The deck disconnected. The last files stay visible, but sync and delete are disabled
+            until you reconnect and refresh.
         </p>
     </div>
 </template>
