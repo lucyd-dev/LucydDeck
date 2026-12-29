@@ -1,5 +1,5 @@
 import { createRouter, createWebHashHistory } from "vue-router";
-import type { RouteLocationNormalized, RouteLocationRaw } from "vue-router";
+import type { Router } from "vue-router";
 import DeckView from "@/views/DeckView.vue";
 import DeckSidebar from "@/views/DeckSidebar.vue";
 import DeviceView from "@/views/DeviceView.vue";
@@ -30,15 +30,24 @@ export const routes = [
         path: "/settings",
         name: "settings",
         components: { default: SettingsView, sidebar: SettingsSidebar },
-        beforeEnter: (to: RouteLocationNormalized): RouteLocationRaw | true =>
-            to.query.section === "firmware"
-                ? { name: "device", query: { ...to.query, section: "firmware" } }
-                : true,
     },
     { path: "/:pathMatch(.*)*", redirect: "/" },
 ];
 
-export default createRouter({
+/** Send the old Settings firmware section link to Device, also on query-only changes. */
+export function installLegacySectionRedirects(router: Router): void {
+    router.beforeEach((to) => {
+        if (to.name === "settings" && to.query.section === "firmware") {
+            return { name: "device", query: { ...to.query, section: "firmware" } };
+        }
+        return true;
+    });
+}
+
+const router = createRouter({
     history: createWebHashHistory(),
     routes,
 });
+installLegacySectionRedirects(router);
+
+export default router;

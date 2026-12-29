@@ -112,6 +112,15 @@ export const useFirmwareStore = defineStore("firmware", () => {
         const result = await firmwareClient.check(silent ? { silent: true } : {});
         if (!result.ok) {
             if (silent) {
+                if (
+                    state.value.release.status === "no-deck" ||
+                    state.value.release.status === "unknown"
+                ) {
+                    state.value = {
+                        ...state.value,
+                        release: { ...state.value.release, status: "idle", error: null },
+                    };
+                }
                 return;
             }
             useAppStore().pushToast("error", result.error);
@@ -248,14 +257,22 @@ export const useFirmwareStore = defineStore("firmware", () => {
         }
     }
 
-    // A deck that reappears refreshes its version. A flash failure is
-    // recovery, not a new operation; the service clears the stale error.
+    // A deck that reappears refreshes its version and quietly checks the
+    // latest release, so the Firmware section does not stay at "connect the
+    // deck". A flash failure is recovery, not a new operation; the service
+    // clears the stale error.
     watch(
         () => usb.connected,
         (connected) => {
-            if (connected && !isActive.value) {
-                void refresh();
+            if (!connected || isActive.value) {
+                return;
             }
+            void (async () => {
+                await refresh();
+                if (usb.connected && !isActive.value) {
+                    await checkForUpdate({ silent: true });
+                }
+            })();
         },
     );
 

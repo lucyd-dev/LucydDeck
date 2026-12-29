@@ -55,6 +55,11 @@ vi.mock("@/ipc/client", () => ({
     },
     firmwareClient: {
         state: vi.fn(async () => ({ ok: true, data: idleFirmwareState() })),
+        check: vi.fn(async () => ({ ok: true, data: idleFirmwareState() })),
+        update: vi.fn(),
+        flashLocal: vi.fn(),
+        retry: vi.fn(),
+        cancel: vi.fn(),
     },
 }));
 

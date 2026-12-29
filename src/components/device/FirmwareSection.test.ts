@@ -220,4 +220,18 @@ describe("FirmwareSection", () => {
         await flushPromises();
         expect(mocks.retry).toHaveBeenCalled();
     });
+
+    it("does not ask to connect while a deck is connected and the check is pending", async () => {
+        mocks.state.mockResolvedValue({
+            ok: true,
+            data: firmwareState({
+                release: { status: "no-deck", latest: null, error: null },
+            }),
+        });
+        wrapper = mount(FirmwareSection, { attachTo: document.body });
+        await flushPromises();
+
+        expect(wrapper.text()).toContain("Checking for a newer release…");
+        expect(wrapper.text()).not.toContain("Connect the deck to check for updates.");
+    });
 });

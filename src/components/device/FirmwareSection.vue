@@ -24,7 +24,9 @@ const releaseMessage = computed(() => {
         case "checking":
             return "Checking for the latest release…";
         case "no-deck":
-            return "Connect the deck to check for updates.";
+            return usb.connected
+                ? "Checking for a newer release…"
+                : "Connect the deck to check for updates.";
         case "available":
             return `Version ${latestRelease.value?.version ?? "of the firmware"} is available.`;
         case "up-to-date":
