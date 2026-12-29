@@ -49,11 +49,11 @@ function trackingPorts(scan: ReferenceScanResult | null = { hits: [], partial: f
             scans.push(query);
             return scan;
         },
-        async present(nextModel, notesPromise) {
+        async present(target, context, notesPromise) {
             calls.push("present");
-            model = nextModel;
             notes = await notesPromise;
-            confirmMessages.push(confirmationMessage(withDeleteNotes(nextModel, notes)));
+            model = withDeleteNotes(buildDeleteDialog(target, context()), notes);
+            confirmMessages.push(confirmationMessage(model));
             return true;
         },
         toast(level, message) {
@@ -325,15 +325,17 @@ describe("runDeleteWithReferences", () => {
             ),
             {
                 ...trace.ports,
-                async present(model, notes) {
+                async present(target, context, notesPromise) {
                     trace.calls.push("present");
+                    const model = withDeleteNotes(
+                        buildDeleteDialog(target, context()),
+                        await notesPromise,
+                    );
                     expect(model.title).toBe("Delete icon");
-                    expect(confirmationMessage(withDeleteNotes(model, await notes))).toContain(
+                    expect(confirmationMessage(model)).toContain(
                         "1 page still uses this icon: main / Page 3.",
                     );
-                    expect(confirmationMessage(withDeleteNotes(model, await notes))).toContain(
-                        "Some pages could not be read",
-                    );
+                    expect(confirmationMessage(model)).toContain("Some pages could not be read");
                     return true;
                 },
             },
@@ -511,6 +513,51 @@ describe("runDeleteWithReferences", () => {
         expect(trace.finishes).toEqual([
             { target: { kind: "plugin", handle: "hello", name: "Hello" }, success: false },
         ]);
+    });
+
+    it("skips the reference scan when asked, e.g. for a retry", async () => {
+        const trace = trackingPorts();
+        const result = await runDeleteWithReferences(
+            options(
+                { kind: "plugin", handle: "hello", name: "Hello" },
+                { skipScan: true, call: async () => ({ kind: "plugin", ok: true }) },
+            ),
+            trace.ports,
+        );
+
+        expect(result).toEqual({ status: "done", ok: true });
+        expect(trace.scans).toEqual([]);
+        expect(trace.notes).toEqual([]);
+        expect(trace.calls).toEqual(["present"]);
+    });
+
+    it("builds the dialog from the context current after a slow scan", async () => {
+        let finishScan: (value: { hits: []; partial: false }) => void = () => {};
+        const trace = trackingPorts();
+        const ports: DeleteWithReferencesPorts = {
+            ...trace.ports,
+            scan() {
+                return new Promise((resolve) => {
+                    finishScan = resolve;
+                });
+            },
+        };
+        let connected = true;
+        const running = runDeleteWithReferences(
+            options(
+                { kind: "icon", name: "github" },
+                { context: () => ({ connected, activeProfile: "main" }) },
+            ),
+            ports,
+        );
+        connected = false;
+        finishScan({ hits: [], partial: false });
+        const result = await running;
+
+        expect(result).toEqual({ status: "done", ok: true });
+        expect(trace.model?.message).toBe(
+            "Icon “github” is deleted from the library. The deck is disconnected, so its copy stays, and the next sync removes it.",
+        );
     });
 
     it("handles device-file remove without scanning or aftermath", async () => {

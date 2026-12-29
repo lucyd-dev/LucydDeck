@@ -261,10 +261,16 @@ describe("pluginStore", () => {
                 }),
             );
             vi.mocked(pluginsClient.remove).mockResolvedValue({ ok: true, data: undefined });
+            vi.mocked(pluginsClient.getConfig).mockResolvedValue({
+                ok: true,
+                data: { handle: "hello", fields: [], values: {} },
+            });
             const store = usePluginStore();
             await store.init();
-            store.configs.hello = { handle: "hello", fields: [], values: {} };
-            store.logErrors.hello = "old log";
+            await store.getConfig("hello");
+            emit({ type: "log", handle: "hello", level: "error", message: "old log" });
+            expect(store.configs.hello).toBeDefined();
+            expect(store.logErrors.hello).toBe("old log");
 
             const running = store.beginRemove("hello");
             expect(store.removal).toEqual({
@@ -340,9 +346,11 @@ describe("pluginStore", () => {
             expect(store.lastError).toBe("still running");
             expect(mocks.pushToast).toHaveBeenLastCalledWith("error", "still running");
 
+            expect(mocks.scanReferences).toHaveBeenCalledTimes(1);
             vi.mocked(pluginsClient.list).mockResolvedValue({ ok: true, data: [] });
             expect(await store.confirmRemove()).toBe(true);
             expect(pluginsClient.remove).toHaveBeenCalledTimes(2);
+            expect(mocks.scanReferences).toHaveBeenCalledTimes(1);
             expect(store.removal).toBeNull();
             expect(mocks.pushToast).toHaveBeenLastCalledWith("success", "Removed Hello");
         });

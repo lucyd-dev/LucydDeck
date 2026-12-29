@@ -5,11 +5,13 @@ import type { PluginConfigValues } from "@shared/plugins";
 import { pluginsClient, storageClient } from "@/ipc/client";
 import { eventChannels, on } from "@/ipc/events";
 import type { PluginRegistration } from "@/actions/registry";
-import { runDeleteWithReferences } from "@/device/deleteWithReferences";
+import { buildDeleteDialog, runDeleteWithReferences } from "@/device/deleteWithReferences";
 import type { DeleteDialogModel } from "@/device/deleteWithReferences";
 import { pluginCommandProblem } from "@/editor/pluginCommandProblem";
 import type { DeleteWithReferencesPorts } from "@/device/deleteWithReferences";
 import { useAppStore } from "@/stores/appStore";
+import { useProfileStore } from "@/stores/profileStore";
+import { useUsbStore } from "@/stores/usbStore";
 
 /**
  * Installed plugins, their config snapshots and the registration revision the
@@ -188,11 +190,12 @@ export const usePluginStore = defineStore("plugins", () => {
             const result = await storageClient.scanReferences(query);
             return result.ok ? result.data : null;
         },
-        present(model, notesPromise) {
+        present(target, readContext, notesPromise) {
             const context = pendingContext;
             if (context === null) {
                 return Promise.resolve(false);
             }
+            const model = buildDeleteDialog(target, readContext());
             const token = ++pendingToken;
             removalState.value = {
                 handle: context.handle,
@@ -244,7 +247,11 @@ export const usePluginStore = defineStore("plugins", () => {
         const flow = runDeleteWithReferences(
             {
                 target: { kind: "plugin", handle, name },
-                context: { connected: true, activeProfile: "" },
+                context: () => ({
+                    connected: useUsbStore().connected,
+                    activeProfile: useProfileStore().session.activeProfile,
+                }),
+                skipScan: retry,
                 call: async () => {
                     const result = await pluginsClient.remove(handle);
                     if (!result.ok) {

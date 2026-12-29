@@ -68,8 +68,11 @@ export interface DeleteReport {
 
 export interface DeleteWithReferencesOptions {
     target: DeleteTarget;
-    context: DeleteContext;
+    /** Read on demand so a disconnect/profile switch during the scan is seen. */
+    context: DeleteContext | (() => DeleteContext);
     blockedReason?: string;
+    /** Skip the reference scan; the presenter receives empty notes (retries). */
+    skipScan?: boolean;
     settle?: () => Promise<unknown>;
     call: () => Promise<DeleteExecution>;
     applyAftermath?: () => Promise<void>;
@@ -82,11 +85,16 @@ export interface DeleteWithReferencesOptions {
 export interface DeleteWithReferencesPorts {
     scan(query: ReferenceQuery): Promise<ReferenceScanResult | null>;
     /**
-     * Show the dialog. The presenter decides how notes are laid out: the
-     * confirm-store surface joins them to the message, the plugin dialog lists
+     * Show the dialog. The presenter builds the model from the current context
+     * after notes settle, so the copy reflects the state at dialog time. The
+     * confirm-store surface joins notes to the message, the plugin dialog lists
      * them. Resolves true when the user confirms.
      */
-    present(model: DeleteDialogModel, notes: Promise<readonly string[]>): Promise<boolean>;
+    present(
+        target: DeleteTarget,
+        context: () => DeleteContext,
+        notes: Promise<readonly string[]>,
+    ): Promise<boolean>;
     toast(level: DeleteToastLevel, message: string): void;
     /** Called after the flow settles; `success` is false on failure/cancel. */
     finish?(target: DeleteTarget, success: boolean): void;
@@ -254,7 +262,7 @@ export function deleteReport(target: DeleteTarget, execution: DeleteExecution): 
 
 function resolvedNotes(
     target: DeleteTarget,
-    context: DeleteContext,
+    context: () => DeleteContext,
     ports: DeleteWithReferencesPorts,
 ): Promise<readonly string[]> {
     const query = deleteScanQuery(target);
@@ -263,7 +271,7 @@ function resolvedNotes(
     }
     return ports
         .scan(query)
-        .then((scan) => referenceNotes(query, scan, context.activeProfile))
+        .then((scan) => referenceNotes(query, scan, context().activeProfile))
         .catch(() => []);
 }
 
@@ -277,9 +285,13 @@ export async function runDeleteWithReferences(
         return { status: "blocked", ok: false };
     }
 
-    const model = buildDeleteDialog(options.target, options.context);
-    const notes = resolvedNotes(options.target, options.context, ports);
-    const confirmed = await ports.present(model, notes);
+    const contextOption = options.context;
+    const context = (): DeleteContext =>
+        typeof contextOption === "function" ? contextOption() : contextOption;
+    const notes = options.skipScan
+        ? Promise.resolve([])
+        : resolvedNotes(options.target, context, ports);
+    const confirmed = await ports.present(options.target, context, notes);
     if (!confirmed) {
         ports.finish?.(options.target, false);
         return { status: "cancelled", ok: false };

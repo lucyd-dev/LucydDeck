@@ -14,6 +14,7 @@ import { useUsbStore } from "@/stores/usbStore";
 import { summarizeInventory } from "@/device/inventory";
 import type { InventoryRow } from "@/device/inventory";
 import {
+    buildDeleteDialog,
     confirmationMessage,
     runDeleteWithReferences,
     withDeleteNotes,
@@ -53,9 +54,9 @@ export const useDeviceStore = defineStore("device", () => {
             const result = await storageClient.scanReferences(query);
             return result.ok ? result.data : null;
         },
-        async present(model, notesPromise) {
+        async present(target, context, notesPromise) {
             const notes = await notesPromise;
-            const full = withDeleteNotes(model, notes);
+            const full = withDeleteNotes(buildDeleteDialog(target, context()), notes);
             return confirm.ask({
                 title: full.title,
                 message: confirmationMessage(full),
@@ -218,7 +219,7 @@ export const useDeviceStore = defineStore("device", () => {
         const result = await runDeleteWithReferences(
             {
                 target: { kind: "device-file", row },
-                context: deleteContext(),
+                context: deleteContext,
                 blockedReason: deleteDisabledReason.value,
                 call: async () => {
                     const response = await usbClient.deleteFile(request);
@@ -254,7 +255,7 @@ export const useDeviceStore = defineStore("device", () => {
         const result = await runDeleteWithReferences(
             {
                 target: { kind: "icon", name },
-                context: deleteContext(),
+                context: deleteContext,
                 blockedReason: deckWriteBlockedReason.value,
                 call: async () => ({
                     kind: "two-sided",
@@ -283,7 +284,7 @@ export const useDeviceStore = defineStore("device", () => {
             const result = await runDeleteWithReferences(
                 {
                     target: { kind: "page", profile: profileName, id },
-                    context: deleteContext(),
+                    context: deleteContext,
                     blockedReason: deckWriteBlockedReason.value,
                     settle: () => profile.intents.flushPending(),
                     call: async () => ({
@@ -330,7 +331,7 @@ export const useDeviceStore = defineStore("device", () => {
         const result = await runDeleteWithReferences(
             {
                 target: { kind: "profile", name },
-                context: deleteContext(),
+                context: deleteContext,
                 blockedReason: deckWriteBlockedReason.value,
                 settle: () => profile.intents.settleProfileWrites(name),
                 call: async () => ({
