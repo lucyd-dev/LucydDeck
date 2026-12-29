@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+import { nextTick, onBeforeUnmount, onMounted, ref, useId } from "vue";
 
 withDefaults(
     defineProps<{
@@ -17,21 +17,16 @@ withDefaults(
 
 const open = ref(false);
 const root = ref<HTMLElement | null>(null);
+const triggerElement = ref<HTMLElement | null>(null);
+const panelId = useId();
 
-function toggle(): void {
-    open.value = !open.value;
-    if (open.value) {
-        void nextTick(focusFirst);
+function triggerFocusable(): HTMLElement | null {
+    if (root.value === null) {
+        return null;
     }
-}
-
-function close(): void {
-    open.value = false;
-}
-
-function focusFirst(): void {
-    const items = menuItems();
-    items[0]?.focus();
+    return root.value.querySelector<HTMLElement>(
+        'button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+    );
 }
 
 function menuItems(): HTMLElement[] {
@@ -39,13 +34,65 @@ function menuItems(): HTMLElement[] {
         return [];
     }
     return Array.from(
-        root.value.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])'),
+        root.value.querySelectorAll<HTMLElement>(
+            '[role="menuitem"]:not([disabled]):not([aria-disabled="true"])',
+        ),
     );
+}
+
+function focusFirst(): void {
+    const items = menuItems();
+    if (items.length === 0) {
+        root.value?.querySelector<HTMLElement>(".ui-menu__panel")?.focus();
+        return;
+    }
+    for (const item of items) {
+        item.tabIndex = -1;
+    }
+    items[0]?.focus();
+}
+
+function toggle(): void {
+    if (open.value) {
+        close();
+        return;
+    }
+    triggerElement.value = triggerFocusable() ?? (document.activeElement as HTMLElement | null);
+    open.value = true;
+    void nextTick(focusFirst);
+}
+
+function close(restoreFocus = true): void {
+    if (!open.value) {
+        return;
+    }
+    open.value = false;
+    const target = triggerElement.value;
+    triggerElement.value = null;
+    if (!restoreFocus || target === null) {
+        return;
+    }
+    void nextTick(() => {
+        // A modal that opened from this menu owns the focus now.
+        if (document.querySelector('[role="dialog"][aria-modal="true"]') !== null) {
+            return;
+        }
+        const active = document.activeElement;
+        if (
+            active !== null &&
+            active !== document.body &&
+            active !== target &&
+            root.value?.contains(active) !== true
+        ) {
+            return;
+        }
+        target.focus();
+    });
 }
 
 function onPointerDown(event: MouseEvent): void {
     if (root.value !== null && !root.value.contains(event.target as Node)) {
-        close();
+        close(false);
     }
 }
 
@@ -53,12 +100,25 @@ function onKeydown(event: KeyboardEvent): void {
     if (!open.value) {
         return;
     }
+    const active = document.activeElement;
+    if (root.value !== null && active instanceof Node && !root.value.contains(active)) {
+        return;
+    }
     if (event.key === "Escape") {
         event.preventDefault();
         close();
         return;
     }
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") {
+    if (event.key === "Tab") {
+        close(false);
+        return;
+    }
+    if (
+        event.key !== "ArrowDown" &&
+        event.key !== "ArrowUp" &&
+        event.key !== "Home" &&
+        event.key !== "End"
+    ) {
         return;
     }
     const items = menuItems();
@@ -66,10 +126,23 @@ function onKeydown(event: KeyboardEvent): void {
         return;
     }
     event.preventDefault();
-    const index = items.indexOf(document.activeElement as HTMLElement);
+    const current = items.indexOf(active as HTMLElement);
+    if (event.key === "Home") {
+        items[0]?.focus();
+        return;
+    }
+    if (event.key === "End") {
+        items[items.length - 1]?.focus();
+        return;
+    }
     const delta = event.key === "ArrowDown" ? 1 : -1;
-    const next = (index + delta + items.length) % items.length;
-    items[next].focus();
+    const next =
+        current < 0
+            ? delta > 0
+                ? 0
+                : items.length - 1
+            : (current + delta + items.length) % items.length;
+    items[next]?.focus();
 }
 
 onMounted(() => {
@@ -84,15 +157,17 @@ onBeforeUnmount(() => {
 
 <template>
     <div ref="root" class="ui-menu" :class="{ 'ui-menu--wide': wide }">
-        <slot name="trigger" :open="open" :toggle="toggle" />
+        <slot name="trigger" v-bind="{ open, toggle, menuId: panelId }" />
         <div
             v-if="open"
+            :id="panelId"
             class="ui-menu__panel"
             :class="[`ui-menu__panel--${align}`, { 'ui-menu__panel--wide': wide }]"
             role="menu"
             :aria-label="ariaLabel"
+            tabindex="-1"
         >
-            <slot :close="close" />
+            <slot :close="close" :trigger="triggerElement" />
         </div>
     </div>
 </template>

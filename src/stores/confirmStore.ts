@@ -7,6 +7,8 @@ export interface ConfirmRequest {
     confirmLabel?: string;
     cancelLabel?: string;
     danger?: boolean;
+    /** Focus target when the confirmation closes. */
+    returnFocus?: HTMLElement | null;
 }
 
 /**

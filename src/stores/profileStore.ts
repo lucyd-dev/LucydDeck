@@ -3,15 +3,26 @@ import { defineStore } from "pinia";
 import { storageClient } from "@/ipc/client";
 import { useAppStore } from "@/stores/appStore";
 import { PageDocumentHistory, clonePageConfig } from "@/editor/pageDocument";
+import {
+    assignIconToKey,
+    copyKeys,
+    duplicateKeys,
+    isKeyOccupied,
+    moveKey as moveKeyOperation,
+    pasteKeys,
+    pasteTargets,
+} from "@/editor/pageOperations";
+import type { KeyClipboard } from "@/editor/pageOperations";
+import type { SaveState } from "@/editor/saveStatus";
 import { validateActionString } from "@shared/actions";
 import { emptyButtonConfig, emptyPageConfig, isValidBoardIndex } from "@shared/schema";
 import { iconBaseName } from "@shared/icons";
 import type { ButtonConfig, PageConfig, PageMeta, ProfileMeta } from "@shared/types";
 
+export type { SaveState };
+
 /** Delay between the last edit and the autosave write. */
 export const AUTOSAVE_DELAY_MS = 400;
-
-export type SaveState = "saved" | "dirty" | "saving" | "blocked" | "error";
 
 export interface ExternalChange {
     pageId: string;
@@ -53,6 +64,13 @@ export const useProfileStore = defineStore("profile", () => {
     const dirty = ref(false);
     const saveState = ref<SaveState>("saved");
     const externalChange = ref<ExternalChange | null>(null);
+    const clipboard = ref<KeyClipboard | null>(null);
+    /** True until the first profile/page resolution finishes. */
+    const initializing = ref(true);
+    /** True while a page is being read from storage. */
+    const pageLoading = ref(false);
+    /** Persistent load error for the first-run / library panel. */
+    const loadError = ref<string | null>(null);
 
     const history = new PageDocumentHistory();
     const historyVersion = ref(0);
@@ -63,6 +81,7 @@ export const useProfileStore = defineStore("profile", () => {
     let saveAgain = false;
     let changeRevision = 0;
     let pagesRequestSeq = 0;
+    let pageLoadSeq = 0;
     /** Profiles deleted this session; a queued write must not revive one. */
     const retiredProfiles = new Set<string>();
 
@@ -80,6 +99,16 @@ export const useProfileStore = defineStore("profile", () => {
     const defaultProfile = computed(
         () => profiles.value.find((item) => item.isDefault)?.name ?? null,
     );
+    const canCopy = computed(() =>
+        selectedKeys.value.some((key) => isKeyOccupied(currentPage.value, key)),
+    );
+    const canPaste = computed(
+        () =>
+            currentPageId.value !== null &&
+            clipboard.value !== null &&
+            clipboard.value.cells.length > 0,
+    );
+    const canDuplicate = canCopy;
 
     const invalidStepCount = computed(() => {
         let count = 0;
@@ -148,6 +177,37 @@ export const useProfileStore = defineStore("profile", () => {
         historyVersion.value++;
     }
 
+    /** Coalesce key includes the key, so typing on two keys stays two steps. */
+    function keyCoalesce(field: string): string | undefined {
+        const key = selectedKey.value;
+        return key === null ? undefined : `key:${key}:${field}`;
+    }
+
+    /** Bulk coalescing includes the sorted selection. */
+    function bulkCoalesce(field: string): string | undefined {
+        if (selectedKeys.value.length === 0) {
+            return undefined;
+        }
+        const keys = [...selectedKeys.value].sort((a, b) => Number(a) - Number(b)).join(",");
+        return `bulk:${keys}:${field}`;
+    }
+
+    function breakCoalescing(): void {
+        const id = historyPageId();
+        if (id !== null) {
+            history.breakCoalescing(id);
+        }
+    }
+
+    function clearDeferredProfile(name: string): void {
+        const prefix = `${name}/`;
+        for (const key of [...deferredPages.keys()]) {
+            if (key.startsWith(prefix)) {
+                deferredPages.delete(key);
+            }
+        }
+    }
+
     async function writeCurrentPage(): Promise<boolean> {
         const profile = activeProfile.value;
         const id = currentPageId.value;
@@ -166,7 +226,9 @@ export const useProfileStore = defineStore("profile", () => {
         if (!result.ok) {
             saveState.value = "error";
             dirty.value = true;
-            useAppStore().pushToast("error", result.error);
+            useAppStore().pushToast("error", result.error, {
+                action: { label: "Try again", run: () => void saveNow() },
+            });
             return false;
         }
 
@@ -260,19 +322,28 @@ export const useProfileStore = defineStore("profile", () => {
             changeRevision++;
             useAppStore().pushToast(
                 "warning",
-                "That page has invalid steps. Its changes stay in the editor until you fix them.",
+                "Some action steps on that page need fixing. Its changes stay in the editor until you do.",
             );
             return true;
         }
         return flushPending();
     }
 
-    async function refreshProfiles(): Promise<void> {
+    async function refreshProfiles(options: { initial?: boolean } = {}): Promise<boolean> {
         const result = await storageClient.listProfiles();
         if (!result.ok) {
-            useAppStore().pushToast("error", result.error);
-            return;
+            if (options.initial === true) {
+                loadError.value = result.error;
+            } else {
+                // A later refresh failure must not blank a loaded board; show
+                // it as transient feedback with a retry instead.
+                useAppStore().pushToast("error", result.error, {
+                    action: { label: "Try again", run: () => void refreshProfiles() },
+                });
+            }
+            return false;
         }
+        loadError.value = null;
         profiles.value = result.data;
         // A profile that is back on disk is writable again (import, recreate).
         for (const item of result.data) {
@@ -282,11 +353,13 @@ export const useProfileStore = defineStore("profile", () => {
             activeProfile.value !== "" &&
             !result.data.some((p) => p.name === activeProfile.value)
         ) {
+            const missing = activeProfile.value;
             resetDocument();
-            history.clear();
+            history.clearProfile(missing);
             historyVersion.value++;
             pages.value = [];
         }
+        return true;
     }
 
     async function refreshPages(profile: string | null = activeProfile.value): Promise<void> {
@@ -311,9 +384,12 @@ export const useProfileStore = defineStore("profile", () => {
 
     /** Drop the page-level document, leaving the active profile in place. */
     function clearDocument(): void {
+        breakCoalescing();
         clearAutosaveTimer();
-        // Discard a page listing still in flight for the document being dropped.
+        // Discard a page listing and page load still in flight for the document being dropped.
         pagesRequestSeq++;
+        pageLoadSeq++;
+        pageLoading.value = false;
         pages.value = [];
         currentPageId.value = null;
         currentPage.value = emptyPageConfig();
@@ -326,9 +402,11 @@ export const useProfileStore = defineStore("profile", () => {
     }
 
     function resetDocument(): void {
+        if (activeProfile.value !== "") {
+            clearDeferredProfile(activeProfile.value);
+        }
         clearDocument();
         activeProfile.value = "";
-        deferredPages.clear();
     }
 
     async function loadPage(id: string, options: { fromDisk?: boolean } = {}): Promise<boolean> {
@@ -336,12 +414,17 @@ export const useProfileStore = defineStore("profile", () => {
         if (profile === "") {
             return false;
         }
+        breakCoalescing();
+        const seq = ++pageLoadSeq;
         const key = pageHistoryKey(profile, id);
         if (options.fromDisk) {
             deferredPages.delete(key);
         } else {
             const deferred = deferredPages.get(key);
             if (deferred !== undefined) {
+                if (seq !== pageLoadSeq || activeProfile.value !== profile) {
+                    return false;
+                }
                 deferredPages.delete(key);
                 currentPage.value = clonePageConfig(deferred);
                 currentPageId.value = id;
@@ -351,15 +434,22 @@ export const useProfileStore = defineStore("profile", () => {
                 dirty.value = true;
                 saveState.value = "blocked";
                 externalChange.value = null;
+                pageLoading.value = false;
                 changeRevision++;
+                history.breakCoalescing(key);
                 return true;
             }
         }
 
-        const result = await storageClient.loadPage(profile, id);
-        // The user switched profiles while this page was loading; the new
-        // profile owns the document now.
-        if (activeProfile.value !== profile) {
+        pageLoading.value = true;
+        const result = await storageClient.loadPage(profile, id).finally(() => {
+            if (seq === pageLoadSeq) {
+                pageLoading.value = false;
+            }
+        });
+        // A newer load, or a profile switch (including A -> B -> A), owns the
+        // document now; this response is stale.
+        if (seq !== pageLoadSeq || activeProfile.value !== profile) {
             return false;
         }
         if (!result.ok) {
@@ -378,6 +468,7 @@ export const useProfileStore = defineStore("profile", () => {
             history.clear(key);
             historyVersion.value++;
         }
+        history.breakCoalescing(key);
         return true;
     }
 
@@ -410,12 +501,17 @@ export const useProfileStore = defineStore("profile", () => {
      * "Default".
      */
     async function initProfiles(): Promise<void> {
-        await refreshProfiles();
-        if (profiles.value.length === 0) {
-            return;
+        initializing.value = true;
+        try {
+            await refreshProfiles({ initial: true });
+            if (profiles.value.length === 0) {
+                return;
+            }
+            const target = defaultProfile.value ?? profiles.value[0].name;
+            await selectProfile(target);
+        } finally {
+            initializing.value = false;
         }
-        const target = defaultProfile.value ?? profiles.value[0].name;
-        await selectProfile(target);
     }
 
     async function selectPage(id: string): Promise<void> {
@@ -439,7 +535,7 @@ export const useProfileStore = defineStore("profile", () => {
         }
         const id = nextPageId(pages.value);
         if (id === null) {
-            useAppStore().pushToast("error", "All 256 page ids are in use");
+            useAppStore().pushToast("error", "This profile already has 256 pages, the maximum.");
             return;
         }
         const result = await storageClient.savePage(activeProfile.value, id, emptyPageConfig());
@@ -493,23 +589,42 @@ export const useProfileStore = defineStore("profile", () => {
     }
 
     function selectKey(index: string | null, extend = false): void {
+        const previous = selectedKeys.value;
         if (index === null || !isValidBoardIndex(index)) {
             selectedKeys.value = [];
+            breakCoalescing();
             return;
         }
         if (extend) {
-            if (selectedKeys.value.includes(index)) {
-                selectedKeys.value = selectedKeys.value.filter((key) => key !== index);
+            if (previous.includes(index)) {
+                selectedKeys.value = previous.filter((key) => key !== index);
             } else {
-                selectedKeys.value = [...selectedKeys.value, index];
+                selectedKeys.value = [...previous, index];
             }
-            return;
+        } else {
+            selectedKeys.value = [index];
         }
-        selectedKeys.value = [index];
+        if (
+            selectedKeys.value.length !== previous.length ||
+            selectedKeys.value.some((key, position) => key !== previous[position])
+        ) {
+            breakCoalescing();
+        }
     }
 
     function isKeySelected(index: string): boolean {
         return selectedKeys.value.includes(index);
+    }
+
+    /** Add a key to the selection without toggling an already selected key. */
+    function addKeyToSelection(index: string): void {
+        if (!isValidBoardIndex(index)) {
+            return;
+        }
+        if (!selectedKeys.value.includes(index)) {
+            selectedKeys.value = [...selectedKeys.value, index];
+            breakCoalescing();
+        }
     }
 
     function ensureButton(index: string): ButtonConfig {
@@ -537,7 +652,7 @@ export const useProfileStore = defineStore("profile", () => {
         if ((existing?.label ?? "") === value) {
             return;
         }
-        recordHistory("label");
+        recordHistory(keyCoalesce("label"));
         const button = ensureSelectedButton();
         if (!button) {
             return;
@@ -558,7 +673,7 @@ export const useProfileStore = defineStore("profile", () => {
         if ((existing?.backgroundColor ?? "") === value) {
             return;
         }
-        recordHistory("background");
+        recordHistory(keyCoalesce("background"));
         const button = ensureSelectedButton();
         if (!button) {
             return;
@@ -627,7 +742,7 @@ export const useProfileStore = defineStore("profile", () => {
         if (button.click[index] === value) {
             return;
         }
-        recordHistory(`step:${index}`);
+        recordHistory(keyCoalesce(`step:${index}`));
         const next = [...button.click];
         next[index] = value;
         button.click = next;
@@ -678,7 +793,7 @@ export const useProfileStore = defineStore("profile", () => {
         if (selectedKeys.value.length === 0) {
             return;
         }
-        recordHistory("bulk:background");
+        recordHistory(bulkCoalesce("background"));
         for (const key of selectedKeys.value) {
             const button = ensureButton(key);
             if (value === "") {
@@ -735,6 +850,7 @@ export const useProfileStore = defineStore("profile", () => {
             return;
         }
         currentPage.value = previous;
+        pruneSelection();
         touch();
     }
 
@@ -749,7 +865,141 @@ export const useProfileStore = defineStore("profile", () => {
             return;
         }
         currentPage.value = next;
+        pruneSelection();
         touch();
+    }
+
+    /** Drop selected keys that are no longer valid board positions after an undo or redo. */
+    function pruneSelection(): void {
+        const kept = selectedKeys.value.filter((key) => isValidBoardIndex(key));
+        if (kept.length !== selectedKeys.value.length) {
+            selectedKeys.value = kept;
+        }
+    }
+
+    /** Copy the occupied keys of the selection into the app clipboard. */
+    function copySelectedKeys(): boolean {
+        const copy = copyKeys(currentPage.value, selectedKeys.value);
+        if (copy === null) {
+            return false;
+        }
+        clipboard.value = copy;
+        return true;
+    }
+
+    function currentPasteAnchor(): string | null {
+        const selected = [...selectedKeys.value].sort((a, b) => Number(a) - Number(b));
+        if (selected[0] !== undefined) {
+            return selected[0];
+        }
+        for (let index = 0; index < 15; index++) {
+            if (!isKeyOccupied(currentPage.value, String(index))) {
+                return String(index);
+            }
+        }
+        return null;
+    }
+
+    /** Target keys a paste would replace; empty when the paste is free. */
+    function pasteConflicts(): string[] {
+        if (currentPageId.value === null || clipboard.value === null) {
+            return [];
+        }
+        const anchor = currentPasteAnchor();
+        if (anchor === null) {
+            return [];
+        }
+        return pasteTargets(clipboard.value, anchor)
+            .filter((target) => isKeyOccupied(currentPage.value, target.key))
+            .map((target) => target.key);
+    }
+
+    /**
+     * Paste the clipboard at the first selected key (or the first free key
+     * when nothing is selected). Occupied targets refuse the paste unless
+     * `overwrite` is explicit; the whole paste is one undo step.
+     */
+    function pasteClipboard(overwrite = false): boolean {
+        if (currentPageId.value === null || clipboard.value === null) {
+            return false;
+        }
+        const anchor = currentPasteAnchor();
+        if (anchor === null) {
+            return false;
+        }
+        const next = pasteKeys(currentPage.value, clipboard.value, anchor, { overwrite });
+        if (next === null) {
+            return false;
+        }
+        recordHistory();
+        currentPage.value = next;
+        touch();
+        return true;
+    }
+
+    /** Duplicate the selected keys into the next free keys, selecting the copies. */
+    function duplicateSelectedKeys(): boolean {
+        if (currentPageId.value === null || selectedKeys.value.length === 0) {
+            return false;
+        }
+        const result = duplicateKeys(currentPage.value, selectedKeys.value);
+        if (result === null) {
+            if (canCopy.value) {
+                useAppStore().pushToast("warning", "All keys on this page are in use.");
+            }
+            return false;
+        }
+        recordHistory();
+        currentPage.value = result.page;
+        selectedKeys.value = result.placed;
+        if (result.skipped.length > 0) {
+            useAppStore().pushToast(
+                "warning",
+                `Copied ${result.placed.length} of ${result.placed.length + result.skipped.length} keys. There was no free key for the rest.`,
+            );
+        }
+        touch();
+        return true;
+    }
+
+    /**
+     * Move a key onto a free key, or swap it with an occupied one when the
+     * user confirmed the swap. A refused overwrite changes nothing.
+     */
+    function moveKey(from: string, to: string, swap = false): boolean {
+        if (currentPageId.value === null) {
+            return false;
+        }
+        const next = moveKeyOperation(currentPage.value, from, to, { swap });
+        if (next === null) {
+            return false;
+        }
+        recordHistory();
+        currentPage.value = next;
+        if (selectedKeys.value.includes(from)) {
+            const moved = swap
+                ? selectedKeys.value.map((key) => (key === from ? to : key === to ? from : key))
+                : [...selectedKeys.value.filter((key) => key !== from), to];
+            selectedKeys.value = [...new Set(moved)];
+        }
+        touch();
+        return true;
+    }
+
+    /** Put an icon on one key, selecting it so the inspector follows the drop. */
+    function setImageNameOnKey(key: string, value: string): boolean {
+        if (currentPageId.value === null) {
+            return false;
+        }
+        const next = assignIconToKey(currentPage.value, key, value);
+        if (next === null) {
+            return false;
+        }
+        recordHistory();
+        currentPage.value = next;
+        selectedKeys.value = [key];
+        touch();
+        return true;
     }
 
     /**
@@ -787,9 +1037,16 @@ export const useProfileStore = defineStore("profile", () => {
         if (renamed !== newName.trim()) {
             useAppStore().pushToast("info", `Profile name saved as "${renamed}"`);
         }
-        history.clear();
+        history.renameProfile(oldName, renamed);
         historyVersion.value++;
-        deferredPages.clear();
+        const deferredPrefix = `${oldName}/`;
+        const movedDeferred = [...deferredPages.entries()].filter(([key]) =>
+            key.startsWith(deferredPrefix),
+        );
+        for (const [key, page] of movedDeferred) {
+            deferredPages.delete(key);
+            deferredPages.set(`${renamed}/${key.slice(deferredPrefix.length)}`, page);
+        }
         if (activeProfile.value === oldName) {
             activeProfile.value = renamed;
         }
@@ -828,15 +1085,11 @@ export const useProfileStore = defineStore("profile", () => {
         // Drop the profile from the listing now, so no write can target it
         // while the fresh listing is still on its way.
         profiles.value = profiles.value.filter((item) => item.name !== name);
-        for (const key of [...deferredPages.keys()]) {
-            if (key.startsWith(`${name}/`)) {
-                deferredPages.delete(key);
-            }
-        }
+        clearDeferredProfile(name);
+        history.clearProfile(name);
+        historyVersion.value++;
         if (activeWasDeleted) {
             resetDocument();
-            history.clear();
-            historyVersion.value++;
         }
 
         await refreshProfiles();
@@ -861,8 +1114,10 @@ export const useProfileStore = defineStore("profile", () => {
             useAppStore().pushToast("error", result.error);
             return;
         }
-        await refreshProfiles();
-        useAppStore().pushToast("success", `Default profile set to "${name}"`);
+        const refreshed = await refreshProfiles();
+        if (refreshed) {
+            useAppStore().pushToast("success", `Default profile set to "${name}"`);
+        }
     }
 
     /** Import a profile directory picked in the main process. */
@@ -877,13 +1132,15 @@ export const useProfileStore = defineStore("profile", () => {
         }
         const imported = result.data.name;
         const hadDefault = profiles.value.some((item) => item.isDefault);
-        await refreshProfiles();
+        let refreshed = await refreshProfiles();
         if (!hadDefault) {
             await storageClient.setDefaultProfile(imported);
-            await refreshProfiles();
+            refreshed = (await refreshProfiles()) && refreshed;
         }
         await selectProfile(imported);
-        useAppStore().pushToast("success", `Imported profile "${imported}"`);
+        if (refreshed) {
+            useAppStore().pushToast("success", `Imported profile "${imported}"`);
+        }
     }
 
     /** Export a profile directory via the main-process save dialog. */
@@ -965,6 +1222,10 @@ export const useProfileStore = defineStore("profile", () => {
         saving,
         saveState,
         externalChange,
+        clipboard,
+        initializing,
+        pageLoading,
+        loadError,
         invalidStepCount,
         hasProfile,
         hasPage,
@@ -972,6 +1233,9 @@ export const useProfileStore = defineStore("profile", () => {
         defaultProfile,
         canUndo,
         canRedo,
+        canCopy,
+        canPaste,
+        canDuplicate,
         refreshProfiles,
         refreshPages,
         loadPage,
@@ -982,6 +1246,7 @@ export const useProfileStore = defineStore("profile", () => {
         applyPageDeleted,
         selectKey,
         isKeySelected,
+        addKeyToSelection,
         setLabel,
         setBackgroundColor,
         setImageName,
@@ -996,7 +1261,14 @@ export const useProfileStore = defineStore("profile", () => {
         moveActionTo,
         undo,
         redo,
+        copySelectedKeys,
+        pasteClipboard,
+        pasteConflicts,
+        duplicateSelectedKeys,
+        moveKey,
+        setImageNameOnKey,
         flushPending,
+        saveNow,
         createProfile,
         renameProfile,
         settleProfileWrites,

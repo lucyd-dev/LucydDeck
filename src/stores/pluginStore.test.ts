@@ -193,4 +193,84 @@ describe("pluginStore", () => {
             "This action needs Hello, which is not running.",
         );
     });
+
+    it("exposes a loading state while the plugin list is being read", async () => {
+        let finish: (value: { ok: true; data: PluginMeta[] }) => void = () => {};
+        vi.mocked(pluginsClient.list).mockReturnValueOnce(
+            new Promise((resolve) => {
+                finish = resolve;
+            }),
+        );
+        const store = usePluginStore();
+        expect(store.loading).toBe(false);
+        const loading = store.refresh();
+        expect(store.loading).toBe(true);
+        finish({ ok: true, data: [meta()] });
+        await loading;
+        expect(store.loading).toBe(false);
+        expect(store.plugins).toHaveLength(1);
+    });
+
+    it("keeps a list failure as a persistent error instead of a toast", async () => {
+        vi.mocked(pluginsClient.list).mockResolvedValueOnce({
+            ok: false,
+            error: "list failed",
+        });
+        const store = usePluginStore();
+        await store.init();
+        expect(store.lastError).toBe("list failed");
+        expect(mocks.pushToast).not.toHaveBeenCalled();
+    });
+
+    it("keeps a failed refresh error visible after an otherwise successful action", async () => {
+        vi.mocked(pluginsClient.setConfig).mockResolvedValue({
+            ok: true,
+            data: { handle: "hello", fields: [], values: {} },
+        });
+        const store = usePluginStore();
+        await store.init();
+        mocks.pushToast.mockClear();
+
+        vi.mocked(pluginsClient.list).mockResolvedValueOnce({
+            ok: false,
+            error: "list failed after save",
+        });
+        const saved = await store.setConfig("hello", {});
+        expect(saved).not.toBeNull();
+        expect(store.lastError).toBe("list failed after save");
+        expect(mocks.pushToast).not.toHaveBeenCalledWith(
+            "success",
+            expect.stringContaining("Saved config"),
+        );
+    });
+
+    it("keeps loading until parallel refreshes finish and lets the latest win", async () => {
+        let finishFirst: (value: { ok: true; data: PluginMeta[] }) => void = () => {};
+        let finishSecond: (value: { ok: true; data: PluginMeta[] }) => void = () => {};
+        vi.mocked(pluginsClient.list)
+            .mockReturnValueOnce(
+                new Promise((resolve) => {
+                    finishFirst = resolve;
+                }),
+            )
+            .mockReturnValueOnce(
+                new Promise((resolve) => {
+                    finishSecond = resolve;
+                }),
+            );
+        const store = usePluginStore();
+        const first = store.refresh();
+        const second = store.refresh();
+        expect(store.loading).toBe(true);
+
+        finishSecond({ ok: true, data: [meta({ name: "Second" })] });
+        await second;
+        expect(store.loading).toBe(true);
+        expect(store.plugins[0]?.name).toBe("Second");
+
+        finishFirst({ ok: true, data: [meta({ name: "First" })] });
+        await first;
+        expect(store.loading).toBe(false);
+        expect(store.plugins[0]?.name).toBe("Second");
+    });
 });

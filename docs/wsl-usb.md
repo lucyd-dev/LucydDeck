@@ -71,7 +71,7 @@ git pull
 pio run -e release -t upload
 ```
 
-The app reports "This deck's firmware is too old to update from the app" for such a deck. From that release onward, Settings → Firmware → Advanced flashes local images and the release updater owns later updates. The bootstrap is a one-time developer step, not a user path.
+The app reports "This deck's firmware is too old to update from the app" for such a deck. From that release onward, Settings → Advanced flashes local images and the Device → Firmware release updater owns later updates. The bootstrap is a one-time developer step, not a user path.
 
 ## Binding the ROM device
 
@@ -101,7 +101,7 @@ The app identifies the loader by the deck's USB serial number plus its physical 
 Use a WSL `npm run dev` pass as the Linux functional gate for a local flash:
 
 1. Attach both devices as above.
-2. In Settings → Firmware, confirm the deck firmware version and deck appear.
+2. In Device → Firmware, confirm the deck firmware version and deck model appear.
 3. Choose a local `.bin` built for `max_app_8MB`, confirm, and watch the stages: bootloader handoff, bootloader mode, write percentage, return.
 4. Confirm the deck comes back and the section shows the version the deck now reports. Profiles, pages, icons and the active page stay as they were.
 
@@ -162,7 +162,7 @@ The release path can be tested without publishing a release. The manifest's fiel
     LUCYD_FIRMWARE_MANIFEST=http://127.0.0.1:8765/firmware.json npm run dev
     ```
 
-    Settings → Firmware should show `Version 9.9.9 is available`, the Settings item should carry the dot, and the local notes page should be the release link. Choose **Update to 9.9.9**, watch the download, handoff, write and return, and confirm the section spells out the version the deck now reports. **Check for updates** afterwards should say the deck is up to date. Profiles, pages, icons and the active page stay on the deck.
+    Device → Firmware should show `Version 9.9.9 is available`, the Device item should carry the dot, and the local notes page should be the release link. Choose **Update to 9.9.9**, watch the download, handoff, write and return, and confirm the section spells out the version the deck now reports. **Check for updates** afterwards should say the deck is up to date. Profiles, pages, icons and the active page stay on the deck.
 
 4. Restore the deck. The fake version is higher than every published release, so flash the real release once with PlatformIO and remove the folder.
 

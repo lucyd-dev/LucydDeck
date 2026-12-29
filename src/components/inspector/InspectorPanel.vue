@@ -21,6 +21,7 @@ import {
 import { describeStep, parseStep } from "@/editor/actionSteps";
 import type { StepDescription } from "@/editor/actionSteps";
 import Button from "@/components/ui/Button.vue";
+import SaveIndicator from "@/components/editor/SaveIndicator.vue";
 import { useAppStore } from "@/stores/appStore";
 import { useIconStore } from "@/stores/iconStore";
 import { usePluginStore } from "@/stores/pluginStore";
@@ -47,6 +48,7 @@ const types = computed<ActionTypeDef[]>(() => [
 ]);
 
 const galleryOpen = ref(false);
+const galleryReturnFocus = ref<HTMLElement | null>(null);
 const importOpen = ref(false);
 const dockOpen = ref(true);
 const openStep = ref<number | null>(null);
@@ -126,28 +128,6 @@ const appendLabel = computed(() =>
 );
 
 const displayVersion = computed(() => (settings.version === "" ? "dev" : `v${settings.version}`));
-
-const saveStatus = computed<{ label: string; tone: "saved" | "warning" | "error" }>(() => {
-    const invalid = profile.invalidStepCount;
-    if (invalid > 0) {
-        return {
-            label: `${invalid} invalid step${invalid === 1 ? "" : "s"} · save blocked`,
-            tone: "error",
-        };
-    }
-    switch (profile.saveState) {
-        case "saving":
-            return { label: "Saving…", tone: "warning" };
-        case "dirty":
-            return { label: "Unsaved", tone: "warning" };
-        case "blocked":
-            return { label: "Save blocked", tone: "error" };
-        case "error":
-            return { label: "Save failed", tone: "error" };
-        default:
-            return { label: "Saved", tone: "saved" };
-    }
-});
 
 watch(
     () =>
@@ -258,6 +238,11 @@ function openImport(): void {
     importOpen.value = true;
 }
 
+function openGallery(trigger: HTMLElement | null = null): void {
+    galleryReturnFocus.value = trigger ?? (document.activeElement as HTMLElement | null);
+    galleryOpen.value = true;
+}
+
 function clearKeys(): void {
     if (profile.isMultiSelect) {
         profile.clearSelectedKeys();
@@ -358,7 +343,7 @@ function onDragEnd(): void {
     <div class="inspector-panel">
         <div v-if="profile.externalChange" class="panel-banner" role="status">
             <AlertTriangle :size="13" />
-            <span class="panel-banner__text">This page changed on disk.</span>
+            <span class="panel-banner__text">This page was changed outside the app.</span>
             <button
                 class="panel-banner__action"
                 type="button"
@@ -371,7 +356,7 @@ function onDragEnd(): void {
                 type="button"
                 @click="profile.keepLocalPage()"
             >
-                Keep local
+                Keep my changes
             </button>
         </div>
 
@@ -387,7 +372,7 @@ function onDragEnd(): void {
                     </div>
                     <p class="bulk__meta">
                         {{ bulkStepCount }} {{ bulkStepCount === 1 ? "step" : "steps" }} ·
-                        Shift-click keys to extend the selection
+                        Shift-click or Shift-arrow to select more keys
                     </p>
                     <div class="key-head__appearance">
                         <div
@@ -422,13 +407,15 @@ function onDragEnd(): void {
                         <IconQuickMenu
                             :selected="''"
                             @select="selectBulkIcon"
-                            @browse="galleryOpen = true"
+                            @browse="openGallery"
                         >
-                            <template #trigger="{ toggle, open }">
+                            <template #trigger="{ toggle, open, menuId }">
                                 <button
                                     class="appearance-control"
                                     type="button"
                                     :aria-expanded="open"
+                                    aria-haspopup="menu"
+                                    :aria-controls="menuId"
                                     title="Choose an icon for all selected keys"
                                     @click="toggle"
                                 >
@@ -454,14 +441,16 @@ function onDragEnd(): void {
                 <IconQuickMenu
                     :selected="currentImageName"
                     @select="selectIcon"
-                    @browse="galleryOpen = true"
+                    @browse="openGallery"
                 >
-                    <template #trigger="{ toggle, open }">
+                    <template #trigger="{ toggle, open, menuId }">
                         <button
                             class="key-head__preview"
                             :style="{ '--key-bg': backgroundColor }"
                             type="button"
                             :aria-expanded="open"
+                            aria-haspopup="menu"
+                            :aria-controls="menuId"
                             title="Change icon"
                             @click="toggle"
                         >
@@ -538,13 +527,15 @@ function onDragEnd(): void {
                         <IconQuickMenu
                             :selected="currentImageName"
                             @select="selectIcon"
-                            @browse="galleryOpen = true"
+                            @browse="openGallery"
                         >
-                            <template #trigger="{ toggle, open }">
+                            <template #trigger="{ toggle, open, menuId }">
                                 <button
                                     class="appearance-control"
                                     type="button"
                                     :aria-expanded="open"
+                                    aria-haspopup="menu"
+                                    :aria-controls="menuId"
                                     title="Choose icon"
                                     @click="toggle"
                                 >
@@ -781,17 +772,18 @@ function onDragEnd(): void {
                 <Zap :size="11" />
                 <span>LucydDeck {{ displayVersion }}</span>
             </span>
-            <span
+            <SaveIndicator
                 v-if="profile.hasPage"
                 class="panel-foot__status"
-                :class="`panel-foot__status--${saveStatus.tone}`"
-            >
-                {{ saveStatus.label }}
-            </span>
+                :save-state="profile.saveState"
+                :invalid-step-count="profile.invalidStepCount"
+                :retryable="false"
+            />
         </footer>
 
         <IconGallery
             v-if="galleryOpen"
+            :return-focus="galleryReturnFocus"
             :selected="profile.isMultiSelect ? '' : currentImageName"
             @select="onGallerySelect"
             @import="openImport"

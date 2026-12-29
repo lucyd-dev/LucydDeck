@@ -49,31 +49,42 @@
 
 .sidebar__views {
     display: flex;
-    gap: var(--space-xs);
-    padding: 0 var(--space-lg) var(--space-md);
+    flex-direction: column;
+    gap: var(--space-2xs);
+    padding: 0 var(--space-md) var(--space-md);
 }
 
 .sidebar__view {
     position: relative;
-    display: inline-flex;
+    display: flex;
     align-items: center;
-    justify-content: center;
-    width: 38px;
-    height: 38px;
+    gap: var(--space-sm);
+    width: 100%;
+    min-height: 36px;
+    padding: var(--space-xs) var(--space-sm);
     border: 1px solid transparent;
     border-radius: var(--radius-md);
     background: transparent;
     color: var(--color-text-dim);
+    font-size: 0.86rem;
+    font-weight: 600;
+    text-decoration: none;
     transition:
         color var(--transition-fast),
         background-color var(--transition-fast),
         border-color var(--transition-fast);
 }
 
+.sidebar__view-label {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 .sidebar__view-dot {
-    position: absolute;
-    top: 6px;
-    right: 6px;
+    flex: 0 0 auto;
     width: 7px;
     height: 7px;
     border-radius: 50%;
@@ -84,6 +95,7 @@
 .sidebar__view:hover {
     background-color: var(--color-bg-hover);
     color: var(--color-text);
+    text-decoration: none;
 }
 
 .sidebar__view--active {
@@ -254,7 +266,7 @@
     .app-shell__inspector {
         position: fixed;
         inset: 0 0 0 auto;
-        z-index: 150;
+        z-index: var(--z-inspector);
         width: min(var(--inspector-width), calc(100vw - var(--sidebar-width)));
         box-shadow: var(--shadow-3);
     }
@@ -263,8 +275,19 @@
         display: block;
         position: fixed;
         inset: 0;
-        z-index: 140;
+        z-index: var(--z-scrim);
         background-color: var(--color-overlay);
+    }
+}
+
+// Leave more room for the workspace in a narrow window.
+@media (max-width: 1040px) {
+    :root {
+        --sidebar-width: 208px;
+    }
+
+    .view {
+        padding: var(--space-md) var(--space-lg);
     }
 }
 
@@ -577,4 +600,19 @@
 // Keep toasts off the inspector's footer and Add Action button.
 .app-shell--with-inspector .app-shell__toasts {
     right: calc(var(--inspector-width) + var(--space-lg));
+}
+
+// Icon drag from the dialog or the narrow inspector overlay reaches the board.
+body.icon-drag-active .app-shell__scrim,
+body.icon-drag-active .app-shell__inspector,
+body.icon-drag-active .app-shell__toasts {
+    pointer-events: none;
+}
+
+body.icon-drag-active .app-shell__scrim {
+    opacity: 0;
+}
+
+body.icon-drag-active .app-shell__inspector {
+    opacity: 0.2;
 }

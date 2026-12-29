@@ -13,7 +13,9 @@ import {
 import { pageLabel } from "@shared/pages";
 import Button from "@/components/ui/Button.vue";
 import EmptyState from "@/components/ui/EmptyState.vue";
+import LoadingState from "@/components/ui/LoadingState.vue";
 import Tooltip from "@/components/ui/Tooltip.vue";
+import FirmwareSection from "@/components/device/FirmwareSection.vue";
 import HashValue from "@/components/device/HashValue.vue";
 import InventoryDeleteButton from "@/components/device/InventoryDeleteButton.vue";
 import { useSectionQuery } from "@/composables/useSectionQuery";
@@ -22,6 +24,7 @@ import { useConfirmStore } from "@/stores/confirmStore";
 import { useDeviceStore } from "@/stores/deviceStore";
 import { useFirmwareStore } from "@/stores/firmwareStore";
 import { useUsbStore } from "@/stores/usbStore";
+import { boardLabel } from "@/device/boardLabel";
 import { reviewEmptyState } from "@/views/deviceReview";
 import { DEFAULT_DEVICE_SECTION, DEVICE_SECTION_IDS } from "@/views/deviceSections";
 
@@ -53,8 +56,8 @@ const deviceOnlyCount = computed(
 
 const STATE_LABEL: Record<InventoryState, string> = {
     "in-sync": "In sync",
-    "local-only": "Local only",
-    "device-only": "Device only",
+    "local-only": "Only in library",
+    "device-only": "Only on deck",
     "out-of-sync": "Changed",
 };
 
@@ -85,8 +88,8 @@ async function removeRow(row: InventoryRow): Promise<void> {
         return;
     }
     const confirmed = await confirm.ask({
-        title: "Delete device file",
-        message: `Delete "${row.name}" from the deck? The local copy, if any, is not touched.`,
+        title: "Delete from deck",
+        message: `Delete "${row.name}" from the deck? Your library is not changed.`,
         confirmLabel: "Delete from deck",
         danger: true,
     });
@@ -134,7 +137,7 @@ watch(
             <div>
                 <h1 class="view-header__title">Device</h1>
                 <p class="view-header__subtitle">
-                    {{ usb.connected ? "Connected deck" : "No deck connected" }}
+                    {{ usb.connected ? "Deck connected" : "No deck connected" }}
                 </p>
             </div>
             <div class="view-header__actions">
@@ -211,8 +214,8 @@ watch(
         <div v-if="device.stale" class="device-banner">
             <AlertTriangle :size="15" />
             <span>
-                The device disconnected. Showing the last inventory from this session; sync and
-                cleanup are disabled until it reconnects.
+                The deck disconnected. Showing the last files from this session. Reconnect and
+                refresh to sync or delete files again.
             </span>
         </div>
 
@@ -228,19 +231,21 @@ watch(
                     </span>
                 </div>
 
-                <template v-if="device.info">
+                <LoadingState
+                    v-if="device.loading && !device.info"
+                    compact
+                    label="Loading deck information…"
+                />
+
+                <template v-else-if="device.info">
                     <div class="info-grid">
                         <div class="info-item">
-                            <p class="info-item__label">Firmware</p>
+                            <p class="info-item__label">Deck firmware version</p>
                             <p class="info-item__value">{{ device.info.firmwareVersion || "—" }}</p>
                         </div>
                         <div class="info-item">
-                            <p class="info-item__label">Protocol</p>
-                            <p class="info-item__value">{{ device.info.protocolVersion || "—" }}</p>
-                        </div>
-                        <div class="info-item">
-                            <p class="info-item__label">Board</p>
-                            <p class="info-item__value">{{ device.info.board || "—" }}</p>
+                            <p class="info-item__label">Deck model</p>
+                            <p class="info-item__value">{{ boardLabel(device.info.board) }}</p>
                         </div>
                         <div class="info-item">
                             <p class="info-item__label">Free space</p>
@@ -254,11 +259,11 @@ watch(
                 <EmptyState
                     v-else
                     :icon="Usb"
-                    :title="usb.connected ? 'No device information yet' : 'No deck connected'"
+                    :title="usb.connected ? 'No deck information yet' : 'No deck connected'"
                     :description="
                         usb.connected
-                            ? 'Refresh to read the firmware version, board and free space.'
-                            : 'Connect the deck to read its firmware version, board and free space.'
+                            ? 'Refresh to read the firmware version, deck model and free space.'
+                            : 'Connect the deck to read its firmware version, deck model and free space.'
                     "
                     compact
                 />
@@ -268,20 +273,20 @@ watch(
         <template v-else-if="active === 'files'">
             <div class="card">
                 <div class="card__header">
-                    <h2 class="card__title">Inventory</h2>
-                    <span class="badge">{{ device.inventory.length }} entries</span>
+                    <h2 class="card__title">Files on the deck</h2>
+                    <span class="badge">{{ device.inventory.length }} items</span>
                 </div>
                 <p class="settings-section__intro">
-                    Every profile, page and icon compared with the local copy by CRC32.
+                    Every profile, page and icon on the deck, compared with your library.
                 </p>
 
                 <div class="inventory-toolbar">
                     <span class="badge badge--success">{{ device.summary.inSync }} in sync</span>
                     <span class="badge badge--warning">
-                        {{ device.summary.localOnly }} local only
+                        {{ device.summary.localOnly }} only in library
                     </span>
                     <span class="badge badge--info">
-                        {{ device.summary.deviceOnly }} device only
+                        {{ device.summary.deviceOnly }} only on deck
                     </span>
                     <span v-if="device.summary.outOfSync > 0" class="badge badge--error">
                         {{ device.summary.outOfSync }} changed
@@ -291,18 +296,18 @@ watch(
                 <div v-if="device.inventory.length > 0" class="inventory-row inventory-row--head">
                     <span aria-hidden="true"></span>
                     <span></span>
-                    <span class="hash">Local CRC32</span>
-                    <span class="hash">Deck CRC32</span>
+                    <span class="hash">Library copy</span>
+                    <span class="hash">Deck copy</span>
                     <span></span>
                     <span></span>
                 </div>
 
                 <EmptyState
                     v-if="device.inventory.length === 0"
-                    title="No inventory yet"
+                    title="No deck files yet"
                     :description="
                         usb.connected
-                            ? 'Refresh to compare the deck with the local library.'
+                            ? 'Refresh to compare the deck with your library.'
                             : 'Connect the deck to see its profiles, pages and icons.'
                     "
                     compact
@@ -347,7 +352,7 @@ watch(
                         <EmptyState
                             v-if="iconRows.length === 0"
                             title="No icons"
-                            description="Import icons from the inspector to add them to the deck."
+                            description="Import icons while editing a key to use them on the deck."
                             compact
                         />
                         <template v-else>
@@ -384,8 +389,9 @@ watch(
                     </div>
 
                     <p v-if="deviceOnlyCount > 0" class="review-footer__note">
-                        {{ deviceOnlyCount }} device-only
-                        {{ deviceOnlyCount === 1 ? "file" : "files" }}.
+                        {{ deviceOnlyCount }}
+                        {{ deviceOnlyCount === 1 ? "file exists" : "files exist" }} only on the
+                        deck.
                         <template v-if="device.deleteDisabledReason">
                             {{ device.deleteDisabledReason }}
                         </template>
@@ -397,6 +403,10 @@ watch(
             </div>
         </template>
 
+        <template v-else-if="active === 'firmware'">
+            <FirmwareSection />
+        </template>
+
         <template v-else>
             <div class="card">
                 <div class="card__header">
@@ -405,7 +415,7 @@ watch(
                         class="badge"
                         :class="planOperations === 0 ? 'badge--success' : 'badge--info'"
                     >
-                        {{ planOperations }} operation(s)
+                        {{ planOperations }} {{ planOperations === 1 ? "change" : "changes" }}
                     </span>
                 </div>
 
@@ -442,7 +452,7 @@ watch(
                             </ul>
                         </div>
                         <div class="review-group">
-                            <p class="review-group__label">Pages to upload</p>
+                            <p class="review-group__label">Pages to send</p>
                             <p class="review-group__count">
                                 {{ device.plan.pagesToUpload.length }}
                             </p>
@@ -456,7 +466,7 @@ watch(
                             </ul>
                         </div>
                         <div class="review-group">
-                            <p class="review-group__label">Icons to upload</p>
+                            <p class="review-group__label">Icons to send</p>
                             <p class="review-group__count">
                                 {{ device.plan.iconsToUpload.length }}
                             </p>
@@ -498,8 +508,8 @@ watch(
                     >
                         <AlertTriangle :size="15" />
                         <span>
-                            Missing icon(s): {{ reviewNames(device.plan.missingIcons).join(", ") }}.
-                            Upload them before the pages that reference them.
+                            Missing icons: {{ reviewNames(device.plan.missingIcons).join(", ") }}.
+                            Add them in Deck before syncing the pages that use them.
                         </span>
                     </div>
 
@@ -519,8 +529,13 @@ watch(
                     <div class="review-footer">
                         <div class="review-footer__note">
                             <p>
-                                {{ device.summary.inSync }} item(s) already match and stay
-                                untouched.
+                                {{ device.summary.inSync }}
+                                {{
+                                    device.summary.inSync === 1
+                                        ? "item already matches"
+                                        : "items already match"
+                                }}
+                                and stay untouched.
                                 <template v-if="device.plannedDeletions > 0">
                                     {{ device.plannedDeletions }}
                                     {{ device.plannedDeletions === 1 ? "item" : "items" }} that

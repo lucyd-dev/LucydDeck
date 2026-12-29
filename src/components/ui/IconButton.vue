@@ -8,12 +8,14 @@ withDefaults(
         variant?: "secondary" | "ghost";
         active?: boolean;
         disabled?: boolean;
+        loading?: boolean;
     }>(),
     {
         to: undefined,
         variant: "secondary",
         active: false,
         disabled: false,
+        loading: false,
     },
 );
 </script>
@@ -24,17 +26,24 @@ withDefaults(
         class="ui-icon-button"
         :class="[
             `ui-icon-button--${variant}`,
-            { 'ui-icon-button--active': active, 'ui-icon-button--disabled': disabled },
+            {
+                'ui-icon-button--active': active,
+                'ui-icon-button--disabled': disabled,
+                'ui-icon-button--loading': loading,
+            },
         ]"
-        :to="to"
+        :to="disabled ? undefined : to"
         :type="to === undefined ? 'button' : undefined"
         :aria-label="label"
         :title="label"
         :aria-current="active ? 'page' : undefined"
-        :disabled="to === undefined && disabled ? true : undefined"
+        :aria-busy="loading || undefined"
+        :aria-disabled="disabled || undefined"
+        :disabled="to === undefined && (disabled || loading) ? true : undefined"
         :tabindex="disabled ? -1 : undefined"
     >
-        <slot />
+        <span v-if="loading" class="ui-icon-button__spinner" aria-hidden="true"></span>
+        <slot v-else />
     </component>
 </template>
 
@@ -56,9 +65,14 @@ withDefaults(
         background-color var(--transition-fast);
 }
 
-.ui-icon-button:hover:not(:disabled) {
-    border-color: var(--color-text-faint);
+.ui-icon-button:hover:not(:disabled):not(.ui-icon-button--disabled) {
+    border-color: var(--color-border-strong);
     color: var(--color-text);
+}
+
+.ui-icon-button:focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
 }
 
 .ui-icon-button--ghost {
@@ -68,12 +82,31 @@ withDefaults(
 
 .ui-icon-button--active {
     border-color: var(--color-accent);
-    background-color: var(--color-accent-soft);
+    background-color: var(--color-selected-bg);
     color: var(--color-accent);
 }
 
 .ui-icon-button--disabled {
     cursor: not-allowed;
     opacity: 0.45;
+}
+
+.ui-icon-button--loading {
+    cursor: progress;
+}
+
+.ui-icon-button__spinner {
+    width: 14px;
+    height: 14px;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: ui-icon-button-spin 700ms linear infinite;
+}
+
+@keyframes ui-icon-button-spin {
+    to {
+        transform: rotate(360deg);
+    }
 }
 </style>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useSectionQuery } from "@/composables/useSectionQuery";
+import { sectionTarget } from "@/navigation";
 import {
     DEVICE_SECTION_IDS,
     DEVICE_SECTIONS,
@@ -21,7 +22,7 @@ const section = useSectionQuery("device", DEVICE_SECTION_IDS, DEFAULT_DEVICE_SEC
                 :key="item.id"
                 class="sidebar__nav-item"
                 :class="{ 'sidebar__nav-item--active': section === item.id }"
-                :to="{ name: 'device', query: { section: item.id } }"
+                :to="sectionTarget('device', item.id)"
             >
                 <span> <component :is="item.icon" :size="14" /> {{ item.label }} </span>
                 <span v-if="item.id === 'files'" class="sidebar__nav-count">
@@ -34,8 +35,8 @@ const section = useSectionQuery("device", DEVICE_SECTION_IDS, DEFAULT_DEVICE_SEC
         </nav>
 
         <p v-if="device.stale" class="sidebar__hint">
-            The device disconnected. The last inventory stays visible, but sync and cleanup are
-            disabled.
+            The deck disconnected. The last files stay visible, but sync and delete are disabled
+            until you reconnect and refresh.
         </p>
     </div>
 </template>

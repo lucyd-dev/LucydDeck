@@ -4,13 +4,15 @@ import { useRoute } from "vue-router";
 import { LayoutGrid, Plug, Settings as SettingsIcon, Usb, Zap } from "@lucide/vue";
 import ConfirmDialog from "@/components/ui/ConfirmDialog.vue";
 import Toast from "@/components/ui/Toast.vue";
-import Tooltip from "@/components/ui/Tooltip.vue";
 import InspectorPanel from "@/components/inspector/InspectorPanel.vue";
+import { TOP_LEVEL_VIEWS, viewShowsFirmwareUpdate } from "@/navigation";
+import type { ViewName } from "@/navigation";
 import { useAppStore } from "@/stores/appStore";
 import { useConfirmStore } from "@/stores/confirmStore";
 import { useFirmwareStore } from "@/stores/firmwareStore";
 import { useProfileStore } from "@/stores/profileStore";
 import { useUsbStore } from "@/stores/usbStore";
+import type { Toast as ToastModel } from "@/stores/appStore";
 import { NARROW_QUERY } from "@/layout";
 
 const route = useRoute();
@@ -20,12 +22,20 @@ const firmware = useFirmwareStore();
 const profile = useProfileStore();
 const usb = useUsbStore();
 
-const views = [
-    { name: "deck", label: "Deck", icon: LayoutGrid, to: "/" },
-    { name: "plugins", label: "Plugins", icon: Plug, to: "/plugins" },
-    { name: "device", label: "Device", icon: Usb, to: "/device" },
-    { name: "settings", label: "Settings", icon: SettingsIcon, to: "/settings" },
-];
+const VIEW_ICONS: Record<ViewName, unknown> = {
+    deck: LayoutGrid,
+    plugins: Plug,
+    device: Usb,
+    settings: SettingsIcon,
+};
+
+const views = computed(() =>
+    TOP_LEVEL_VIEWS.map((view) => ({
+        ...view,
+        icon: VIEW_ICONS[view.name],
+        hasUpdateDot: viewShowsFirmwareUpdate(view.name, firmware.updateAvailable),
+    })),
+);
 
 const showInspector = computed(
     () => route.meta.inspector === true && (!app.narrow || app.inspectorOpen),
@@ -40,6 +50,11 @@ function onMediaChange(event: MediaQueryListEvent | MediaQueryList): void {
 
 function onWindowFocus(): void {
     void profile.checkExternalChanges();
+}
+
+function runToastAction(toast: ToastModel): void {
+    toast.action?.run();
+    app.dismissToast(toast.id);
 }
 
 onMounted(() => {
@@ -81,27 +96,26 @@ watch(
                 <span>LucydDeck</span>
             </div>
 
-            <nav class="sidebar__views" aria-label="Views">
-                <Tooltip v-for="view in views" :key="view.name" :text="view.label">
-                    <RouterLink
-                        class="sidebar__view"
-                        :class="{ 'sidebar__view--active': route.name === view.name }"
-                        :to="view.to"
-                        :aria-label="
-                            view.name === 'settings' && firmware.updateAvailable
-                                ? 'Settings (firmware update available)'
-                                : view.label
-                        "
-                        :aria-current="route.name === view.name ? 'page' : undefined"
-                    >
-                        <component :is="view.icon" :size="18" />
-                        <span
-                            v-if="view.name === 'settings' && firmware.updateAvailable"
-                            class="sidebar__view-dot"
-                            aria-hidden="true"
-                        ></span>
-                    </RouterLink>
-                </Tooltip>
+            <nav class="sidebar__views" aria-label="Main views">
+                <RouterLink
+                    v-for="view in views"
+                    :key="view.name"
+                    class="sidebar__view"
+                    :class="{ 'sidebar__view--active': route.name === view.name }"
+                    :to="view.to"
+                    :aria-current="route.name === view.name ? 'page' : undefined"
+                >
+                    <component :is="view.icon" :size="18" aria-hidden="true" />
+                    <span class="sidebar__view-label">{{ view.label }}</span>
+                    <span v-if="view.hasUpdateDot" class="sr-only">
+                        Firmware update available
+                    </span>
+                    <span
+                        v-if="view.hasUpdateDot"
+                        class="sidebar__view-dot"
+                        aria-hidden="true"
+                    ></span>
+                </RouterLink>
             </nav>
 
             <div class="sidebar__body">
@@ -145,7 +159,9 @@ watch(
                 :key="toast.id"
                 :level="toast.level"
                 :message="toast.message"
+                :action-label="toast.action?.label"
                 @dismiss="app.dismissToast(toast.id)"
+                @action="runToastAction(toast)"
             />
         </TransitionGroup>
 
@@ -156,6 +172,7 @@ watch(
             :confirm-label="confirm.request.confirmLabel"
             :cancel-label="confirm.request.cancelLabel"
             :danger="confirm.request.danger"
+            :return-focus="confirm.request.returnFocus"
             @confirm="confirm.answer(true)"
             @cancel="confirm.answer(false)"
         />

@@ -20,27 +20,46 @@ export const usePluginStore = defineStore("plugins", () => {
     const logErrors = ref<Record<string, string>>({});
     /** Bumped when a plugin's command list changes; the picker reloads on it. */
     const registrationRevision = ref(0);
+    const loading = ref(false);
 
-    let initialization: Promise<void> | null = null;
+    let initialization: Promise<boolean> | null = null;
+    let refreshSeq = 0;
+    let activeRefreshes = 0;
 
     function clearError(): void {
         lastError.value = null;
     }
 
-    function refresh(): Promise<void> {
+    function refresh(): Promise<boolean> {
+        const seq = ++refreshSeq;
+        activeRefreshes++;
+        loading.value = true;
         return (async () => {
-            const result = await pluginsClient.list();
-            if (!result.ok) {
-                lastError.value = result.error;
-                useAppStore().pushToast("error", result.error);
-                return;
+            try {
+                const result = await pluginsClient.list();
+                // A newer refresh owns the list and error state now.
+                if (seq !== refreshSeq) {
+                    return false;
+                }
+                if (!result.ok) {
+                    // The list failure is shown as a persistent error with a
+                    // retry; a toast would only duplicate it.
+                    lastError.value = result.error;
+                    return false;
+                }
+                plugins.value = result.data;
+                clearError();
+                return true;
+            } finally {
+                activeRefreshes--;
+                if (activeRefreshes === 0) {
+                    loading.value = false;
+                }
             }
-            plugins.value = result.data;
-            clearError();
         })();
     }
 
-    function init(): Promise<void> {
+    function init(): Promise<boolean> {
         if (initialization !== null) {
             return initialization;
         }
@@ -110,9 +129,13 @@ export const usePluginStore = defineStore("plugins", () => {
             lastError.value = result.error;
             return null;
         }
-        await refresh();
-        clearError();
-        useAppStore().pushToast("success", `Installed ${result.data.name} ${result.data.version}`);
+        const refreshed = await refresh();
+        if (refreshed) {
+            useAppStore().pushToast(
+                "success",
+                `Installed ${result.data.name} ${result.data.version}`,
+            );
+        }
         return result.data;
     }
 
@@ -126,7 +149,6 @@ export const usePluginStore = defineStore("plugins", () => {
         }
         delete logErrors.value[handle];
         await refresh();
-        clearError();
         return true;
     }
 
@@ -140,7 +162,6 @@ export const usePluginStore = defineStore("plugins", () => {
         }
         delete logErrors.value[handle];
         await refresh();
-        clearError();
         return true;
     }
 
@@ -151,11 +172,13 @@ export const usePluginStore = defineStore("plugins", () => {
             useAppStore().pushToast("error", result.error);
             return false;
         }
+        const name = find(handle)?.name ?? "plugin";
         delete configs.value[handle];
         delete logErrors.value[handle];
-        await refresh();
-        clearError();
-        useAppStore().pushToast("success", `Removed ${handle}`);
+        const refreshed = await refresh();
+        if (refreshed) {
+            useAppStore().pushToast("success", `Removed ${name}`);
+        }
         return true;
     }
 
@@ -181,9 +204,11 @@ export const usePluginStore = defineStore("plugins", () => {
         }
         configs.value[handle] = result.data;
         delete logErrors.value[handle];
-        await refresh();
-        clearError();
-        useAppStore().pushToast("success", `Saved config for ${handle}`);
+        const refreshed = await refresh();
+        if (refreshed) {
+            const name = find(handle)?.name ?? "plugin";
+            useAppStore().pushToast("success", `Saved config for ${name}`);
+        }
         return result.data;
     }
 
@@ -232,6 +257,7 @@ export const usePluginStore = defineStore("plugins", () => {
         lastError,
         logErrors,
         registrationRevision,
+        loading,
         init,
         refresh,
         registrations,

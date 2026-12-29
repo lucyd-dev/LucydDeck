@@ -3,10 +3,34 @@
 .view--board {
     display: flex;
     flex-direction: column;
-    justify-content: center;
+    gap: var(--space-md);
     max-width: none;
     height: 100%;
     min-height: 0;
+}
+
+.editor-chrome {
+    display: flex;
+    flex: 0 0 auto;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-sm);
+    min-height: 40px;
+}
+
+.editor-chrome__actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2xs);
+}
+
+.editor-chrome__divider {
+    width: 1px;
+    height: 20px;
+    margin: 0 var(--space-2xs);
+    background-color: var(--color-border);
 }
 
 .board-canvas {
@@ -16,10 +40,84 @@
     gap: var(--space-md);
     width: 100%;
     // Keep the 5:3 deck proportions and cap by the available height so keys
-    // never outgrow a short window. The board owns the whole view now that the
-    // page pills are gone, so the freed height goes to the keys.
-    max-width: min(100%, calc((100dvh - 108px) * 5 / 3));
-    margin: 0 auto;
+    // never outgrow a short window, even with the editor toolbar above.
+    max-width: min(100%, calc((100dvh - 156px) * 5 / 3));
+    margin: auto;
+}
+
+.start-panel {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-lg);
+    max-width: 720px;
+    margin: auto;
+}
+
+.start-panel__intro {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-md);
+}
+
+.start-panel__mark {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    border-radius: var(--radius-md);
+    background-color: var(--color-selected-bg);
+    color: var(--color-accent);
+}
+
+.start-panel__title {
+    margin: 0;
+    font-size: 1.1rem;
+    font-weight: var(--weight-semibold);
+}
+
+.start-panel__text,
+.start-panel__step-text {
+    margin: var(--space-2xs) 0 0;
+    color: var(--color-text-dim);
+    font-size: 0.85rem;
+    line-height: var(--leading-relaxed);
+}
+
+.start-panel__steps {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-md);
+}
+
+.start-panel__step {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-md);
+    padding: var(--space-md);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-md);
+    background-color: var(--color-bg);
+}
+
+.start-panel__step > div:first-child {
+    flex: 1;
+    min-width: 220px;
+}
+
+.start-panel__step-title {
+    margin: 0;
+    font-size: 0.9rem;
+    font-weight: var(--weight-semibold);
+}
+
+.start-panel__form {
+    display: flex;
+    align-items: flex-end;
+    gap: var(--space-sm);
 }
 
 .key-button {
@@ -42,12 +140,33 @@
 }
 
 .key-button:hover {
-    border-color: var(--color-text-faint);
+    border-color: var(--color-border-strong);
+}
+
+.key-button:focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
+}
+
+.key-button[draggable="true"] {
+    cursor: grab;
+}
+
+.key-button--drop-target {
+    border-color: var(--color-accent);
+    box-shadow: var(--shadow-focus);
+    background-color: var(--color-selected-bg);
 }
 
 .key-button--selected {
     border-color: var(--color-accent);
     box-shadow: 0 0 0 2px var(--color-accent-soft);
+}
+
+.key-button--selected.key-button--drop-target {
+    box-shadow:
+        0 0 0 2px var(--color-accent-soft),
+        var(--shadow-focus);
 }
 
 .key-button--multi-selected {

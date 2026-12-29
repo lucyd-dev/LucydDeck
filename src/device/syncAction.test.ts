@@ -24,10 +24,10 @@ describe("syncAction", () => {
         });
     });
 
-    it("asks for a reconnect and refresh when the inventory is stale", () => {
+    it("asks for a reconnect and refresh when the deck state is stale", () => {
         expect(syncAction(snapshot({ stale: true }))).toEqual({
             label: "Sync",
-            hint: "Reconnect and refresh the inventory before syncing",
+            hint: "Reconnect and refresh before syncing",
             disabled: true,
         });
     });

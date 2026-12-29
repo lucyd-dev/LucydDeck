@@ -7,11 +7,17 @@ const props = withDefaults(
         description?: string;
         size?: "sm" | "md" | "lg";
         closeOnBackdrop?: boolean;
+        /** Let pointer and drag events pass through the backdrop (icon drag). */
+        passThrough?: boolean;
+        /** Element to focus when the dialog closes instead of the captured focus. */
+        returnFocus?: HTMLElement | null;
     }>(),
     {
         description: undefined,
         size: "md",
         closeOnBackdrop: true,
+        passThrough: false,
+        returnFocus: null,
     },
 );
 
@@ -24,11 +30,40 @@ let previouslyFocused: HTMLElement | null = null;
 const FOCUSABLE =
     'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+/** Hidden inputs, display:none and aria-hidden controls cannot take focus. */
+function isElementVisible(element: HTMLElement): boolean {
+    if (element instanceof HTMLInputElement && element.type === "hidden") {
+        return false;
+    }
+    let current: HTMLElement | null = element;
+    while (current !== null && current !== document.body) {
+        if (current.hidden || current.getAttribute("aria-hidden") === "true") {
+            return false;
+        }
+        const style = window.getComputedStyle(current);
+        if (
+            style.display === "none" ||
+            style.visibility === "hidden" ||
+            style.visibility === "collapse"
+        ) {
+            return false;
+        }
+        current = current.parentElement;
+    }
+    return true;
+}
+
+function firstVisible(selector: string, root: HTMLElement): HTMLElement | null {
+    return Array.from(root.querySelectorAll<HTMLElement>(selector)).find(isElementVisible) ?? null;
+}
+
 function focusables(): HTMLElement[] {
     if (panel.value === null) {
         return [];
     }
-    return Array.from(panel.value.querySelectorAll<HTMLElement>(FOCUSABLE));
+    return Array.from(panel.value.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
+        isElementVisible,
+    );
 }
 
 function onKeydown(event: KeyboardEvent): void {
@@ -65,24 +100,69 @@ function onBackdrop(): void {
     }
 }
 
+/** Prefer a field in the body, then a safe footer action (Cancel), never Close. */
+function initialFocusTarget(): HTMLElement | null {
+    if (panel.value === null) {
+        return null;
+    }
+    const explicit = firstVisible("[data-autofocus], [autofocus]", panel.value);
+    if (explicit !== null) {
+        return explicit;
+    }
+    const field = firstVisible(
+        '.ui-dialog__body input:not([disabled]):not([type="hidden"]), ' +
+            ".ui-dialog__body select:not([disabled]), " +
+            ".ui-dialog__body textarea:not([disabled]), " +
+            '.ui-dialog__body [contenteditable="true"]',
+        panel.value,
+    );
+    if (field !== null) {
+        return field;
+    }
+    const footerAction = firstVisible(
+        ".ui-dialog__footer button:not([disabled]), .ui-dialog__footer a[href]",
+        panel.value,
+    );
+    if (footerAction !== null) {
+        return footerAction;
+    }
+    const items = focusables().filter((item) => !item.classList.contains("ui-dialog__close"));
+    return items[0] ?? panel.value;
+}
+
 onMounted(() => {
-    previouslyFocused = document.activeElement as HTMLElement | null;
+    previouslyFocused =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
     document.body.classList.add("ui-dialog-open");
     void nextTick(() => {
-        const items = focusables();
-        (items[0] ?? panel.value)?.focus();
+        initialFocusTarget()?.focus();
     });
 });
 
+function focusReturnTarget(): HTMLElement | null {
+    if (props.returnFocus?.isConnected === true) {
+        return props.returnFocus;
+    }
+    if (previouslyFocused?.isConnected === true) {
+        return previouslyFocused;
+    }
+    return null;
+}
+
 onBeforeUnmount(() => {
     document.body.classList.remove("ui-dialog-open");
-    previouslyFocused?.focus?.();
+    focusReturnTarget()?.focus();
 });
 </script>
 
 <template>
     <Teleport to="body">
-        <div class="ui-dialog" role="presentation" @mousedown.self="onBackdrop">
+        <div
+            class="ui-dialog"
+            :class="{ 'ui-dialog--pass-through': passThrough }"
+            role="presentation"
+            @mousedown.self="onBackdrop"
+        >
             <section
                 ref="panel"
                 class="ui-dialog__panel"
@@ -129,6 +209,16 @@ onBeforeUnmount(() => {
     padding: var(--space-xl);
     background-color: var(--color-overlay);
     backdrop-filter: blur(2px);
+}
+
+.ui-dialog--pass-through {
+    pointer-events: none;
+    background-color: transparent;
+    backdrop-filter: none;
+}
+
+.ui-dialog--pass-through .ui-dialog__panel {
+    opacity: 0.25;
 }
 
 .ui-dialog__panel {

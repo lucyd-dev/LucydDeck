@@ -20,6 +20,7 @@ import Button from "@/components/ui/Button.vue";
 import Dialog from "@/components/ui/Dialog.vue";
 import EmptyState from "@/components/ui/EmptyState.vue";
 import IconButton from "@/components/ui/IconButton.vue";
+import LoadingState from "@/components/ui/LoadingState.vue";
 import Switch from "@/components/ui/Switch.vue";
 import PluginConfigDialog from "@/components/plugins/PluginConfigDialog.vue";
 import { useAppStore } from "@/stores/appStore";
@@ -144,7 +145,7 @@ async function openConfig(plugin: PluginMeta): Promise<void> {
     configError.value = null;
     const snapshot = await store.getConfig(plugin.handle);
     if (snapshot === null) {
-        app.pushToast("error", store.lastError ?? "Could not read the plugin settings");
+        app.pushToast("error", store.lastError ?? "Could not read the plugin's configuration");
         return;
     }
     configTarget.value = plugin;
@@ -167,7 +168,7 @@ async function saveConfig(values: PluginConfigValues): Promise<void> {
     const snapshot = await store.setConfig(target.handle, values);
     configSaving.value = false;
     if (snapshot === null) {
-        configError.value = store.lastError ?? "Could not save the settings";
+        configError.value = store.lastError ?? "Could not save the configuration";
         return;
     }
     closeConfig();
@@ -266,13 +267,23 @@ function closeInspect(): void {
             </div>
         </header>
 
-        <p v-if="store.lastError" class="plugin-banner" role="alert">
-            <AlertTriangle :size="14" />
-            <span>{{ store.lastError }}</span>
-        </p>
+        <LoadingState v-if="store.loading && store.plugins.length === 0" label="Loading plugins…" />
 
         <EmptyState
-            v-if="store.plugins.length === 0"
+            v-else-if="store.plugins.length === 0 && store.lastError"
+            tone="error"
+            :icon="AlertTriangle"
+            title="Could not load plugins"
+            :description="store.lastError"
+        >
+            <Button variant="secondary" :loading="store.loading" @click="store.refresh()">
+                <RefreshCw :size="14" />
+                <span>Try again</span>
+            </Button>
+        </EmptyState>
+
+        <EmptyState
+            v-else-if="store.plugins.length === 0"
             title="No plugins installed"
             description="Plugins add actions you can run from a key. Install one to get started."
             :icon="Plug"
@@ -283,88 +294,101 @@ function closeInspect(): void {
             </Button>
         </EmptyState>
 
-        <div v-else class="plugin-list">
-            <article v-for="plugin in store.plugins" :key="plugin.handle" class="plugin-card">
-                <div class="plugin-card__main">
-                    <span class="plugin-card__icon">
-                        <img
-                            v-if="plugin.iconDataUrl"
-                            class="plugin-card__icon-image"
-                            :src="plugin.iconDataUrl"
-                            alt=""
-                        />
-                        <Plug v-else :size="20" />
-                    </span>
+        <template v-else>
+            <p v-if="store.lastError" class="plugin-banner" role="alert">
+                <AlertTriangle :size="14" />
+                <span class="plugin-banner__message">{{ store.lastError }}</span>
+                <Button size="sm" :loading="store.loading" @click="store.refresh()">
+                    Try again
+                </Button>
+            </p>
 
-                    <div class="plugin-card__body">
-                        <div class="plugin-card__heading">
-                            <h2 class="plugin-card__name">{{ plugin.name }}</h2>
-                            <span class="badge" :class="STATUS_CLASSES[plugin.status]">
-                                {{ STATUS_LABELS[plugin.status] }}
-                            </span>
-                            <span v-if="plugin.version" class="plugin-card__version">
-                                v{{ plugin.version }}
-                            </span>
+            <div class="plugin-list">
+                <article v-for="plugin in store.plugins" :key="plugin.handle" class="plugin-card">
+                    <div class="plugin-card__main">
+                        <span class="plugin-card__icon">
+                            <img
+                                v-if="plugin.iconDataUrl"
+                                class="plugin-card__icon-image"
+                                :src="plugin.iconDataUrl"
+                                alt=""
+                            />
+                            <Plug v-else :size="20" />
+                        </span>
+
+                        <div class="plugin-card__body">
+                            <div class="plugin-card__heading">
+                                <h2 class="plugin-card__name">{{ plugin.name }}</h2>
+                                <span class="badge" :class="STATUS_CLASSES[plugin.status]">
+                                    {{ STATUS_LABELS[plugin.status] }}
+                                </span>
+                                <span v-if="plugin.version" class="plugin-card__version">
+                                    v{{ plugin.version }}
+                                </span>
+                            </div>
+
+                            <p class="plugin-card__description">
+                                {{ plugin.description || "No description." }}
+                            </p>
+
+                            <p v-if="plugin.error" class="plugin-card__error">
+                                <AlertTriangle :size="13" />
+                                <span>{{ plugin.error }}</span>
+                            </p>
+                            <p
+                                v-else-if="store.logErrors[plugin.handle]"
+                                class="plugin-card__error"
+                            >
+                                <AlertTriangle :size="13" />
+                                <span>{{ store.logErrors[plugin.handle] }}</span>
+                            </p>
                         </div>
-
-                        <p class="plugin-card__description">
-                            {{ plugin.description || "No description." }}
-                        </p>
-
-                        <p v-if="plugin.error" class="plugin-card__error">
-                            <AlertTriangle :size="13" />
-                            <span>{{ plugin.error }}</span>
-                        </p>
-                        <p v-else-if="store.logErrors[plugin.handle]" class="plugin-card__error">
-                            <AlertTriangle :size="13" />
-                            <span>{{ store.logErrors[plugin.handle] }}</span>
-                        </p>
                     </div>
-                </div>
 
-                <div class="plugin-card__side">
-                    <Button size="sm" @click="openCommands(plugin)">
-                        <Terminal :size="12" />
-                        <span>Commands</span>
-                    </Button>
+                    <div class="plugin-card__side">
+                        <Button size="sm" @click="openCommands(plugin)">
+                            <Terminal :size="12" />
+                            <span>Commands</span>
+                        </Button>
 
-                    <Button
-                        v-if="plugin.status === 'failed'"
-                        size="sm"
-                        variant="secondary"
-                        @click="retry(plugin)"
-                    >
-                        <RefreshCw :size="12" />
-                        <span>Retry</span>
-                    </Button>
+                        <Button
+                            v-if="plugin.status === 'failed'"
+                            size="sm"
+                            variant="secondary"
+                            @click="retry(plugin)"
+                        >
+                            <RefreshCw :size="12" />
+                            <span>Retry</span>
+                        </Button>
 
-                    <Button
-                        v-if="plugin.hasConfig"
-                        size="sm"
-                        variant="secondary"
-                        @click="openConfig(plugin)"
-                    >
-                        <Settings2 :size="12" />
-                        <span>Configure</span>
-                    </Button>
+                        <Button
+                            v-if="plugin.hasConfig"
+                            size="sm"
+                            variant="secondary"
+                            @click="openConfig(plugin)"
+                        >
+                            <Settings2 :size="12" />
+                            <span>Configure</span>
+                        </Button>
 
-                    <Switch
-                        :model-value="plugin.enabled"
-                        :aria-label="`Enable ${plugin.name}`"
-                        @update:model-value="toggle(plugin, $event)"
-                    />
+                        <Switch
+                            :model-value="plugin.enabled"
+                            :aria-label="`Enable ${plugin.name}`"
+                            @update:model-value="toggle(plugin, $event)"
+                        />
 
-                    <IconButton
-                        class="plugin-card__remove"
-                        variant="ghost"
-                        :label="`Remove ${plugin.name}`"
-                        @click="startRemove(plugin)"
-                    >
-                        <Trash2 :size="15" />
-                    </IconButton>
-                </div>
-            </article>
-        </div>
+                        <IconButton
+                            class="plugin-card__remove"
+                            variant="ghost"
+                            :label="`Remove ${plugin.name}`"
+                            @click="startRemove(plugin)"
+                        >
+                            <Trash2 :size="15" />
+                        </IconButton>
+                    </div>
+                </article>
+            </div>
+        </template>
 
         <Dialog
             v-if="inspectResult"
@@ -388,7 +412,7 @@ function closeInspect(): void {
                     <AlertTriangle :size="14" />
                     <span>
                         Version {{ inspectResult.installedVersion ?? "unknown" }} is already
-                        installed. Replacing keeps its settings and whether it is enabled.
+                        installed. Replacing keeps its configuration and whether it is enabled.
                     </span>
                 </p>
 
@@ -421,7 +445,7 @@ function closeInspect(): void {
         <Dialog
             v-if="commandsPlugin"
             :title="`${commandsPlugin.name} commands`"
-            description="Run a command to test its handler."
+            description="Run one of this plugin's commands to check that it works."
             size="md"
             @close="closeCommands"
         >
@@ -472,7 +496,7 @@ function closeInspect(): void {
             @close="closeRemove"
         >
             <p class="remove-message">
-                This plugin and its settings will be removed. This cannot be undone.
+                This plugin and its configuration will be removed. This cannot be undone.
             </p>
             <ul v-if="removeNotes.length > 0" class="remove-notes">
                 <li v-for="note in removeNotes" :key="note">{{ note }}</li>
@@ -498,14 +522,21 @@ function closeInspect(): void {
 <style scoped>
 .plugin-banner {
     display: flex;
-    align-items: flex-start;
+    flex-wrap: wrap;
+    align-items: center;
     gap: var(--space-sm);
     margin: 0 0 var(--space-md);
     padding: var(--space-sm) var(--space-md);
     border: 1px solid color-mix(in srgb, var(--color-error) 45%, var(--color-border));
     border-radius: var(--radius-md);
+    background-color: var(--color-error-subtle);
     color: var(--color-error);
     font-size: 0.84rem;
+}
+
+.plugin-banner__message {
+    flex: 1;
+    min-width: 0;
 }
 
 .plugin-list {

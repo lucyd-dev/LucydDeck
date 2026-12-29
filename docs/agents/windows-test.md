@@ -72,8 +72,8 @@ node scripts/cdp.mjs 'document.querySelector("button.device-chip")?.click(); ...
 ```
 
 The app scans for the deck on a chip click, not at launch. Then
-`location.hash = "#/settings"`, click the **Firmware** tab, and use the
-**Check for updates** button.
+`location.hash = "#/device?section=firmware"`, open **Device → Firmware**, and
+use the **Check for updates** button.
 
 ## 5. Firmware update checklist
 

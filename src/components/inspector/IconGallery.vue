@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { Ban, ImagePlus, Search } from "@lucide/vue";
 import Button from "@/components/ui/Button.vue";
 import Dialog from "@/components/ui/Dialog.vue";
@@ -8,7 +8,13 @@ import { useDeviceStore } from "@/stores/deviceStore";
 import { useIconStore } from "@/stores/iconStore";
 import IconTile from "./IconTile.vue";
 
-const props = defineProps<{ selected: string }>();
+const props = withDefaults(
+    defineProps<{
+        selected: string;
+        returnFocus?: HTMLElement | null;
+    }>(),
+    { returnFocus: null },
+);
 const emit = defineEmits<{
     (event: "select", name: string): void;
     (event: "close"): void;
@@ -18,6 +24,7 @@ const emit = defineEmits<{
 const icons = useIconStore();
 const device = useDeviceStore();
 const query = ref("");
+const dragging = ref(false);
 const deleteBlockedReason = computed(() => device.deckWriteBlockedReason);
 
 const visible = computed(() => {
@@ -31,13 +38,33 @@ const visible = computed(() => {
 async function remove(name: string): Promise<void> {
     await device.deleteIcon(name);
 }
+
+function onDragStart(): void {
+    dragging.value = true;
+}
+
+function onDragEnd(): void {
+    dragging.value = false;
+}
+
+onMounted(() => window.addEventListener("dragend", onDragEnd));
+onBeforeUnmount(() => {
+    window.removeEventListener("dragend", onDragEnd);
+    onDragEnd();
+});
 </script>
 
 <template>
-    <Dialog title="Icons" size="lg" @close="emit('close')">
+    <Dialog
+        title="Icons"
+        size="lg"
+        :pass-through="dragging"
+        :return-focus="props.returnFocus"
+        @close="emit('close')"
+    >
         <p class="icon-library__hint">
-            Choose a PNG for this key. Right-click an icon to delete it; icons are stored at
-            140×140.
+            Choose a PNG for this key, or drag an icon straight onto a key on the board. Right-click
+            an icon to delete it; icons are stored at 140×140.
         </p>
         <p v-if="deleteBlockedReason" class="icon-library__blocked">
             Deleting icons is unavailable. {{ deleteBlockedReason }}.
@@ -53,7 +80,12 @@ async function remove(name: string): Promise<void> {
             />
         </label>
 
-        <div v-if="visible.length > 0" class="icon-library__grid">
+        <div
+            v-if="visible.length > 0"
+            class="icon-library__grid"
+            @dragstart="onDragStart"
+            @dragend="onDragEnd"
+        >
             <button
                 class="icon-tile icon-tile--none"
                 :class="{ 'icon-tile--selected': props.selected === '' }"

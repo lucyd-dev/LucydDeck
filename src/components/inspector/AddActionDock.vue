@@ -45,7 +45,7 @@ const HINTS: Record<string, string> = {
     MOUSE_CLICK: "Click a mouse button",
     DELAY: "Pause before the next step",
     TEXT: "Type a string of text",
-    CMD: "Run a host command",
+    CMD: "Run a command on this computer",
 };
 
 const open = defineModel<boolean>("open", { default: true });
@@ -172,11 +172,11 @@ watch(
             class="add-dock__head"
             type="button"
             :aria-expanded="open"
-            :title="open ? 'Collapse Add Action' : 'Expand Add Action'"
+            :title="open ? 'Collapse action picker' : 'Expand action picker'"
             @click="open = !open"
         >
             <span class="add-dock__mark"><Plus :size="12" /></span>
-            <span class="add-dock__title">Add Action</span>
+            <span class="add-dock__title">Add action</span>
             <span class="add-dock__chev">
                 <component :is="open ? ChevronDown : ChevronUp" :size="14" />
             </span>
@@ -236,7 +236,7 @@ watch(
             </div>
 
             <div v-else class="add-split">
-                <nav class="provider-menu" aria-label="Action providers">
+                <nav class="provider-menu" aria-label="Action sources">
                     <button
                         v-for="item in providers"
                         :key="item.id"
@@ -295,7 +295,7 @@ watch(
                                 <Plus :size="11" class="add-action__plus" />
                             </button>
                         </div>
-                        <p v-else class="add-pane__empty">No actions in this provider.</p>
+                        <p v-else class="add-pane__empty">No actions here yet.</p>
                     </div>
                 </div>
             </div>

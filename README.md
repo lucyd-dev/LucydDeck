@@ -63,7 +63,7 @@ See the [Firmware Repository](https://github.com/lucyd-dev/LucydDeck-firmware) f
 
 ### Updating the deck firmware
 
-The app checks the latest stable firmware release when it starts and whenever you choose **Check for updates** in **Settings → Firmware**. When a newer release exists for your deck, the Settings icon shows a dot. The section shows the deck's firmware version, the latest release, the release date and a link to the release notes.
+The app checks the latest stable firmware release when it starts and whenever you choose **Check for updates** in **Device → Firmware**. When a newer release exists for your deck, the Device item shows a dot. The section shows the deck's firmware version, the latest release, the release date and a link to the release notes.
 
 **Update** downloads the image, checks its size and SHA-256 against the published manifest, writes only the app slot over USB, and waits for the deck to return on the new version. Profiles, pages, icons and the active page stay on the deck.
 
@@ -71,7 +71,7 @@ A failed write keeps the deck's bootloader port and offers **Retry**, which writ
 
 Only stable releases newer than the deck's firmware version are offered. The launch check is quiet if the release server or the network is unavailable; a manual check reports the failure. A deck whose firmware version cannot be read, a release with no entry for the deck's board, and every older release are refused rather than flashed.
 
-The first release with in-app updates has to be flashed once with PlatformIO; the firmware wiki covers the [release process](https://github.com/lucyd-dev/LucydDeck-firmware/wiki/Releasing) and the [manifest reference](https://github.com/lucyd-dev/LucydDeck-firmware/wiki/Firmware-Manifest). From that release onward the app owns updates. Developers can still flash a local `.bin` from **Settings → Firmware → Advanced**, and can test the update path against a fake release; see [docs/wsl-usb.md](docs/wsl-usb.md).
+The first release with in-app updates has to be flashed once with PlatformIO; the firmware wiki covers the [release process](https://github.com/lucyd-dev/LucydDeck-firmware/wiki/Releasing) and the [manifest reference](https://github.com/lucyd-dev/LucydDeck-firmware/wiki/Firmware-Manifest). From that release onward the app owns updates. Developers can still flash a local `.bin` from **Settings → Advanced**, and can test the update path against a fake release; see [docs/wsl-usb.md](docs/wsl-usb.md).
 
 ## ✨ Features
 
@@ -80,7 +80,7 @@ The first release with in-app updates has to be flashed once with PlatformIO; th
 - **Key editor:** Edit each key's label, background colour and icon, and reorder its action steps by dragging. Undo and redo cover page edits.
 - **Page Management:** Organize keys across multiple pages in each profile.
 - **Plugins:** Install, configure and test host-side plugins in the Plugins view. Start with [Build your first plugin](docs/plugin-development.md); the full reference is [docs/plugin-api.md](docs/plugin-api.md).
-- **Device Management:** Compare profiles, pages and icons with the deck, review and sync pending changes, and delete local and deck copies together. Firmware versions, in-app updates from the latest stable release and a local firmware image for development live in Settings.
+- **Device Management:** Compare profiles, pages and icons with the deck, review and sync pending changes, and delete local and deck copies together. Firmware versions and in-app updates from the latest stable release live in Device → Firmware; a local firmware image for development lives in Settings → Advanced.
 
 ### Firmware & Hardware
 

@@ -78,22 +78,26 @@
 
 .badge--success {
     border-color: color-mix(in srgb, var(--color-success) 45%, var(--color-border));
+    background-color: var(--color-success-subtle);
     color: var(--color-success);
 }
 
 .badge--warning {
     border-color: color-mix(in srgb, var(--color-warning) 45%, var(--color-border));
+    background-color: var(--color-warning-subtle);
     color: var(--color-warning);
 }
 
 .badge--error {
     border-color: color-mix(in srgb, var(--color-error) 45%, var(--color-border));
+    background-color: var(--color-error-subtle);
     color: var(--color-error);
 }
 
 .badge--info {
     border-color: var(--color-accent-border);
-    color: var(--color-accent);
+    background-color: var(--color-info-subtle);
+    color: var(--color-info);
 }
 
 .hash {
