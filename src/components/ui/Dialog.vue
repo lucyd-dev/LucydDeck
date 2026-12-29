@@ -131,16 +131,27 @@ function initialFocusTarget(): HTMLElement | null {
 }
 
 onMounted(() => {
-    previouslyFocused = props.returnFocus ?? (document.activeElement as HTMLElement | null);
+    previouslyFocused =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
     document.body.classList.add("ui-dialog-open");
     void nextTick(() => {
         initialFocusTarget()?.focus();
     });
 });
 
+function focusReturnTarget(): HTMLElement | null {
+    if (props.returnFocus?.isConnected === true) {
+        return props.returnFocus;
+    }
+    if (previouslyFocused?.isConnected === true) {
+        return previouslyFocused;
+    }
+    return null;
+}
+
 onBeforeUnmount(() => {
     document.body.classList.remove("ui-dialog-open");
-    previouslyFocused?.focus?.();
+    focusReturnTarget()?.focus();
 });
 </script>
 

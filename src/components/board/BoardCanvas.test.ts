@@ -164,6 +164,7 @@ describe("BoardCanvas interactions", () => {
         await flushPromises();
         expect(confirm.request?.title).toBe("Change the icon on Key 1?");
         expect(confirm.request?.confirmLabel).toBe("Replace icon");
+        expect(confirm.request?.returnFocus).toBe(occupied.element);
         confirm.answer(false);
         await flushPromises();
         expect(profile.currentPage.buttons["0"]?.imageName).toBe("old");

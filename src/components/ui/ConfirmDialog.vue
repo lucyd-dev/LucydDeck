@@ -9,11 +9,13 @@ withDefaults(
         confirmLabel?: string;
         cancelLabel?: string;
         danger?: boolean;
+        returnFocus?: HTMLElement | null;
     }>(),
     {
         confirmLabel: "Confirm",
         cancelLabel: "Cancel",
         danger: false,
+        returnFocus: null,
     },
 );
 
@@ -24,7 +26,7 @@ const emit = defineEmits<{
 </script>
 
 <template>
-    <Dialog :title="title" size="sm" @close="emit('cancel')">
+    <Dialog :title="title" size="sm" :return-focus="returnFocus" @close="emit('cancel')">
         <p class="ui-confirm__message">{{ message }}</p>
         <template #footer>
             <Button variant="ghost" @click="emit('cancel')">{{ cancelLabel }}</Button>

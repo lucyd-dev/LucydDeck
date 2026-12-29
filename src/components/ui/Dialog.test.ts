@@ -111,6 +111,31 @@ describe("Dialog focus", () => {
         wrapper.unmount();
     });
 
+    it("returns focus to the fallback target when the captured trigger was removed", async () => {
+        const removedTrigger = document.createElement("button");
+        const fallback = document.createElement("button");
+        document.body.append(removedTrigger, fallback);
+        removedTrigger.focus();
+        const wrapper = mount(Dialog, {
+            props: { title: "Confirm", returnFocus: fallback },
+            slots: {
+                default: "<p>Continue?</p>",
+                footer: "<button>Cancel</button>",
+            },
+            attachTo: document.body,
+        });
+        await flushPromises();
+        removedTrigger.remove();
+        const panel = document.body.querySelector<HTMLElement>(".ui-dialog__panel");
+        panel!.dispatchEvent(
+            new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+        );
+        expect(wrapper.emitted("close")).toHaveLength(1);
+        wrapper.unmount();
+        expect(document.activeElement).toBe(fallback);
+        expect(document.activeElement).not.toBe(document.body);
+    });
+
     it("restores focus to an explicit return target", async () => {
         const trigger = document.createElement("button");
         document.body.appendChild(trigger);

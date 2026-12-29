@@ -172,6 +172,7 @@ watch(
             :confirm-label="confirm.request.confirmLabel"
             :cancel-label="confirm.request.cancelLabel"
             :danger="confirm.request.danger"
+            :return-focus="confirm.request.returnFocus"
             @confirm="confirm.answer(true)"
             @cancel="confirm.answer(false)"
         />

@@ -53,6 +53,8 @@ function onDragLeave(event: DragEvent): void {
 
 async function onDrop(event: DragEvent): Promise<void> {
     const key = keyFromEvent(event);
+    const keyElement =
+        (event.target as HTMLElement | null)?.closest<HTMLElement>("[data-key-index]") ?? null;
     const transfer = event.dataTransfer;
     dropTarget.value = null;
     if (key === null || transfer === null) {
@@ -71,6 +73,7 @@ async function onDrop(event: DragEvent): Promise<void> {
                 message: `Key ${Number(key) + 1} already has content. Replace its icon with “${name}” and keep the label, colour and actions?`,
                 confirmLabel: "Replace icon",
                 cancelLabel: "Cancel",
+                returnFocus: keyElement,
             });
             if (!confirmed) {
                 return;
@@ -93,6 +96,7 @@ async function onDrop(event: DragEvent): Promise<void> {
             message: `Key ${Number(key) + 1} already has content. Swap the two keys, or cancel to keep both as they are.`,
             confirmLabel: "Swap",
             cancelLabel: "Cancel",
+            returnFocus: keyElement,
         });
         if (!confirmed) {
             return;
