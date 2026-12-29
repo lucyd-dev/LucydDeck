@@ -27,6 +27,73 @@ export interface FirmwarePresentationInput {
     starting: boolean;
 }
 
+export interface FirmwareStatus {
+    busy: boolean;
+    active: boolean;
+    installing: boolean;
+    checking: boolean;
+    updateAvailable: boolean;
+    canRetry: boolean;
+    canCancel: boolean;
+    stageLabel: string;
+}
+
+export interface FirmwareStatusChange {
+    previous: FirmwareStatus;
+    next: FirmwareStatus;
+    /** True on the transition into a flash that owns the deck. */
+    armsQuitGuard: boolean;
+    /** True while a flash owns the deck; quitting then needs confirmation. */
+    blocksQuit: boolean;
+}
+
+/** The one status projection shared by Settings, the renderer and the quit guard. */
+export function firmwareStatus(state: FirmwareState, starting = false): FirmwareStatus {
+    const busy = isFirmwareBusy(state.phase);
+    const active = isFirmwareActive(state);
+    const installing = starting || state.phase === "downloading" || busy;
+    const checking = state.release.status === "checking";
+    const updateAvailable = state.release.status === "available";
+    const stageLabel = checking
+        ? "Checking for the latest release…"
+        : state.phase in FLASH_STAGE_COPY
+          ? FLASH_STAGE_COPY[state.phase as FlashPhase]
+          : "";
+    return {
+        busy,
+        active,
+        installing,
+        checking,
+        updateAvailable,
+        canRetry: state.error?.retryable === true,
+        canCancel:
+            state.release.status === "checking" ||
+            state.phase === "downloading" ||
+            state.phase === "handoff" ||
+            state.phase === "locating",
+        stageLabel,
+    };
+}
+
+/**
+ * Classify one published state transition. The quit guard follows this seam:
+ * entering the deck-owning busy status arms it once per flash, and busy status
+ * blocks quitting until the transition leaves busy.
+ */
+export function firmwareStatusChange(
+    previousState: FirmwareState,
+    nextState: FirmwareState,
+): FirmwareStatusChange {
+    const previous = firmwareStatus(previousState);
+    const next = firmwareStatus(nextState);
+    return {
+        previous,
+        next,
+        armsQuitGuard: !previous.busy && next.busy,
+        blocksQuit: next.busy,
+    };
+}
+
 export interface FirmwareConfirmation {
     title: string;
     message: string;
@@ -248,22 +315,9 @@ export function localFlashConfirmation(image: FirmwareImageInfo): FirmwareConfir
 
 export function presentFirmware(input: FirmwarePresentationInput): FirmwarePresentation {
     const state = input.state;
-    const busy = isFirmwareBusy(state.phase);
-    const active = isFirmwareActive(state);
-    const installing = input.starting || state.phase === "downloading" || busy;
-    const checking = state.release.status === "checking";
-    const updateAvailable = state.release.status === "available";
-    const canRetry = state.error?.retryable === true;
-    const canCancel =
-        state.release.status === "checking" ||
-        state.phase === "downloading" ||
-        state.phase === "handoff" ||
-        state.phase === "locating";
-    const stageLabel = checking
-        ? "Checking for the latest release…"
-        : state.phase in FLASH_STAGE_COPY
-          ? FLASH_STAGE_COPY[state.phase as FlashPhase]
-          : "";
+    const status = firmwareStatus(state, input.starting);
+    const { busy, active, installing, checking, updateAvailable, canRetry, canCancel, stageLabel } =
+        status;
     const percent = input.progress?.percent ?? 0;
     const latest = state.release.latest;
     const updateBlocked = firmwareUpdateBlockedReason({

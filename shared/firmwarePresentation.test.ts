@@ -6,6 +6,8 @@ import {
     FIRMWARE_SYNC_BLOCKED_HINT,
     FIRMWARE_UPDATE_RUNNING_NOTE,
     firmwareBusyToast,
+    firmwareStatus,
+    firmwareStatusChange,
     firmwareUpdateBlockedReason,
     formatFirmwareReleaseDate,
     formatFirmwareSize,
@@ -245,6 +247,87 @@ describe("firmware presentation status and copy", () => {
         });
         expect(failed.canRetry).toBe(true);
         expect(failed.progress.retryDisabled).toBe(false);
+    });
+});
+
+describe("firmware status projection and transitions", () => {
+    it("derives busy, active, installing and cancel/retry flags once", () => {
+        expect(firmwareStatus(idleFirmwareState())).toMatchObject({
+            busy: false,
+            active: false,
+            installing: false,
+            checking: false,
+            updateAvailable: false,
+            canRetry: false,
+            canCancel: false,
+            stageLabel: "",
+        });
+        expect(firmwareStatus(state({ phase: "writing" }))).toMatchObject({
+            busy: true,
+            active: true,
+            installing: true,
+            canCancel: false,
+            stageLabel: "Writing the firmware. Do not unplug the deck.",
+        });
+        expect(
+            firmwareStatus(
+                state({
+                    phase: "handoff",
+                    error: { code: FirmwareErrorCodes.Write, message: "Retry.", retryable: true },
+                }),
+            ),
+        ).toMatchObject({ busy: true, active: true, canRetry: true, canCancel: true });
+        expect(
+            firmwareStatus(state({ release: { ...state().release, status: "checking" } })),
+        ).toMatchObject({
+            busy: false,
+            active: true,
+            checking: true,
+            installing: false,
+            canCancel: true,
+            stageLabel: "Checking for the latest release…",
+        });
+        expect(firmwareStatus(state({ phase: "downloading" }), true)).toMatchObject({
+            busy: false,
+            active: true,
+            installing: true,
+            canCancel: true,
+        });
+    });
+
+    it("arms the quit guard on entering busy and blocks quit only while busy", () => {
+        const ready = state({ phase: "ready" });
+        const handoff = state({ phase: "handoff" });
+        const writing = state({ phase: "writing" });
+        const locating = state({ phase: "locating" });
+        const done = state({ phase: "done" });
+
+        const armed = firmwareStatusChange(ready, handoff);
+        expect(armed.armsQuitGuard).toBe(true);
+        expect(armed.blocksQuit).toBe(true);
+        expect(armed.previous.busy).toBe(false);
+        expect(armed.next.busy).toBe(true);
+
+        const during = firmwareStatusChange(handoff, writing);
+        expect(during.armsQuitGuard).toBe(false);
+        expect(during.blocksQuit).toBe(true);
+
+        expect(firmwareStatusChange(handoff, locating).armsQuitGuard).toBe(false);
+
+        const settled = firmwareStatusChange(writing, done);
+        expect(settled.armsQuitGuard).toBe(false);
+        expect(settled.blocksQuit).toBe(false);
+    });
+
+    it("re-arms the quit guard when Retry enters writing from an error", () => {
+        const failed = state({
+            phase: "error",
+            error: { code: FirmwareErrorCodes.Write, message: "Retry.", retryable: true },
+        });
+        const writing = state({ phase: "writing" });
+        const change = firmwareStatusChange(failed, writing);
+        expect(change.armsQuitGuard).toBe(true);
+        expect(change.blocksQuit).toBe(true);
     });
 });
 
