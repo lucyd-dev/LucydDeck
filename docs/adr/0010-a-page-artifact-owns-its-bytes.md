@@ -23,7 +23,7 @@ Two related rules keep the same shape. `shared/names.ts` has explicit `"new"` an
 ## Consequences
 
 - `PageArtifact` is the only thing the device upload accepts; a loose `(profile, id, json)` call no longer type-checks.
-- A page that fails validation still lists without a hash, so the sync does not mistake it for a device-only page, and a reconcile that finds it aborts with the same `SYNC_INVALID_PAGE` text as before.
+- A page that fails validation still lists without a hash, so the sync does not mistake it for a device-only page, and a snapshot whose plan finds it fails closed with the same `SYNC_INVALID_PAGE` text as before.
 - A page whose identity cannot fit one file-transfer frame has no artifact either: it lists without a hash and the sync refuses it with the identity reason. The alternative is a hash for a page that can never be uploaded, which Review would then promise to send.
 - The canonical form and the padded-stream CRC are frozen by one fixture in `shared/artifact.test.ts`; a change to either fails there before it reaches a deck.
 - `shared/artifact.ts` and `shared/identity.ts` are named in the shared entry of `AGENTS.md`'s code map.

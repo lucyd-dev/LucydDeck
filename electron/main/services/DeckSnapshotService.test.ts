@@ -368,7 +368,7 @@ describe("DeckSnapshotService", () => {
         );
         expect(offline.plan).toBeNull();
     });
-    it("retains the previous connected plan across a rejected late offline answer", async () => {
+    it("keeps recent connected plans across a late offline answer and expires older ones", async () => {
         const snapshot = service();
         device.profiles = [];
         const live = await snapshot.snapshot();
@@ -380,16 +380,27 @@ describe("DeckSnapshotService", () => {
         expect(snapshot.planFor(live.planId!)).not.toBeNull();
 
         connected = true;
-        const next = await snapshot.snapshot();
-        expect(next.planId).not.toBe(live.planId);
-        // Both the current and immediately previous connected plans remain resolvable.
-        expect(snapshot.planFor(live.planId!)).not.toBeNull();
-        expect(snapshot.planFor(next.planId!)).not.toBeNull();
+        const planIds = [live.planId!];
+        for (let i = 0; i < 4; i++) {
+            const next = await snapshot.snapshot();
+            expect(next.planId).not.toBeNull();
+            planIds.push(next.planId!);
+        }
+        // Five connected plans were built; the oldest is outside the four-plan window.
+        expect(snapshot.planFor(planIds[0]!)).toBeNull();
+        for (const planId of planIds.slice(1)) {
+            expect(snapshot.planFor(planId)).not.toBeNull();
+        }
+    });
 
-        const third = await snapshot.snapshot();
-        expect(snapshot.planFor(live.planId!)).toBeNull();
-        expect(snapshot.planFor(next.planId!)).not.toBeNull();
-        expect(snapshot.planFor(third.planId!)).not.toBeNull();
+    it("drops a plan bundle when the execution completes", async () => {
+        const snapshot = service();
+        const result = await snapshot.snapshot();
+        expect(result.planId).not.toBeNull();
+
+        snapshot.completePlan(result.planId!);
+
+        expect(snapshot.planFor(result.planId!)).toBeNull();
     });
 
     it("invalidates earlier plans when a connected snapshot fails closed", async () => {
@@ -418,5 +429,4 @@ describe("DeckSnapshotService", () => {
             expect.stringContaining('icon "v1.2" cannot be created on the deck'),
         );
     });
-
 });

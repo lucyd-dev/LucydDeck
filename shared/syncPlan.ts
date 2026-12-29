@@ -30,10 +30,7 @@ export interface SkippedLegacyIcon {
  * the icon error policy, and an icon the deck already has may be overwritten.
  * Shared with the caller so its log note never re-derives the rule.
  */
-export function skippedLegacyIcons(
-    library: LibraryScan,
-    deck: DeckInventory,
-): SkippedLegacyIcon[] {
+export function skippedLegacyIcons(library: LibraryScan, deck: DeckInventory): SkippedLegacyIcon[] {
     const unusable = new Set(library.iconErrors.map((icon) => icon.name));
     const deckNames = new Set(deck.icons.map((icon) => icon.name));
     return library.inventory.icons
@@ -106,7 +103,11 @@ interface RenameAssessment {
  * side corresponds too. Anything else falls back to create plus remove, the
  * behaviour without rename detection.
  */
-function detectRename(local: LocalScan, device: readonly DeviceProfileScan[]): RenameAssessment {
+function detectRename(
+    local: LocalScan,
+    device: readonly DeviceProfileScan[],
+    removals: SyncPolicy["removals"],
+): RenameAssessment {
     const localNames = new Set(local.profiles.map((profile) => profile.name));
     const deviceByName = new Map(device.map((profile) => [profile.name, profile]));
     const deviceOnly = device.filter((profile) => !localNames.has(profile.name));
@@ -143,12 +144,16 @@ function detectRename(local: LocalScan, device: readonly DeviceProfileScan[]): R
 
     const deviceNames = deviceOnly.map((profile) => `"${profile.name}"`).join(", ");
     const localList = localOnly.map((profile) => `"${profile.name}"`).join(", ");
+    const deckOutcome =
+        removals === "include"
+            ? "and removes the deck one instead."
+            : "and leaves the deck one in place instead.";
     return {
         rename: null,
         fallbackReason:
             `The pages of ${deviceNames} on the deck also match ${localList} in the library, ` +
-            "but not one-to-one; not guessing a rename. The sync creates the local profile " +
-            "and removes the deck one instead.",
+            `but not one-to-one; not guessing a rename. The sync creates the local profile ` +
+            deckOutcome,
     };
 }
 
@@ -209,7 +214,7 @@ export function planSync(
     const localNames = new Set(local.profiles.map((profile) => profile.name));
     const deviceByName = new Map(device.map((profile) => [profile.name, profile]));
 
-    const assessment = detectRename(local, device);
+    const assessment = detectRename(local, device, policy.removals);
     const rename = assessment.rename;
     if (rename !== null) {
         plan.profileRenames.push(rename);
@@ -251,7 +256,9 @@ export function planSync(
     const deviceIcons = new Map<string, Crc32 | null>(
         deviceInventory.icons.map((icon) => [icon.name, icon.hash]),
     );
-    const skippedLegacy = new Set(skippedLegacyIcons(scan, deviceInventory).map((icon) => icon.name));
+    const skippedLegacy = new Set(
+        skippedLegacyIcons(scan, deviceInventory).map((icon) => icon.name),
+    );
 
     for (const icon of localIcons) {
         if (unusableIcons.has(icon.name)) {

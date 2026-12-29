@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { channels } from "@shared/ipc";
 import { crc32Upload } from "@shared/crc32";
-import type { PageArtifact } from "@shared/artifact";
+import { createPageArtifact, type PageArtifact } from "@shared/artifact";
 import { DeckSnapshotService } from "../services/DeckSnapshotService";
 import { DeleteService } from "../services/DeleteService";
 import { DeviceLock, deviceBusyMessage } from "../services/DeviceLock";
@@ -108,7 +108,11 @@ describe("IPC deck ownership guards", () => {
             disconnect: vi.fn(async () => undefined),
         };
 
-        const sync = new SyncExecutor(device as never, { onEvent: () => () => undefined }, { lock });
+        const sync = new SyncExecutor(
+            device as never,
+            { onEvent: () => () => undefined },
+            { lock },
+        );
         const snapshot = new DeckSnapshotService({
             storage,
             device: device as never,
@@ -462,7 +466,9 @@ describe("IPC deck ownership guards", () => {
     it("executes the exact snapshot plan and keeps its source artifacts in main", async () => {
         storage.savePage("main", "0", { buttons: { "0": { label: "Hi", click: [] } } });
         const snapshot = await invoke(channels.deck.snapshot, undefined);
-        const data = (snapshot as { ok: true; data: { planId: string; plan: { pagesToUpload: unknown[] } } }).data;
+        const data = (
+            snapshot as { ok: true; data: { planId: string; plan: { pagesToUpload: unknown[] } } }
+        ).data;
         expect(data.plan.pagesToUpload).toEqual([{ profile: "main", id: "0" }]);
 
         const executed = await invoke(channels.sync.execute, { planId: data.planId });
@@ -475,6 +481,80 @@ describe("IPC deck ownership guards", () => {
         expect(device.uploadPage.mock.calls[0][0]).toMatchObject({
             identity: { profile: "main", pageId: "0" },
         });
+    });
+
+    it("executes with the scanned artifact and icon bytes after the library changes", async () => {
+        const page = { buttons: { "0": { label: "Snapshot", click: [] } } };
+        storage.savePage("main", "0", page);
+        const png = Buffer.from([1, 2, 3]);
+        const iconPath = path.join(storage.iconsDir(), "github.png");
+        fs.writeFileSync(iconPath, png);
+        const expected = createPageArtifact("main", "0", page);
+        if (!expected.ok) {
+            throw new Error(expected.errors.join("; "));
+        }
+        const scan = vi.spyOn(storage, "scanLibrary");
+        const loadArtifact = vi.spyOn(storage, "loadPageArtifact");
+
+        const snapshot = await invoke(channels.deck.snapshot, undefined);
+        const data = (
+            snapshot as {
+                ok: true;
+                data: {
+                    planId: string;
+                    plan: {
+                        pagesToUpload: unknown[];
+                        iconsToUpload: unknown[];
+                    };
+                };
+            }
+        ).data;
+        expect(data.plan.pagesToUpload).toEqual([{ profile: "main", id: "0" }]);
+        expect(data.plan.iconsToUpload).toEqual([{ name: "github" }]);
+        expect(scan).toHaveBeenCalledTimes(1);
+        expect(loadArtifact).toHaveBeenCalledTimes(1);
+
+        storage.savePage("main", "0", {
+            buttons: { "0": { label: "Changed after snapshot", click: [] } },
+        });
+        fs.rmSync(iconPath);
+
+        const executed = await invoke(channels.sync.execute, { planId: data.planId });
+
+        expect(executed).toMatchObject({
+            ok: true,
+            data: {
+                uploadedPages: [{ profile: "main", id: "0" }],
+                uploadedIcons: [{ name: "github" }],
+            },
+        });
+        expect(scan).toHaveBeenCalledTimes(1);
+        expect(loadArtifact).toHaveBeenCalledTimes(1);
+        const uploadedPage = device.uploadPage.mock.calls[0][0] as PageArtifact;
+        expect(uploadedPage.bytes).toEqual(expected.artifact.bytes);
+        expect(uploadedPage.crc32).toBe(expected.artifact.crc32);
+        expect(device.uploadIcon).toHaveBeenCalledTimes(1);
+        expect(device.uploadIcon.mock.calls[0][0]).toBe("github");
+        expect(Array.from(device.uploadIcon.mock.calls[0][1] as Uint8Array)).toEqual([1, 2, 3]);
+    });
+
+    it("keeps a plan after a failed execute and consumes it after success", async () => {
+        storage.savePage("main", "0", { buttons: {} });
+        const snapshot = await invoke(channels.deck.snapshot, undefined);
+        const planId = (snapshot as { ok: true; data: { planId: string } }).data.planId;
+        device.createProfile.mockRejectedValueOnce(new Error("boom"));
+
+        const failed = await invoke(channels.sync.execute, { planId });
+        expect(failed).toMatchObject({ ok: false, error: "boom" });
+        expect(device.createProfile).toHaveBeenCalledTimes(1);
+
+        const retried = await invoke(channels.sync.execute, { planId });
+        expect(retried).toMatchObject({ ok: true });
+        expect(device.createProfile).toHaveBeenCalledTimes(2);
+
+        const replay = await invoke(channels.sync.execute, { planId });
+        expect(replay).toMatchObject({ ok: false, code: "SYNC_PLAN_STALE" });
+        expect(device.createProfile).toHaveBeenCalledTimes(2);
     });
 
     it("refuses a stale plan id without touching the deck", async () => {

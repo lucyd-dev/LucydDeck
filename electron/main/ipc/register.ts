@@ -405,10 +405,9 @@ export function registerIpcHandlers(services: IpcServices): void {
         if (bundle === null) {
             throw new SyncPlanStaleError();
         }
-        return {
-            ok: true,
-            data: await sync.execute(bundle.plan, bundle.sources),
-        };
+        const data = await sync.execute(bundle.plan, bundle.sources);
+        snapshot.completePlan(planId);
+        return { ok: true, data };
     });
 
     // --- deck snapshot (one pull for the Device view) -------------------

@@ -1,12 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { LibraryScan } from "./deckSnapshot";
 import type { DeckInventory } from "./inventory";
-import {
-    SyncPlanError,
-    SyncPlanErrorCodes,
-    planSync,
-    type SyncPolicy,
-} from "./syncPlan";
+import { SyncPlanError, SyncPlanErrorCodes, planSync, type SyncPolicy } from "./syncPlan";
 
 function library(
     profiles: Record<string, Record<string, number | undefined>>,
@@ -77,19 +72,13 @@ describe("planSync", () => {
 
     it("plans a page upload when the deck hash differs or is unreadable", () => {
         expect(
-            planSync(
-                library({ main: { "0": 100 } }),
-                deck({ main: { "0": 101 } }),
-                policy(),
-            ).pagesToUpload,
+            planSync(library({ main: { "0": 100 } }), deck({ main: { "0": 101 } }), policy())
+                .pagesToUpload,
         ).toEqual([{ profile: "main", id: "0" }]);
 
         expect(
-            planSync(
-                library({ main: { "0": 100 } }),
-                deck({ main: { "0": null } }),
-                policy(),
-            ).pagesToUpload,
+            planSync(library({ main: { "0": 100 } }), deck({ main: { "0": null } }), policy())
+                .pagesToUpload,
         ).toEqual([{ profile: "main", id: "0" }]);
     });
 
@@ -125,11 +114,7 @@ describe("planSync", () => {
     });
 
     it("plans an overwrite for a legacy icon the deck already has", () => {
-        const plan = planSync(
-            library({}, { "v1.2": 200 }),
-            deck({}, { "v1.2": 199 }),
-            policy(),
-        );
+        const plan = planSync(library({}, { "v1.2": 200 }), deck({}, { "v1.2": 199 }), policy());
 
         expect(plan.iconsToUpload).toEqual([{ name: "v1.2", allowLegacyName: true }]);
     });
@@ -166,9 +151,13 @@ describe("planSync", () => {
     });
 
     it("reports every plugin command when no plugin registers it", () => {
-        const scan = library({ main: { "0": 100 } }, {}, {
-            pluginCommands: ["hello:other", "hello:greet"],
-        });
+        const scan = library(
+            { main: { "0": 100 } },
+            {},
+            {
+                pluginCommands: ["hello:other", "hello:greet"],
+            },
+        );
         const plan = planSync(scan, deck({ main: { "0": 100 } }), policy());
 
         expect(plan.missingPluginCommands).toEqual(["hello:greet", "hello:other"]);
@@ -252,9 +241,9 @@ describe("planSync", () => {
     });
 
     it("fails closed when a page has no hash and no recorded error", () => {
-        expect(() =>
-            planSync(library({ main: { "0": undefined } }), deck({}), policy()),
-        ).toThrow(/Page main\/0\.json could not be read/);
+        expect(() => planSync(library({ main: { "0": undefined } }), deck({}), policy())).toThrow(
+            /Page main\/0\.json could not be read/,
+        );
     });
 
     it("skips a local icon that could not be hashed and records it as unusable", () => {
@@ -293,10 +282,7 @@ describe("planSync", () => {
         it("leaves device-only removals out when the policy skips removals", () => {
             const plan = planSync(
                 library({ main: { "0": 100 } }, { github: 200 }),
-                deck(
-                    { main: { "0": 100, "9": 5 }, stale: { "0": 1 } },
-                    { github: 200, old: 3 },
-                ),
+                deck({ main: { "0": 100, "9": 5 }, stale: { "0": 1 } }, { github: 200, old: 3 }),
                 policy({ removals: "skip" }),
             );
 
@@ -349,6 +335,20 @@ describe("planSync", () => {
             expect(plan.profilesToDelete).toEqual(["old"]);
         });
 
+        it("describes the fallback without removals when the policy skips them", () => {
+            const plan = planSync(
+                library({ copy: { "0": 100 }, renamed: { "0": 100 } }),
+                deck({ copy: { "0": 100 }, old: { "0": 100 } }),
+                policy({ removals: "skip" }),
+            );
+
+            expect(plan.profileRenames).toEqual([]);
+            expect(plan.profileRenameFallback).toContain("leaves the deck one in place");
+            expect(plan.profileRenameFallback).not.toContain("removes the deck one");
+            expect(plan.profilesToCreate).toEqual(["renamed"]);
+            expect(plan.profilesToDelete).toEqual([]);
+        });
+
         it("falls back when two library profiles could swap names", () => {
             const plan = planSync(
                 library({ delta: { "0": 100 }, gamma: { "0": 200 } }),
@@ -363,11 +363,7 @@ describe("planSync", () => {
         });
 
         it("does not rename when the deck profile has no pages to compare", () => {
-            const plan = planSync(
-                library({ renamed: { "0": 100 } }),
-                deck({ old: {} }),
-                policy(),
-            );
+            const plan = planSync(library({ renamed: { "0": 100 } }), deck({ old: {} }), policy());
 
             expect(plan.profileRenames).toEqual([]);
             expect(plan.profileRenameFallback).toBeNull();

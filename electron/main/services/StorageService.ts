@@ -20,7 +20,11 @@ import type {
     LocalPageSummary,
     LocalProfileSummary,
 } from "@shared/deckSnapshot";
-import type { LibraryIconFile, LibrarySnapshot } from "./LibrarySnapshot";
+import {
+    createLibrarySnapshot,
+    type LibraryIconFile,
+    type LibrarySnapshot,
+} from "./LibrarySnapshot";
 
 export const DATA_DIR_ENV = "LUCYD_DECK_DATA_DIR";
 export const APP_DIR_NAME = "LucydDeck";
@@ -471,7 +475,7 @@ export class StorageService {
         const referencedIcons = new Set<string>();
         const pluginCommands = new Set<string>();
         const pageErrors: LibraryPageError[] = [];
-        const pageArtifacts: LibrarySnapshot["pageArtifacts"] = [];
+        const pageArtifacts: PageArtifact[] = [];
         const profiles: LocalProfileSummary[] = [];
 
         for (const name of profileNames) {
@@ -549,7 +553,7 @@ export class StorageService {
             }
         }
 
-        return {
+        return createLibrarySnapshot({
             inventory: { profiles, icons },
             referencedIcons: [...referencedIcons],
             pluginCommands: [...pluginCommands],
@@ -557,7 +561,7 @@ export class StorageService {
             iconErrors,
             pageArtifacts,
             iconFiles,
-        };
+        });
     }
 
     /**

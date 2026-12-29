@@ -641,7 +641,11 @@ describe("StorageService library scan", () => {
         expect(scan.iconErrors).toEqual([]);
         expect(scan.referencedIcons).toEqual(["ghost"]);
         expect(scan.pluginCommands).toEqual(["hello:greet"]);
-        function expectedBytes(profile: string, id: string, page: { buttons: Record<string, unknown> }) {
+        function expectedBytes(
+            profile: string,
+            id: string,
+            page: { buttons: Record<string, unknown> },
+        ) {
             const result = createPageArtifact(profile, id, page as never);
             if (!result.ok) {
                 throw new Error(result.errors.join("; "));
@@ -679,6 +683,10 @@ describe("StorageService library scan", () => {
                 bytes: new Uint8Array(png),
             },
         ]);
+        expect(Object.isFrozen(scan)).toBe(true);
+        expect(Object.isFrozen(scan.pageArtifacts)).toBe(true);
+        expect(scan.pageIndex.get("main/0")?.crc32).toBe(artifactHash("main", "0", mainPage));
+        expect(scan.iconIndex.get("github")?.bytes).toEqual(new Uint8Array(png));
         expect(scan.inventory).toEqual({
             profiles: [
                 {

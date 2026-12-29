@@ -4,8 +4,8 @@ import type { SyncPageRef } from "@shared/sync";
 
 /** One icon file as read by the library scan; its hash stays in the inventory. */
 export interface LibraryIconFile {
-    name: string;
-    bytes: Uint8Array;
+    readonly name: string;
+    readonly bytes: Uint8Array;
 }
 
 /**
@@ -15,9 +15,43 @@ export interface LibraryIconFile {
  */
 export interface LibrarySnapshot extends LibraryScan {
     /** The artifact built for each readable page, exactly as it was hashed. */
-    pageArtifacts: PageArtifact[];
-    /** Bytes and hash of each readable local icon. */
-    iconFiles: LibraryIconFile[];
+    readonly pageArtifacts: readonly PageArtifact[];
+    /** Bytes of each readable local icon; its hash is in `inventory.icons`. */
+    readonly iconFiles: readonly LibraryIconFile[];
+    /** Direct lookup of the page artifacts by `<profile>/<id>`. */
+    readonly pageIndex: ReadonlyMap<string, PageArtifact>;
+    /** Direct lookup of the icon files by base name. */
+    readonly iconIndex: ReadonlyMap<string, LibraryIconFile>;
+}
+
+export type LibrarySnapshotInput = LibraryScan & {
+    pageArtifacts: readonly PageArtifact[];
+    iconFiles: readonly LibraryIconFile[];
+};
+
+/** Build the immutable snapshot once from one library scan. */
+export function createLibrarySnapshot(input: LibrarySnapshotInput): LibrarySnapshot {
+    const pageArtifacts = Object.freeze([...input.pageArtifacts]);
+    const iconFiles = Object.freeze([...input.iconFiles]);
+    const pageIndex = new Map<string, PageArtifact>();
+    for (const artifact of pageArtifacts) {
+        pageIndex.set(`${artifact.identity.profile}/${artifact.identity.pageId}`, artifact);
+    }
+    const iconIndex = new Map<string, LibraryIconFile>();
+    for (const icon of iconFiles) {
+        iconIndex.set(icon.name, icon);
+    }
+    return Object.freeze({
+        inventory: input.inventory,
+        referencedIcons: Object.freeze([...input.referencedIcons]),
+        pluginCommands: Object.freeze([...input.pluginCommands]),
+        pageErrors: Object.freeze([...input.pageErrors]),
+        iconErrors: Object.freeze([...input.iconErrors]),
+        pageArtifacts,
+        iconFiles,
+        pageIndex,
+        iconIndex,
+    });
 }
 
 /** Source artifacts and icon bytes pulled from the library snapshot that built the plan. */
@@ -26,18 +60,10 @@ export interface SyncSources {
     icon(name: string): Uint8Array | null;
 }
 
-/** Index a library snapshot's source data for the sync executor. */
+/** Read a library snapshot's source data by its prebuilt indices. */
 export function sourcesForLibrarySnapshot(snapshot: LibrarySnapshot): SyncSources {
-    const pages = new Map<string, PageArtifact>();
-    for (const artifact of snapshot.pageArtifacts) {
-        pages.set(`${artifact.identity.profile}/${artifact.identity.pageId}`, artifact);
-    }
-    const icons = new Map<string, Uint8Array>();
-    for (const icon of snapshot.iconFiles) {
-        icons.set(icon.name, icon.bytes);
-    }
     return {
-        page: (ref) => pages.get(`${ref.profile}/${ref.id}`) ?? null,
-        icon: (name) => icons.get(name) ?? null,
+        page: (ref) => snapshot.pageIndex.get(`${ref.profile}/${ref.id}`) ?? null,
+        icon: (name) => snapshot.iconIndex.get(name)?.bytes ?? null,
     };
 }

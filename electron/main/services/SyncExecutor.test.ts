@@ -5,10 +5,7 @@ import { type DiffPlan, emptyDiffPlan } from "@shared/sync";
 import { DeviceLock, DeviceLockError } from "./DeviceLock";
 import type { SyncSources } from "./LibrarySnapshot";
 import { SyncExecutor } from "./SyncExecutor";
-import type {
-    SyncDeviceClient,
-    SyncTransferClient,
-} from "./SyncExecutor";
+import type { SyncDeviceClient, SyncTransferClient } from "./SyncExecutor";
 
 vi.mock("electron-log/main", () => ({
     default: {
@@ -120,10 +117,12 @@ class MockTransfer implements SyncTransferClient {
     }
 }
 
-function sources(input: {
-    pages?: Record<string, PageArtifact>;
-    icons?: Record<string, Uint8Array>;
-} = {}): SyncSources {
+function sources(
+    input: {
+        pages?: Record<string, PageArtifact>;
+        icons?: Record<string, Uint8Array>;
+    } = {},
+): SyncSources {
     return {
         page: (ref) => input.pages?.[`${ref.profile}/${ref.id}`] ?? null,
         icon: (name) => input.icons?.[name] ?? null,
@@ -260,7 +259,7 @@ describe("SyncExecutor", () => {
         expect(progress.at(-1)).toMatchObject({ phase: "done", percent: 100, completed: 8 });
     });
 
-    it("refuses a plan whose page artifact is missing before touching the deck", async () => {
+    it("refuses a missing page artifact as an invariant error before progress or deck calls", async () => {
         const plan = planWith({
             profilesToCreate: ["main"],
             pagesToUpload: [{ profile: "main", id: "0" }],
@@ -274,12 +273,10 @@ describe("SyncExecutor", () => {
         expect(lock.busy).toBe(false);
     });
 
-    it("refuses a plan whose icon bytes are missing before touching the deck", async () => {
+    it("refuses missing icon bytes as an invariant error before progress or deck calls", async () => {
         const plan = planWith({ iconsToUpload: [{ name: "pic" }] });
 
-        await expect(executor.execute(plan, sources())).rejects.toThrow(
-            /icon "pic" has no bytes/,
-        );
+        await expect(executor.execute(plan, sources())).rejects.toThrow(/icon "pic" has no bytes/);
         expect(device.calls).toEqual([]);
         expect(lock.busy).toBe(false);
     });

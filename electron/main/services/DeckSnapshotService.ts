@@ -58,8 +58,12 @@ export class SyncPlanStaleError extends Error {
     }
 }
 
-/** Keep the current and immediately previous connected plans for refresh races. */
-const MAX_RETAINED_PLANS = 2;
+/**
+ * Keep several recent connected plan bundles so overlapping refreshes that
+ * complete out of order do not drop the plan the renderer currently shows.
+ * A displayed plan older than this window is refused as stale.
+ */
+const MAX_RETAINED_PLANS = 4;
 
 /**
  * Owns what the app knows about the deck. A connected request reads device
@@ -92,6 +96,11 @@ export class DeckSnapshotService {
      */
     planFor(planId: string): DeckPlanBundle | null {
         return this.plans.get(planId) ?? null;
+    }
+
+    /** Drop a plan bundle after it ran successfully; a replay is stale. */
+    completePlan(planId: string): void {
+        this.plans.delete(planId);
     }
 
     private retainPlan(plan: DiffPlan, sources: SyncSources): string {
@@ -143,10 +152,7 @@ export class DeckSnapshotService {
             if (plan.profileRenameFallback !== null) {
                 log.warn(`[sync] ${plan.profileRenameFallback}`);
             }
-            if (
-                scan.inventory.profiles.length === 0 &&
-                normalized.inventory.profiles.length > 0
-            ) {
+            if (scan.inventory.profiles.length === 0 && normalized.inventory.profiles.length > 0) {
                 log.info(
                     `[sync] the library has no profiles; leaving ${normalized.inventory.profiles.length} ` +
                         "deck profile(s) in place",

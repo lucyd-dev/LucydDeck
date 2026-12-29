@@ -105,6 +105,11 @@ export class SyncExecutor {
         }
     }
 
+    /**
+     * Resolve every planned source before any progress is emitted or the device
+     * is touched. A missing entry is a programmer/invariant error in the plan
+     * bundle, not a device failure, so it throws without an `aborted` event.
+     */
     private resolveSources(
         plan: DiffPlan,
         sources: SyncSources,

@@ -123,5 +123,4 @@ describe("usbStore transfer state", () => {
         expect(result).not.toBeNull();
         expect(usb.syncing).toBe(false);
     });
-
 });

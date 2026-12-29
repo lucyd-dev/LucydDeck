@@ -51,11 +51,11 @@ export interface LibraryIconError {
  */
 export interface LibraryScan {
     inventory: LocalInventory;
-    referencedIcons: string[];
+    readonly referencedIcons: readonly string[];
     /** `handle:command` bodies every local CMD step runs. */
-    pluginCommands: string[];
-    pageErrors: LibraryPageError[];
-    iconErrors: LibraryIconError[];
+    readonly pluginCommands: readonly string[];
+    readonly pageErrors: readonly LibraryPageError[];
+    readonly iconErrors: readonly LibraryIconError[];
 }
 
 export interface DeckSnapshot {
