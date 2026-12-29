@@ -146,7 +146,9 @@ watch(
                     <span>{{ usb.connected ? "Disconnect" : "Connect" }}</span>
                 </Button>
                 <Button
-                    :disabled="!usb.connected || device.loading || firmware.installing"
+                    :disabled="
+                        !usb.connected || device.loading || firmware.installing || usb.syncing
+                    "
                     :loading="device.loading"
                     @click="device.refresh()"
                 >

@@ -1,24 +1,20 @@
 import { computed, ref, shallowRef, watch } from "vue";
 import { defineStore } from "pinia";
+import type { DeckSnapshot } from "@shared/deckSnapshot";
 import type { DeviceInfo, IpcResponse, ReferenceQuery, ReferenceScanResult } from "@shared/ipc";
 import type { DeleteResult } from "@shared/delete";
 import { diffPlanDeletions, diffPlanOperations, planRemovesProfiles } from "@shared/sync";
 import type { DiffPlan } from "@shared/sync";
 import { pageLabel } from "@shared/pages";
-import { deleteClient, iconsClient, storageClient, syncClient, usbClient } from "@/ipc/client";
+import { deckClient, deleteClient, storageClient, usbClient } from "@/ipc/client";
 import { useAppStore } from "@/stores/appStore";
 import { useConfirmStore } from "@/stores/confirmStore";
 import { useFirmwareStore } from "@/stores/firmwareStore";
 import { useIconStore } from "@/stores/iconStore";
 import { useProfileStore } from "@/stores/profileStore";
 import { useUsbStore } from "@/stores/usbStore";
-import { buildInventory, summarizeInventory } from "@/device/inventory";
-import type {
-    DeviceInventory,
-    InventoryRow,
-    LocalInventory,
-    LocalProfileSummary,
-} from "@/device/inventory";
+import { summarizeInventory } from "@/device/inventory";
+import type { InventoryRow } from "@/device/inventory";
 import {
     deleteConfirmation,
     deleteOutcome,
@@ -28,9 +24,11 @@ import {
 import { syncAction as readSyncAction } from "@/device/syncAction";
 
 /**
- * Device view state: the last device info and inventory, the sync review plan,
- * and a stale marker. A disconnect keeps the last inventory and marks it stale
- * (sync and cleanup are disabled) instead of blanking the view.
+ * Device view state: one snapshot holds every piece of deck knowledge (info,
+ * normalized lists, library inventory and the sync plan). Loading, stale and
+ * the in-flight delete are operational state beside it. A disconnect keeps
+ * the last snapshot and marks it stale (sync and cleanup are disabled) instead
+ * of blanking the view.
  */
 export const useDeviceStore = defineStore("device", () => {
     const usb = useUsbStore();
@@ -39,17 +37,17 @@ export const useDeviceStore = defineStore("device", () => {
     const confirm = useConfirmStore();
     const firmware = useFirmwareStore();
 
-    const info = ref<DeviceInfo | null>(null);
-    const inventory = ref<InventoryRow[]>([]);
-    // Last device lists, kept so the library side can be re-read while the
-    // deck is offline (a disconnected delete still changes the local files).
-    const lastDevice = shallowRef<DeviceInventory | null>(null);
-    // Shallow on purpose: the plan is replaced wholesale and goes straight over
-    // IPC, and a deep ref would make it a Proxy that Electron cannot clone.
-    const plan = shallowRef<DiffPlan | null>(null);
+    // Shallow on purpose: the snapshot is replaced wholesale and goes straight
+    // over IPC; a deep ref would turn it into a Proxy Electron cannot clone.
+    const snapshot = shallowRef<DeckSnapshot | null>(null);
     const loading = ref(false);
     const stale = ref(false);
     const deletingKey = ref<string | null>(null);
+
+    const info = computed<DeviceInfo | null>(() => snapshot.value?.info ?? null);
+    const inventory = computed<InventoryRow[]>(() => snapshot.value?.inventory ?? []);
+    const plan = computed<DiffPlan | null>(() => snapshot.value?.plan ?? null);
+    const planError = computed<string | null>(() => snapshot.value?.planError ?? null);
 
     const summary = computed(() => summarizeInventory(inventory.value));
     const operations = computed(() => (plan.value === null ? 0 : diffPlanOperations(plan.value)));
@@ -105,100 +103,26 @@ export const useDeviceStore = defineStore("device", () => {
         },
     );
 
-    async function loadLocalInventory(): Promise<LocalInventory | null> {
-        const profilesResult = await storageClient.listProfiles();
-        if (!profilesResult.ok) {
-            useAppStore().pushToast("error", profilesResult.error);
-            return null;
-        }
-        const iconsResult = await iconsClient.list();
-        if (!iconsResult.ok) {
-            useAppStore().pushToast("error", iconsResult.error);
-            return null;
-        }
-
-        const profiles: LocalProfileSummary[] = [];
-        for (const item of profilesResult.data) {
-            const pagesResult = await storageClient.listPages(item.name);
-            if (!pagesResult.ok) {
-                useAppStore().pushToast("error", pagesResult.error);
-                return null;
-            }
-            profiles.push({
-                name: item.name,
-                pages: pagesResult.data.map((page) => ({ id: page.id, hash: page.hash })),
-            });
-        }
-        return {
-            profiles,
-            icons: iconsResult.data.map((icon) => ({ name: icon.name, hash: icon.hash })),
-        };
-    }
-
-    /** Re-read device info, both inventories and the sync plan. Keeps stale data on failure. */
+    /**
+     * Pull one deck snapshot. The last accepted snapshot stays in place on any
+     * failure, and a disconnect mid-request discards the late result.
+     */
     async function refresh(): Promise<void> {
-        if (!usb.connected) {
-            stale.value = inventory.value.length > 0;
-            const local = await loadLocalInventory();
-            if (local !== null && lastDevice.value !== null) {
-                inventory.value = buildInventory(local, lastDevice.value);
-            }
-            return;
-        }
+        const wasConnected = usb.connected;
         loading.value = true;
         try {
-            const [infoResult, profilesResult, imagesResult, local] = await Promise.all([
-                usbClient.deviceInfo(),
-                usbClient.listProfiles(),
-                usbClient.listImages(),
-                loadLocalInventory(),
-            ]);
-            if (!usb.connected) {
+            const result = await deckClient.snapshot();
+            if (!result.ok) {
+                useAppStore().pushToast("error", result.error);
                 stale.value = inventory.value.length > 0;
                 return;
             }
-            const failure = [infoResult, profilesResult, imagesResult].find((result) => !result.ok);
-            if (failure !== undefined && !failure.ok) {
-                useAppStore().pushToast("error", failure.error);
+            if (wasConnected && !usb.connected) {
                 stale.value = inventory.value.length > 0;
                 return;
             }
-            if (!infoResult.ok || !profilesResult.ok || !imagesResult.ok) {
-                return;
-            }
-            if (local === null) {
-                return;
-            }
-            info.value = infoResult.data;
-
-            const device: DeviceInventory = {
-                profiles: profilesResult.data.map((entry) => ({
-                    name: entry.name,
-                    pages: (entry.pages ?? []).map((page) => ({
-                        id: String(page.id || page.filename.replace(/\.json$/i, "")),
-                        hash: page.hash,
-                    })),
-                })),
-                icons: imagesResult.data.map((image) => ({
-                    filename: image.filename,
-                    hash: image.hash,
-                })),
-            };
-            inventory.value = buildInventory(local, device);
-            lastDevice.value = device;
-
-            // No active-profile request: device info carries no current profile,
-            // so asking for one made every refresh plan a change the deck could
-            // not be compared against, and the header then promised a sync that
-            // never went away. The deck keeps its own active profile.
-            const planResult = await syncClient.reconcile();
-            if (planResult.ok) {
-                plan.value = planResult.data;
-            } else {
-                useAppStore().pushToast("error", planResult.error);
-                plan.value = null;
-            }
-            stale.value = false;
+            snapshot.value = result.data;
+            stale.value = usb.connected ? false : inventory.value.length > 0;
         } finally {
             loading.value = false;
         }
@@ -411,9 +335,11 @@ export const useDeviceStore = defineStore("device", () => {
     }
 
     return {
+        snapshot,
         info,
         inventory,
         plan,
+        planError,
         loading,
         stale,
         deletingKey,
