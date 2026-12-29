@@ -1,10 +1,9 @@
 // ---------------------------------------------------------------------------
-// Firmware error mapping, kept pure and free of Electron/USB dependencies.
+// Firmware error mapping, kept pure and free of Electron, USB and adapter imports.
 // ---------------------------------------------------------------------------
 
 import { FirmwareErrorCodes } from "@shared/firmware";
 import type { FirmwareErrorCode, FirmwareErrorInfo } from "@shared/firmware";
-import { ReleaseSourceError } from "../ReleaseSource";
 
 export class FirmwareFlashError extends Error {
     readonly code: FirmwareErrorCode;
@@ -18,26 +17,51 @@ export class FirmwareFlashError extends Error {
 
 const UDEV_RULE = "99-lucyddeck.rules";
 
+/** Abort failures from fetch and timers, matched without the release adapter. */
+export function isAbortError(error: unknown): boolean {
+    if (typeof error !== "object" || error === null || !("name" in error)) {
+        return false;
+    }
+    const name = String((error as { name: unknown }).name);
+    return name === "AbortError" || name === "TimeoutError";
+}
+
+/** Read a ReleaseSourceError's reason structurally, without importing its adapter. */
+function releaseSourceFailure(error: unknown): string | null {
+    if (typeof error !== "object" || error === null) {
+        return null;
+    }
+    if (!("name" in error) || String((error as { name: unknown }).name) !== "ReleaseSourceError") {
+        return null;
+    }
+    if (!("reason" in error)) {
+        return null;
+    }
+    const reason = (error as { reason: unknown }).reason;
+    return typeof reason === "string" ? reason : null;
+}
+
 /** Turn a release source failure into one sentence and a next step. */
 export function mapReleaseError(error: unknown): FirmwareErrorInfo {
     if (error instanceof FirmwareFlashError) {
         return { code: error.code, message: error.message };
     }
-    if (error instanceof ReleaseSourceError) {
-        if (error.reason === "offline") {
+    const reason = releaseSourceFailure(error);
+    if (reason !== null) {
+        if (reason === "offline") {
             return {
                 code: FirmwareErrorCodes.Download,
                 message:
                     "Could not reach the firmware release server. Check your internet connection, then try again.",
             };
         }
-        if (error.reason === "manifest" || error.reason === "response") {
+        if (reason === "manifest" || reason === "response") {
             return {
                 code: FirmwareErrorCodes.ReleaseUnreadable,
                 message: "The latest firmware release could not be read. Try again later.",
             };
         }
-        if (error.reason === "size" || error.reason === "checksum") {
+        if (reason === "size" || reason === "checksum") {
             return {
                 code: FirmwareErrorCodes.Checksum,
                 message: "The downloaded firmware did not match the published release. Try again.",

@@ -198,6 +198,9 @@ describe("IPC deck ownership guards", () => {
         await expect(
             invoke(channels.firmware.flashLocal, { path: "/tmp/fw.bin" }),
         ).resolves.toEqual({ ok: true, data: state });
+        await expect(
+            invoke(channels.firmware.flashLocal, { kind: "release", path: "/tmp/fw.bin" }),
+        ).resolves.toEqual({ ok: true, data: state });
         await expect(invoke(channels.firmware.retry, undefined)).resolves.toEqual({
             ok: true,
             data: state,
@@ -211,6 +214,7 @@ describe("IPC deck ownership guards", () => {
         expect(checkSpy).toHaveBeenCalledWith({ silent: true });
         expect(startSpy).toHaveBeenNthCalledWith(1, { kind: "release" });
         expect(startSpy).toHaveBeenNthCalledWith(2, { kind: "local", path: "/tmp/fw.bin" });
+        expect(startSpy).toHaveBeenNthCalledWith(3, { kind: "local", path: "/tmp/fw.bin" });
         expect(retrySpy).toHaveBeenCalledTimes(1);
         expect(cancelSpy).toHaveBeenCalledTimes(1);
     });

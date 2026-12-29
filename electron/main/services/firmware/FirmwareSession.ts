@@ -12,7 +12,6 @@ import { FirmwareErrorCodes, idleFirmwareState, isFirmwareActive } from "@shared
 import type {
     FirmwareCheckRequest,
     FirmwareErrorCode,
-    FirmwareImageInfo,
     FirmwareState,
     FlashPhase,
     FlashProgressPayload,
@@ -32,22 +31,19 @@ import { createDeckInfoReader } from "./DeckInfoReader";
 import type { DeckInfoReader } from "./DeckInfoReader";
 import { FirmwareFlashError, mapReleaseError } from "./errors";
 import { FlashSession } from "./FlashSession";
-import type { FlashRetryOutcome, FlashRunOutcome } from "./FlashSession";
+import type { FlashRunOutcome } from "./FlashSession";
 import { ImageStage } from "./ImageStage";
 import { ReleaseStage } from "./ReleaseStage";
 import type { UpdateOutcome } from "./ReleaseStage";
 import { ReturnStage } from "./ReturnStage";
 import type {
     CancelScope,
-    DeckInfo,
     FirmwareDeviceClient,
     FirmwareTransferClient,
     FirmwareUsbClient,
     FlashObserver,
     LoadedImage,
 } from "./types";
-
-export type { FirmwareDeviceClient, FirmwareTransferClient, FirmwareUsbClient } from "./types";
 
 export type FirmwareStartRequest =
     { kind: "release" } | { kind: "local"; path?: string; confirmed?: boolean };
@@ -336,6 +332,7 @@ export class FirmwareSessionController implements FirmwareSession {
         const downloading = this.current.phase === "downloading";
         if (checking || downloading) {
             this.operation?.abort?.abort();
+            this.operation?.cancel.cancel();
             this.current = {
                 ...this.current,
                 ...(downloading ? { phase: "idle" as const } : {}),
@@ -718,6 +715,3 @@ export class FirmwareSessionController implements FirmwareSession {
         return cloneState(this.current);
     }
 }
-
-export { FirmwareFlashError } from "./errors";
-export type { FirmwareImageInfo, DeckInfo, FlashRetryOutcome };

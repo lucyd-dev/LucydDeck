@@ -11,7 +11,7 @@ import type { DeckUsbFingerprint, SerialPortInfoLike } from "../flash/PortFinger
 import { ReleaseSourceError } from "../ReleaseSource";
 import type { FirmwareReleaseSource, LatestRelease } from "../ReleaseSource";
 import { FirmwareSessionController } from "./FirmwareSession";
-import type { FirmwareDeviceClient, FirmwareUsbClient } from "./types";
+import type { FirmwareDeviceClient, FirmwareTransferClient, FirmwareUsbClient } from "./types";
 import type { FirmwareStatusChange } from "@shared/firmwarePresentation";
 
 vi.mock("electron-log/main", () => ({
@@ -197,19 +197,6 @@ class FakeFlasher implements FirmwareFlasher {
     }
 }
 
-class FakeTransfer {
-    calls = 0;
-    fail: Error | null = null;
-    constructor(private readonly order: string[] = []) {}
-    async cancelOpen(): Promise<void> {
-        this.calls++;
-        this.order.push("cancel-transfer");
-        if (this.fail !== null) {
-            throw this.fail;
-        }
-    }
-}
-
 class FakeLocator {
     port: SerialPortInfoLike | null = PORT;
     findPort: SerialPortInfoLike | null = { ...PORT, usbPath: "1-2" };
@@ -371,6 +358,7 @@ function make(
         order?: string[];
         platform?: NodeJS.Platform;
         readFile?: (file: string) => Uint8Array;
+        transfer?: FirmwareTransferClient;
     } = {},
 ) {
     const order = overrides.order ?? [];
@@ -380,7 +368,6 @@ function make(
     const locator = new FakeLocator(order);
     const releaseSource = new FakeReleaseSource();
     const lock = new DeviceLock();
-    const transfer = new FakeTransfer(order);
     const states: FirmwareState[] = [];
     const progress: FlashProgressPayload[] = [];
     const transitions: FirmwareStatusChange[] = [];
@@ -404,7 +391,7 @@ function make(
         readFile: overrides.readFile ?? (() => new Uint8Array(fileSize)),
         platform: overrides.platform,
         lock,
-        transfer,
+        ...(overrides.transfer === undefined ? {} : { transfer: overrides.transfer }),
         sleep: async (ms) => {
             clock += ms;
         },
@@ -422,7 +409,6 @@ function make(
         locator,
         releaseSource,
         lock,
-        transfer,
         states,
         progress,
         transitions,
@@ -777,6 +763,56 @@ describe("FirmwareSession release update", () => {
         expect(releaseSource.removed).toEqual([]);
     });
 
+    it("stops before handoff when cancelled while fingerprinting after the download", async () => {
+        const { service, device, usb, flasher, locator, releaseSource, last } = make();
+        device.version = "0.3.0";
+        await service.check();
+        let releaseFingerprint: (() => void) | null = null;
+        locator.fingerprintFor = () =>
+            new Promise((resolve) => {
+                releaseFingerprint = () => resolve(locator.fingerprint);
+            });
+
+        const running = service.start({ kind: "release" });
+        await vi.waitFor(() => expect(last().phase).toBe("downloading"));
+        await vi.waitFor(() => expect(releaseFingerprint).not.toBeNull());
+        const cancelled = await service.cancel();
+        expect(cancelled.phase).toBe("idle");
+        releaseFingerprint!();
+        const state = await running;
+
+        expect(usb.calls).toHaveLength(0);
+        expect(flasher.calls).toHaveLength(0);
+        expect(state).toMatchObject({ phase: "idle", error: null });
+        expect(releaseSource.removed).toEqual([STAGED]);
+    });
+
+    it("stops before handoff when cancelled while cancelling an open transfer", async () => {
+        let releaseTransfer: (() => void) | null = null;
+        const { service, device, usb, flasher, last } = make({
+            transfer: {
+                cancelOpen: () =>
+                    new Promise<void>((resolve) => {
+                        releaseTransfer = resolve;
+                    }),
+            },
+        });
+        device.version = "0.3.0";
+        await service.check();
+
+        const running = service.start({ kind: "release" });
+        await vi.waitFor(() => expect(last().phase).toBe("downloading"));
+        await vi.waitFor(() => expect(releaseTransfer).not.toBeNull());
+        const cancelled = await service.cancel();
+        expect(cancelled.phase).toBe("idle");
+        releaseTransfer!();
+        const state = await running;
+
+        expect(usb.calls).toHaveLength(0);
+        expect(flasher.calls).toHaveLength(0);
+        expect(state).toMatchObject({ phase: "idle", error: null });
+    });
+
     it("reports a deck that comes back on the wrong version", async () => {
         const { service, device, releaseSource } = make();
         device.version = "0.3.0";
@@ -1062,6 +1098,86 @@ describe("FirmwareSession local image flow", () => {
         expect(state.error?.message).toContain("Unplug the deck, plug it back in, then Retry");
         await changed.service.retry();
         expect(changed.flasher.calls).toHaveLength(1);
+    });
+});
+
+describe("FirmwareSession ownership and active operation", () => {
+    it("keeps one active operation and refuses a second start, check, retry or selection", async () => {
+        const { service, flasher, releaseSource, states } = make();
+        flasher.defer = true;
+        const running = service.start({ kind: "local", path: FILE, confirmed: true });
+        await vi.waitFor(() => expect(states.at(-1)?.phase).toBe("writing"));
+
+        const secondRelease = await service.start({ kind: "release" });
+        const secondCheck = await service.check();
+        const repeatedRetry = await service.retry();
+
+        expect(secondRelease.phase).toBe("writing");
+        expect(secondCheck.phase).toBe("writing");
+        expect(repeatedRetry.phase).toBe("writing");
+        expect(releaseSource.latestCalls).toBe(0);
+        expect(releaseSource.downloadCalls).toBe(0);
+        expect(flasher.calls).toHaveLength(1);
+        await expect(service.start({ kind: "local" })).rejects.toMatchObject({
+            code: FirmwareErrorCodes.Busy,
+        });
+        await expect(
+            service.start({ kind: "local", path: FILE, confirmed: true }),
+        ).rejects.toMatchObject({ code: FirmwareErrorCodes.Busy });
+
+        flasher.finish();
+        await expect(running).resolves.toMatchObject({ phase: "done" });
+    });
+
+    it("releases the deck lock after local flash success, failure and handoff cancel", async () => {
+        const succeeded = make();
+        const done = await succeeded.service.start({
+            kind: "local",
+            path: FILE,
+            confirmed: true,
+        });
+        expect(done?.phase).toBe("done");
+        expect(succeeded.lock.busy).toBe(false);
+
+        const failed = make();
+        failed.flasher.failOnce = new Error("Resource busy");
+        const error = await failed.service.start({ kind: "local", path: FILE, confirmed: true });
+        expect(error).toMatchObject({ phase: "error" });
+        expect(failed.lock.busy).toBe(false);
+
+        const cancelled = make();
+        cancelled.usb.deferCommand = true;
+        const running = cancelled.service.start({ kind: "local", path: FILE, confirmed: true });
+        await vi.waitFor(() => expect(cancelled.usb.calls).toHaveLength(1));
+        await cancelled.service.cancel();
+        cancelled.usb.finishHandoff();
+        await expect(running).resolves.toMatchObject({
+            phase: "error",
+            error: { code: FirmwareErrorCodes.Cancelled },
+        });
+        expect(cancelled.lock.busy).toBe(false);
+    });
+
+    it("marks NoReturn non-retryable and makes Retry a no-op", async () => {
+        const { service, usb, flasher, states } = make();
+        usb.connectSucceeds = false;
+
+        const state = await service.start({ kind: "local", path: FILE, confirmed: true });
+
+        expect(state).toMatchObject({
+            phase: "error",
+            error: { code: FirmwareErrorCodes.NoReturn },
+        });
+        expect(state?.error?.retryable).toBeUndefined();
+        const before = states.length;
+        const retried = await service.retry();
+        expect(retried).toMatchObject({
+            phase: "error",
+            error: { code: FirmwareErrorCodes.NoReturn },
+        });
+        expect(retried.error?.retryable).toBeUndefined();
+        expect(flasher.calls).toHaveLength(1);
+        expect(states).toHaveLength(before);
     });
 });
 

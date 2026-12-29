@@ -43,18 +43,23 @@ describe("firmware session wiring guards", () => {
         expect(guard).not.toContain("phase");
     });
 
-    it("keeps stage modules free of Electron and electron-log imports", () => {
+    it("keeps stage modules free of Electron, electron-log and release-adapter runtime imports", () => {
         for (const file of [
             "ImageStage.ts",
             "ReleaseStage.ts",
             "FlashSession.ts",
             "ReturnStage.ts",
             "DeckInfoReader.ts",
+            "errors.ts",
+            "CancelScope.ts",
+            "types.ts",
             "logger.ts",
         ]) {
             const source = read(`electron/main/services/firmware/${file}`);
             expect(source, file).not.toContain("electron-log");
-            expect(source, file).not.toContain('from "electron"');
+            expect(source, file).not.toMatch(
+                /^\s*import\s+(?!type\s)[^;]*from\s+["'](?:electron|electron-log\/main|\.\.\/ReleaseSource)["']/m,
+            );
         }
     });
 
@@ -66,8 +71,8 @@ describe("firmware session wiring guards", () => {
         expect(register).toContain("data: await firmware.state()");
         expect(register).toContain("data: await firmware.check(request ?? {})");
         expect(register).toContain('data: await firmware.start({ kind: "release" })');
-        expect(register).toContain(
-            'data: await firmware.start({ kind: "local", ...(request ?? {}) })',
+        expect(register).toMatch(
+            /firmware\.start\(\{\s*\.\.\.\(request \?\? \{\}\),\s*kind: "local"\s*\}\)/,
         );
         expect(register).toContain("data: await firmware.retry()");
         expect(register).toContain("data: await firmware.cancel()");

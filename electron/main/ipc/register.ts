@@ -487,7 +487,7 @@ export function registerIpcHandlers(services: IpcServices): void {
     }));
     register(channels.firmware.flashLocal, async (request) => ({
         ok: true,
-        data: await firmware.start({ kind: "local", ...(request ?? {}) }),
+        data: await firmware.start({ ...(request ?? {}), kind: "local" }),
     }));
     register(channels.firmware.retry, async () => ({
         ok: true,

@@ -12,10 +12,9 @@ import type {
     FirmwareManifest,
     ReleaseEligibilityStatus,
 } from "@shared/firmwareRelease";
-import { isAbortError } from "../ReleaseSource";
 import type { FirmwareReleaseSource } from "../ReleaseSource";
 import { deckInfoOf } from "./DeckInfoReader";
-import { mapReleaseError } from "./errors";
+import { isAbortError, mapReleaseError } from "./errors";
 import { silentFirmwareLogger } from "./logger";
 import type { FirmwareLogger } from "./logger";
 import type { ImageStage } from "./ImageStage";
