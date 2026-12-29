@@ -68,12 +68,39 @@ function onBackdrop(): void {
     }
 }
 
+/** Prefer a field in the body, then a safe footer action (Cancel), never Close. */
+function initialFocusTarget(): HTMLElement | null {
+    if (panel.value === null) {
+        return null;
+    }
+    const explicit = panel.value.querySelector<HTMLElement>("[data-autofocus], [autofocus]");
+    if (explicit !== null) {
+        return explicit;
+    }
+    const field = panel.value.querySelector<HTMLElement>(
+        '.ui-dialog__body input:not([disabled]):not([type="hidden"]), ' +
+            ".ui-dialog__body select:not([disabled]), " +
+            ".ui-dialog__body textarea:not([disabled]), " +
+            '.ui-dialog__body [contenteditable="true"]',
+    );
+    if (field !== null) {
+        return field;
+    }
+    const footerAction = panel.value.querySelector<HTMLElement>(
+        ".ui-dialog__footer button:not([disabled]), .ui-dialog__footer a[href]",
+    );
+    if (footerAction !== null) {
+        return footerAction;
+    }
+    const items = focusables().filter((item) => !item.classList.contains("ui-dialog__close"));
+    return items[0] ?? panel.value;
+}
+
 onMounted(() => {
     previouslyFocused = document.activeElement as HTMLElement | null;
     document.body.classList.add("ui-dialog-open");
     void nextTick(() => {
-        const items = focusables();
-        (items[0] ?? panel.value)?.focus();
+        initialFocusTarget()?.focus();
     });
 });
 

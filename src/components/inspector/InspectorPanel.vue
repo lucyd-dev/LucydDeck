@@ -403,11 +403,13 @@ function onDragEnd(): void {
                             @select="selectBulkIcon"
                             @browse="galleryOpen = true"
                         >
-                            <template #trigger="{ toggle, open }">
+                            <template #trigger="{ toggle, open, menuId }">
                                 <button
                                     class="appearance-control"
                                     type="button"
                                     :aria-expanded="open"
+                                    aria-haspopup="menu"
+                                    :aria-controls="menuId"
                                     title="Choose an icon for all selected keys"
                                     @click="toggle"
                                 >
@@ -435,12 +437,14 @@ function onDragEnd(): void {
                     @select="selectIcon"
                     @browse="galleryOpen = true"
                 >
-                    <template #trigger="{ toggle, open }">
+                    <template #trigger="{ toggle, open, menuId }">
                         <button
                             class="key-head__preview"
                             :style="{ '--key-bg': backgroundColor }"
                             type="button"
                             :aria-expanded="open"
+                            aria-haspopup="menu"
+                            :aria-controls="menuId"
                             title="Change icon"
                             @click="toggle"
                         >
@@ -519,11 +523,13 @@ function onDragEnd(): void {
                             @select="selectIcon"
                             @browse="galleryOpen = true"
                         >
-                            <template #trigger="{ toggle, open }">
+                            <template #trigger="{ toggle, open, menuId }">
                                 <button
                                     class="appearance-control"
                                     type="button"
                                     :aria-expanded="open"
+                                    aria-haspopup="menu"
+                                    :aria-controls="menuId"
                                     title="Choose icon"
                                     @click="toggle"
                                 >

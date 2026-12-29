@@ -11,8 +11,9 @@ const props = withDefaults(
         selected: boolean;
         removable?: boolean;
         removeDisabledReason?: string;
+        menuItem?: boolean;
     }>(),
-    { removable: false, removeDisabledReason: undefined },
+    { removable: false, removeDisabledReason: undefined, menuItem: false },
 );
 
 const emit = defineEmits<{
@@ -86,7 +87,10 @@ onBeforeUnmount(() => {
             type="button"
             draggable="true"
             :title="`${props.name} — drag onto a key`"
-            :aria-pressed="props.selected"
+            :role="props.menuItem ? 'menuitem' : undefined"
+            :tabindex="props.menuItem ? -1 : undefined"
+            :aria-pressed="props.menuItem ? undefined : props.selected"
+            :aria-current="props.menuItem && props.selected ? 'true' : undefined"
             @click="emit('select', props.name)"
             @dragstart="onDragStart"
             @dragend="onDragEnd"

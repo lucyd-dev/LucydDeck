@@ -22,18 +22,19 @@ const recent = computed(() => {
 
 <template>
     <Menu wide align="end" aria-label="Choose icon">
-        <template #trigger="{ toggle, open }">
-            <slot name="trigger" :toggle="toggle" :open="open" />
+        <template #trigger="{ toggle, open, menuId }">
+            <slot name="trigger" v-bind="{ toggle, open, menuId }" />
         </template>
         <template #default="{ close }">
-            <div class="icon-popover">
+            <div class="icon-popover" @dragend="close()">
                 <div class="icon-popover__head">
                     <span>Icons</span>
                     <button
                         class="icon-popover__browse"
                         type="button"
+                        role="menuitem"
                         @click="
-                            close();
+                            close(false);
                             emit('browse');
                         "
                     >
@@ -45,8 +46,9 @@ const recent = computed(() => {
                         class="icon-tile icon-tile--none"
                         :class="{ 'icon-tile--selected': props.selected === '' }"
                         type="button"
+                        role="menuitem"
                         title="No image"
-                        :aria-pressed="props.selected === ''"
+                        :aria-current="props.selected === '' ? 'true' : undefined"
                         @click="
                             emit('select', '');
                             close();
@@ -59,6 +61,7 @@ const recent = computed(() => {
                         :key="name"
                         :name="name"
                         :selected="props.selected === name"
+                        menu-item
                         @select="
                             emit('select', $event);
                             close();

@@ -120,4 +120,55 @@ describe("IconQuickMenu icon drag", () => {
         wrapper = null;
         expect(document.body.classList.contains("icon-drag-active")).toBe(false);
     });
+
+    it("uses menu semantics, roving focus and returns focus to the trigger on Escape", async () => {
+        wrapper = mount(Host, { attachTo: document.body });
+        const trigger = wrapper.find(".open-trigger");
+        await trigger.trigger("click");
+        await flushPromises();
+
+        const panel = document.body.querySelector<HTMLElement>(".ui-menu__panel");
+        expect(panel).not.toBeNull();
+        const items = Array.from(panel!.querySelectorAll<HTMLElement>('[role="menuitem"]'));
+        expect(items).toHaveLength(3);
+        expect(document.activeElement).toBe(items[0]);
+
+        const press = (key: string) => {
+            (document.activeElement as HTMLElement).dispatchEvent(
+                new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+            );
+        };
+        press("ArrowDown");
+        expect(document.activeElement).toBe(items[1]);
+        press("ArrowDown");
+        expect(document.activeElement).toBe(items[2]);
+        press("ArrowDown");
+        expect(document.activeElement).toBe(items[0]);
+        press("ArrowUp");
+        expect(document.activeElement).toBe(items[2]);
+        press("End");
+        expect(document.activeElement).toBe(items[2]);
+        press("Home");
+        expect(document.activeElement).toBe(items[0]);
+
+        press("Escape");
+        await flushPromises();
+        expect(document.body.querySelector(".ui-menu__panel")).toBeNull();
+        expect(document.activeElement).toBe(trigger.element);
+    });
+
+    it("closes the menu after a drag ends so it does not stay open after a drop", async () => {
+        wrapper = mount(Host, { attachTo: document.body });
+        const trigger = wrapper.find(".open-trigger");
+        await trigger.trigger("click");
+        await flushPromises();
+        const tile = document.body.querySelector<HTMLButtonElement>(".icon-tile__select");
+        const transfer = dataTransfer();
+        tile!.dispatchEvent(dragEvent("dragstart", transfer));
+        tile!.dispatchEvent(dragEvent("dragend", transfer));
+        await flushPromises();
+
+        expect(document.body.querySelector(".ui-menu__panel")).toBeNull();
+        expect(document.activeElement).toBe(trigger.element);
+    });
 });
