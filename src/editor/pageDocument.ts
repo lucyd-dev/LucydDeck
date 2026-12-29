@@ -514,17 +514,7 @@ export class PageDocument {
         }
         const previousKey = this.activeKey();
         const reload = options.fromDisk === true;
-        if (reload) {
-            // Reloading from disk deliberately discards the open working copy:
-            // stop its timers and make any in-flight write stale.
-            this.clearAutosaveTimer();
-            this.documentGeneration++;
-            this.saveAgain = false;
-        }
-
-        if (reload) {
-            this.deferredPages.delete(key);
-        } else {
+        if (!reload) {
             const deferred = this.deferredPages.get(key);
             if (deferred !== undefined) {
                 if (seq !== this.loadSeq) {
@@ -552,19 +542,32 @@ export class PageDocument {
             }
         }
 
+        const fail = (error: string | null, stale = false): PageDocumentLoadResult => {
+            if (reload) {
+                this.restoreReloadFailure(previousKey);
+            }
+            return stale ? { ok: false, error, stale: true } : { ok: false, error };
+        };
+
         const result = await this.storage.loadPage(profile, id).catch(() => null);
         if (seq !== this.loadSeq) {
-            return { ok: false, error: null, stale: true };
+            return fail(null, true);
         }
         if (result === null) {
-            return { ok: false, error: "Could not load the page." };
+            return fail("Could not load the page.");
         }
         if (!result.ok) {
-            return { ok: false, error: result.error };
+            return fail(result.error);
         }
         const cloned = cloneAndValidatePage(result.data);
         if (!cloned.ok) {
-            return { ok: false, error: cloned.error };
+            return fail(cloned.error);
+        }
+        // Reloading from disk deliberately discards the open working copy only
+        // once a valid replacement is in hand: stop its timer, drop any queued
+        // reload and make an in-flight write stale.
+        if (reload) {
+            this.deferredPages.delete(key);
         }
         this.clearAutosaveTimer();
         this.documentGeneration++;
@@ -665,7 +668,11 @@ export class PageDocument {
     /** A profile that is present on disk again may be written to. */
     allowProfiles(profiles: readonly string[]): void {
         for (const name of profiles) {
-            this.retiredProfiles.delete(name);
+            // Only a profile that was fully retired is re-allowed; an ordinary
+            // refresh must not revive individually retired pages.
+            if (!this.retiredProfiles.delete(name)) {
+                continue;
+            }
             const prefix = `${name}/`;
             for (const key of [...this.retiredPages]) {
                 if (key.startsWith(prefix)) {
@@ -790,6 +797,43 @@ export class PageDocument {
         }
     }
 
+    /** A stale write must not leave the indicator stuck on "saving". */
+    private settleStaleSave(): void {
+        if (this.saveStateValue !== "saving") {
+            return;
+        }
+        this.saveStateValue =
+            this.invalidStepCount > 0 ? "blocked" : this.dirty ? "dirty" : "saved";
+        this.emitChange();
+    }
+
+    /** A failed disk reload leaves the open working copy and its save loop intact. */
+    private restoreReloadFailure(previousKey: string | null): void {
+        if (previousKey === null || this.activeKey() !== previousKey) {
+            return;
+        }
+        if (this.invalidStepCount > 0) {
+            this.saveStateValue = "blocked";
+            this.emitChange();
+            return;
+        }
+        if (this.dirty) {
+            if (this.activeSave !== null) {
+                // The in-flight write still runs; let it finish and handle any
+                // newer revision instead of forcing a redundant retry.
+                this.saveStateValue = "dirty";
+                this.emitChange();
+            } else {
+                this.scheduleAutosave();
+            }
+            return;
+        }
+        if (this.saveStateValue !== "saved") {
+            this.saveStateValue = "saved";
+            this.emitChange();
+        }
+    }
+
     private scheduleAutosave(): void {
         this.clearAutosaveTimer();
         if (this.pageId === null) {
@@ -836,6 +880,7 @@ export class PageDocument {
             !this.isActive(profile, id) ||
             this.isRetired(profile, id);
         if (stale()) {
+            this.settleStaleSave();
             return false;
         }
         if (result === null || !result.ok) {
@@ -862,6 +907,7 @@ export class PageDocument {
 
         const pagesResult = await this.storage.listPages(profile).catch(() => null);
         if (stale()) {
+            this.settleStaleSave();
             return false;
         }
         if (pagesResult?.ok) {

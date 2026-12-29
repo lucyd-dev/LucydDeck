@@ -785,6 +785,99 @@ describe("PageDocument races, retirement and injected time", () => {
         expect(storage.savePage).not.toHaveBeenCalled();
     });
 
+    it("keeps a dirty page and its timer when reloadExternal fails", async () => {
+        vi.useFakeTimers();
+        const storage = fakeStorage({
+            "main/0": pageOf({ "0": { label: "A", click: [] } }),
+        });
+        const { doc } = makeDocument(storage);
+        doc.syncLibraryPages("main", [{ id: "0", mtimeMs: storage.mtimes.get("main/0") }]);
+        await open(doc, "main", "0");
+
+        storage.pages.set("main/0", pageOf({ "0": { label: "Outside", click: [] } }));
+        storage.mtimes.set("main/0", (storage.mtimes.get("main/0") ?? 0) + 5000);
+        await doc.checkExternalChange();
+        doc.setKeyLabel("0", "Local");
+        expect(doc.projection().saveState).toBe("dirty");
+
+        storage.loadPage.mockResolvedValueOnce({ ok: false, error: "disk error" });
+        const reloaded = await doc.reloadExternal();
+        expect(reloaded.ok).toBe(false);
+        expect(doc.activePageId).toBe("0");
+        expect(doc.projection().page.buttons["0"]?.label).toBe("Local");
+        expect(doc.dirty).toBe(true);
+        expect(doc.projection().saveState).toBe("dirty");
+
+        await vi.advanceTimersByTimeAsync(AUTOSAVE_DELAY_MS);
+        expect(storage.savePage).toHaveBeenCalledTimes(1);
+        expect(doc.projection().saveState).toBe("saved");
+        expect(doc.dirty).toBe(false);
+    });
+
+    it("keeps a dirty page and its timer when an external file is structurally invalid", async () => {
+        vi.useFakeTimers();
+        const storage = fakeStorage({
+            "main/0": pageOf({ "0": { label: "A", click: [] } }),
+        });
+        const { doc } = makeDocument(storage);
+        doc.syncLibraryPages("main", [{ id: "0", mtimeMs: storage.mtimes.get("main/0") }]);
+        await open(doc, "main", "0");
+
+        storage.pages.set("main/0", pageOf({ "0": { label: "Outside", click: [] } }));
+        storage.mtimes.set("main/0", (storage.mtimes.get("main/0") ?? 0) + 5000);
+        await doc.checkExternalChange();
+        doc.setKeyLabel("0", "Local");
+
+        storage.loadPage.mockResolvedValueOnce({ ok: true, data: { buttons: [] } });
+        const reloaded = await doc.reloadExternal();
+        expect(reloaded.ok).toBe(false);
+        expect(doc.projection().page.buttons["0"]?.label).toBe("Local");
+        expect(doc.dirty).toBe(true);
+        expect(doc.projection().saveState).toBe("dirty");
+
+        await vi.advanceTimersByTimeAsync(AUTOSAVE_DELAY_MS);
+        expect(storage.savePage).toHaveBeenCalledTimes(1);
+        expect(doc.dirty).toBe(false);
+    });
+
+    it("settles an in-flight save and retries after a failed reloadExternal", async () => {
+        vi.useFakeTimers();
+        const storage = fakeStorage({
+            "main/0": pageOf({ "0": { label: "A", click: [] } }),
+        });
+        const { doc } = makeDocument(storage);
+        doc.syncLibraryPages("main", [{ id: "0", mtimeMs: storage.mtimes.get("main/0") }]);
+        await open(doc, "main", "0");
+
+        storage.pages.set("main/0", pageOf({ "0": { label: "Outside", click: [] } }));
+        storage.mtimes.set("main/0", (storage.mtimes.get("main/0") ?? 0) + 5000);
+        await doc.checkExternalChange();
+
+        let finishSave!: (value: { ok: true; data: undefined }) => void;
+        storage.savePage.mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    finishSave = resolve;
+                }),
+        );
+        doc.setKeyLabel("0", "Local");
+        await vi.advanceTimersByTimeAsync(AUTOSAVE_DELAY_MS);
+        expect(doc.projection().saveState).toBe("saving");
+
+        storage.loadPage.mockResolvedValueOnce({ ok: false, error: "disk error" });
+        const reloaded = await doc.reloadExternal();
+        expect(reloaded.ok).toBe(false);
+        expect(doc.projection().page.buttons["0"]?.label).toBe("Local");
+        expect(doc.dirty).toBe(true);
+        expect(doc.projection().saveState).toBe("dirty");
+
+        finishSave({ ok: true, data: undefined });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(doc.projection().saveState).toBe("saved");
+        expect(doc.dirty).toBe(false);
+        expect(storage.savePage).toHaveBeenCalledTimes(1);
+    });
+
     it("ignores in-flight and queued writes after the active page or profile is retired", async () => {
         vi.useFakeTimers();
         const storage = fakeStorage({
@@ -827,6 +920,8 @@ describe("PageDocument races, retirement and injected time", () => {
         const { doc } = makeDocument(storage);
         await open(doc, "main", "0");
         doc.retirePage("main", "2");
+        expect((await doc.loadPage("main", "2")).ok).toBe(false);
+        doc.allowProfiles(["main"]);
         expect((await doc.loadPage("main", "2")).ok).toBe(false);
         doc.retireProfile("main");
         doc.allowProfiles(["main"]);
