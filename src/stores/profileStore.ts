@@ -3,15 +3,25 @@ import { defineStore } from "pinia";
 import { storageClient } from "@/ipc/client";
 import { useAppStore } from "@/stores/appStore";
 import { PageDocumentHistory, clonePageConfig } from "@/editor/pageDocument";
+import {
+    assignIconToKey,
+    copyKeys,
+    duplicateKeys,
+    isKeyOccupied,
+    moveKey as moveKeyOperation,
+    pasteKeys,
+} from "@/editor/pageOperations";
+import type { KeyClipboard } from "@/editor/pageOperations";
+import type { SaveState } from "@/editor/saveStatus";
 import { validateActionString } from "@shared/actions";
 import { emptyButtonConfig, emptyPageConfig, isValidBoardIndex } from "@shared/schema";
 import { iconBaseName } from "@shared/icons";
 import type { ButtonConfig, PageConfig, PageMeta, ProfileMeta } from "@shared/types";
 
+export type { SaveState };
+
 /** Delay between the last edit and the autosave write. */
 export const AUTOSAVE_DELAY_MS = 400;
-
-export type SaveState = "saved" | "dirty" | "saving" | "blocked" | "error";
 
 export interface ExternalChange {
     pageId: string;
@@ -53,6 +63,11 @@ export const useProfileStore = defineStore("profile", () => {
     const dirty = ref(false);
     const saveState = ref<SaveState>("saved");
     const externalChange = ref<ExternalChange | null>(null);
+    const clipboard = ref<KeyClipboard | null>(null);
+    /** True until the first profile/page resolution finishes. */
+    const initializing = ref(true);
+    /** Persistent load error for the first-run / library panel. */
+    const loadError = ref<string | null>(null);
 
     const history = new PageDocumentHistory();
     const historyVersion = ref(0);
@@ -80,6 +95,16 @@ export const useProfileStore = defineStore("profile", () => {
     const defaultProfile = computed(
         () => profiles.value.find((item) => item.isDefault)?.name ?? null,
     );
+    const canCopy = computed(() =>
+        selectedKeys.value.some((key) => isKeyOccupied(currentPage.value, key)),
+    );
+    const canPaste = computed(
+        () =>
+            currentPageId.value !== null &&
+            clipboard.value !== null &&
+            clipboard.value.cells.length > 0,
+    );
+    const canDuplicate = canCopy;
 
     const invalidStepCount = computed(() => {
         let count = 0;
@@ -166,7 +191,9 @@ export const useProfileStore = defineStore("profile", () => {
         if (!result.ok) {
             saveState.value = "error";
             dirty.value = true;
-            useAppStore().pushToast("error", result.error);
+            useAppStore().pushToast("error", result.error, {
+                action: { label: "Try again", run: () => void saveNow() },
+            });
             return false;
         }
 
@@ -270,9 +297,10 @@ export const useProfileStore = defineStore("profile", () => {
     async function refreshProfiles(): Promise<void> {
         const result = await storageClient.listProfiles();
         if (!result.ok) {
-            useAppStore().pushToast("error", result.error);
+            loadError.value = result.error;
             return;
         }
+        loadError.value = null;
         profiles.value = result.data;
         // A profile that is back on disk is writable again (import, recreate).
         for (const item of result.data) {
@@ -410,12 +438,17 @@ export const useProfileStore = defineStore("profile", () => {
      * "Default".
      */
     async function initProfiles(): Promise<void> {
-        await refreshProfiles();
-        if (profiles.value.length === 0) {
-            return;
+        initializing.value = true;
+        try {
+            await refreshProfiles();
+            if (profiles.value.length === 0) {
+                return;
+            }
+            const target = defaultProfile.value ?? profiles.value[0].name;
+            await selectProfile(target);
+        } finally {
+            initializing.value = false;
         }
-        const target = defaultProfile.value ?? profiles.value[0].name;
-        await selectProfile(target);
     }
 
     async function selectPage(id: string): Promise<void> {
@@ -510,6 +543,16 @@ export const useProfileStore = defineStore("profile", () => {
 
     function isKeySelected(index: string): boolean {
         return selectedKeys.value.includes(index);
+    }
+
+    /** Add a key to the selection without toggling an already selected key. */
+    function addKeyToSelection(index: string): void {
+        if (!isValidBoardIndex(index)) {
+            return;
+        }
+        if (!selectedKeys.value.includes(index)) {
+            selectedKeys.value = [...selectedKeys.value, index];
+        }
     }
 
     function ensureButton(index: string): ButtonConfig {
@@ -752,6 +795,105 @@ export const useProfileStore = defineStore("profile", () => {
         touch();
     }
 
+    /** Copy the occupied keys of the selection into the app clipboard. */
+    function copySelectedKeys(): boolean {
+        const copy = copyKeys(currentPage.value, selectedKeys.value);
+        if (copy === null) {
+            return false;
+        }
+        clipboard.value = copy;
+        return true;
+    }
+
+    /**
+     * Paste the clipboard at the first selected key (or the first free key
+     * when nothing is selected). The whole paste is one undo step.
+     */
+    function pasteClipboard(): boolean {
+        if (currentPageId.value === null || clipboard.value === null) {
+            return false;
+        }
+        const selected = [...selectedKeys.value].sort((a, b) => Number(a) - Number(b));
+        let anchor = selected[0];
+        if (anchor === undefined) {
+            for (let index = 0; index < 15; index++) {
+                if (!isKeyOccupied(currentPage.value, String(index))) {
+                    anchor = String(index);
+                    break;
+                }
+            }
+        }
+        if (anchor === undefined) {
+            return false;
+        }
+        const next = pasteKeys(currentPage.value, clipboard.value, anchor);
+        if (next === null) {
+            return false;
+        }
+        recordHistory();
+        currentPage.value = next;
+        touch();
+        return true;
+    }
+
+    /** Duplicate the selected keys into the next free keys, selecting the copies. */
+    function duplicateSelectedKeys(): boolean {
+        if (currentPageId.value === null || selectedKeys.value.length === 0) {
+            return false;
+        }
+        const result = duplicateKeys(currentPage.value, selectedKeys.value);
+        if (result === null) {
+            if (canCopy.value) {
+                useAppStore().pushToast("warning", "All keys on this page are in use.");
+            }
+            return false;
+        }
+        recordHistory();
+        currentPage.value = result.page;
+        selectedKeys.value = result.placed;
+        touch();
+        return true;
+    }
+
+    /**
+     * Move a key onto a free key, or swap it with an occupied one when the
+     * user confirmed the swap. A refused overwrite changes nothing.
+     */
+    function moveKey(from: string, to: string, swap = false): boolean {
+        if (currentPageId.value === null) {
+            return false;
+        }
+        const next = moveKeyOperation(currentPage.value, from, to, { swap });
+        if (next === null) {
+            return false;
+        }
+        recordHistory();
+        currentPage.value = next;
+        if (selectedKeys.value.includes(from)) {
+            selectedKeys.value = swap
+                ? selectedKeys.value.map((key) => (key === from ? to : key === to ? from : key))
+                : [...selectedKeys.value.filter((key) => key !== from), to];
+        }
+        touch();
+        return true;
+    }
+
+    /** Put an icon on one key, selecting it so the inspector follows the drop. */
+    function setImageNameOnKey(key: string, value: string): boolean {
+        if (currentPageId.value === null) {
+            return false;
+        }
+        const next = assignIconToKey(currentPage.value, key, value);
+        if (next === null) {
+            return false;
+        }
+        recordHistory();
+        currentPage.value = next;
+        selectedKeys.value = [key];
+        touch();
+        return true;
+    }
+
     /**
      * Profile CRUD wrappers (the caller owns confirmation UX). Creating one
      * opens it and returns false when the name was refused.
@@ -965,6 +1107,9 @@ export const useProfileStore = defineStore("profile", () => {
         saving,
         saveState,
         externalChange,
+        clipboard,
+        initializing,
+        loadError,
         invalidStepCount,
         hasProfile,
         hasPage,
@@ -972,6 +1117,9 @@ export const useProfileStore = defineStore("profile", () => {
         defaultProfile,
         canUndo,
         canRedo,
+        canCopy,
+        canPaste,
+        canDuplicate,
         refreshProfiles,
         refreshPages,
         loadPage,
@@ -982,6 +1130,7 @@ export const useProfileStore = defineStore("profile", () => {
         applyPageDeleted,
         selectKey,
         isKeySelected,
+        addKeyToSelection,
         setLabel,
         setBackgroundColor,
         setImageName,
@@ -996,7 +1145,13 @@ export const useProfileStore = defineStore("profile", () => {
         moveActionTo,
         undo,
         redo,
+        copySelectedKeys,
+        pasteClipboard,
+        duplicateSelectedKeys,
+        moveKey,
+        setImageNameOnKey,
         flushPending,
+        saveNow,
         createProfile,
         renameProfile,
         settleProfileWrites,

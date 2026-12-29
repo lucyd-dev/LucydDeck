@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { Trash2 } from "@lucide/vue";
 import IconButton from "@/components/ui/IconButton.vue";
+import { ICON_DRAG_TYPE } from "@/editor/dragTypes";
 import { useIconStore } from "@/stores/iconStore";
 
 const props = withDefaults(
@@ -55,6 +56,15 @@ onBeforeUnmount(() => {
     observer?.disconnect();
     observer = null;
 });
+
+function onDragStart(event: DragEvent): void {
+    if (event.dataTransfer === null) {
+        return;
+    }
+    event.dataTransfer.effectAllowed = "copy";
+    event.dataTransfer.setData(ICON_DRAG_TYPE, props.name);
+    event.dataTransfer.setData("text/plain", props.name);
+}
 </script>
 
 <template>
@@ -62,9 +72,11 @@ onBeforeUnmount(() => {
         <button
             class="icon-tile__select"
             type="button"
-            :title="props.name"
+            draggable="true"
+            :title="`${props.name} — drag onto a key`"
             :aria-pressed="props.selected"
             @click="emit('select', props.name)"
+            @dragstart="onDragStart"
             @contextmenu.prevent="canRemove && emit('remove', props.name)"
         >
             <img v-if="dataUrl" class="icon-tile__image" :src="dataUrl" :alt="props.name" />

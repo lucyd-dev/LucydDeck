@@ -21,6 +21,7 @@ import {
 import { describeStep, parseStep } from "@/editor/actionSteps";
 import type { StepDescription } from "@/editor/actionSteps";
 import Button from "@/components/ui/Button.vue";
+import SaveIndicator from "@/components/editor/SaveIndicator.vue";
 import { useAppStore } from "@/stores/appStore";
 import { useIconStore } from "@/stores/iconStore";
 import { usePluginStore } from "@/stores/pluginStore";
@@ -126,28 +127,6 @@ const appendLabel = computed(() =>
 );
 
 const displayVersion = computed(() => (settings.version === "" ? "dev" : `v${settings.version}`));
-
-const saveStatus = computed<{ label: string; tone: "saved" | "warning" | "error" }>(() => {
-    const invalid = profile.invalidStepCount;
-    if (invalid > 0) {
-        return {
-            label: `${invalid} invalid step${invalid === 1 ? "" : "s"} · save blocked`,
-            tone: "error",
-        };
-    }
-    switch (profile.saveState) {
-        case "saving":
-            return { label: "Saving…", tone: "warning" };
-        case "dirty":
-            return { label: "Unsaved", tone: "warning" };
-        case "blocked":
-            return { label: "Save blocked", tone: "error" };
-        case "error":
-            return { label: "Save failed", tone: "error" };
-        default:
-            return { label: "Saved", tone: "saved" };
-    }
-});
 
 watch(
     () =>
@@ -781,13 +760,13 @@ function onDragEnd(): void {
                 <Zap :size="11" />
                 <span>LucydDeck {{ displayVersion }}</span>
             </span>
-            <span
+            <SaveIndicator
                 v-if="profile.hasPage"
                 class="panel-foot__status"
-                :class="`panel-foot__status--${saveStatus.tone}`"
-            >
-                {{ saveStatus.label }}
-            </span>
+                :save-state="profile.saveState"
+                :invalid-step-count="profile.invalidStepCount"
+                :retryable="false"
+            />
         </footer>
 
         <IconGallery

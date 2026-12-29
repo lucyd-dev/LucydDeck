@@ -469,4 +469,200 @@ describe("profileStore autosave and history", () => {
         await store.applyProfileDeleted("Gaming Room");
         expect(store.activeProfile).toBe("Default");
     });
+
+    it("copies a key and pastes it at the selected key as one undo step", () => {
+        const store = setupStore();
+        store.currentPage = {
+            buttons: {
+                "0": { label: "Home", backgroundColor: "#123456", click: ["PAGE:1"] },
+            },
+        };
+        store.selectKey("0");
+
+        expect(store.copySelectedKeys()).toBe(true);
+        expect(store.canPaste).toBe(true);
+
+        store.selectKey("7");
+        expect(store.pasteClipboard()).toBe(true);
+        expect(store.currentPage.buttons["7"]).toEqual(store.currentPage.buttons["0"]);
+        expect(store.currentPage.buttons["0"]?.label).toBe("Home");
+
+        store.undo();
+        expect(store.currentPage.buttons["7"]).toBeUndefined();
+        expect(store.currentPage.buttons["0"]?.label).toBe("Home");
+    });
+
+    it("duplicates the selection into free keys, selects the copies and undoes once", () => {
+        const store = setupStore();
+        store.currentPage = {
+            buttons: {
+                "0": { label: "A", click: [] },
+                "1": { label: "B", click: [] },
+            },
+        };
+        store.selectKey("0");
+        store.selectKey("1", true);
+
+        expect(store.duplicateSelectedKeys()).toBe(true);
+        expect(store.currentPage.buttons["2"]?.label).toBe("A");
+        expect(store.currentPage.buttons["3"]?.label).toBe("B");
+        expect(store.selectedKeys).toEqual(["2", "3"]);
+
+        store.undo();
+        expect(store.currentPage.buttons["2"]).toBeUndefined();
+        expect(store.currentPage.buttons["3"]).toBeUndefined();
+    });
+
+    it("never overwrites an occupied key on a drop unless an explicit swap is chosen", () => {
+        const store = setupStore();
+        store.currentPage = {
+            buttons: {
+                "0": { label: "A", click: [] },
+                "1": { label: "B", click: [] },
+            },
+        };
+        store.selectKey("0");
+
+        expect(store.moveKey("0", "1")).toBe(false);
+        expect(store.currentPage.buttons["0"]?.label).toBe("A");
+        expect(store.currentPage.buttons["1"]?.label).toBe("B");
+
+        expect(store.moveKey("0", "1", true)).toBe(true);
+        expect(store.currentPage.buttons["0"]?.label).toBe("B");
+        expect(store.currentPage.buttons["1"]?.label).toBe("A");
+        expect(store.selectedKeys).toEqual(["1"]);
+
+        store.undo();
+        expect(store.currentPage.buttons["0"]?.label).toBe("A");
+        expect(store.currentPage.buttons["1"]?.label).toBe("B");
+    });
+
+    it("moves a whole key to a free key and selects its new position", () => {
+        const store = setupStore();
+        store.currentPage = {
+            buttons: {
+                "0": {
+                    label: "Greet",
+                    imageName: "hello",
+                    backgroundColor: "#112233",
+                    click: ["CMD:hello:greet"],
+                },
+            },
+        };
+        store.selectKey("0");
+
+        expect(store.moveKey("0", "8")).toBe(true);
+        expect(store.currentPage.buttons["0"]).toBeUndefined();
+        expect(store.currentPage.buttons["8"]).toEqual({
+            label: "Greet",
+            imageName: "hello",
+            backgroundColor: "#112233",
+            click: ["CMD:hello:greet"],
+        });
+        expect(store.selectedKeys).toEqual(["8"]);
+    });
+
+    it("drops an icon onto one key with undo and selects that key", () => {
+        const store = setupStore();
+        store.currentPage = { buttons: {} };
+        store.selectKey("3");
+
+        expect(store.setImageNameOnKey("5", "logo.png")).toBe(true);
+        expect(store.currentPage.buttons["5"]?.imageName).toBe("logo");
+        expect(store.selectedKeys).toEqual(["5"]);
+        expect(store.setImageNameOnKey("5", "logo")).toBe(false);
+
+        store.undo();
+        expect(store.currentPage.buttons["5"]?.imageName).toBeUndefined();
+    });
+
+    it("keeps a separate undo trail per page and restores it after switching back", async () => {
+        const store = setupStore();
+        const pages: Record<string, PageConfig> = {
+            "0": { buttons: { "0": { click: [] } } },
+            "1": { buttons: {} },
+        };
+        mocks.savePage.mockImplementation(
+            async (_profile: string, id: string, page: PageConfig) => {
+                pages[id] = JSON.parse(JSON.stringify(page)) as PageConfig;
+                return { ok: true, data: undefined };
+            },
+        );
+        mocks.loadPage.mockImplementation(async (_profile: string, id: string) => ({
+            ok: true,
+            data: JSON.parse(JSON.stringify(pages[id])) as PageConfig,
+        }));
+        store.currentPage = pages["0"]!;
+
+        store.setLabel("Home");
+        expect(store.canUndo).toBe(true);
+        await store.selectPage("1");
+        expect(store.currentPageId).toBe("1");
+        expect(store.canUndo).toBe(false);
+
+        store.undo();
+        expect(store.currentPage.buttons["0"]).toBeUndefined();
+
+        await store.selectPage("0");
+        expect(store.currentPage.buttons["0"]?.label).toBe("Home");
+        expect(store.canUndo).toBe(true);
+        store.undo();
+        expect(store.currentPage.buttons["0"]?.label).toBeUndefined();
+    });
+
+    it("tracks dirty, saving, saved and error states and offers a retry", async () => {
+        const store = setupStore();
+        let finish: (value: { ok: true; data: undefined }) => void = () => {};
+        mocks.savePage.mockReturnValueOnce(
+            new Promise((resolve) => {
+                finish = resolve;
+            }),
+        );
+        store.setLabel("A");
+        expect(store.saveState).toBe("dirty");
+
+        const saving = store.saveNow();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(store.saveState).toBe("saving");
+        finish({ ok: true, data: undefined });
+        await saving;
+        expect(store.saveState).toBe("saved");
+
+        mocks.savePage.mockResolvedValueOnce({ ok: false, error: "disk full" });
+        store.setLabel("B");
+        await vi.advanceTimersByTimeAsync(AUTOSAVE_DELAY_MS);
+        expect(store.saveState).toBe("error");
+        expect(store.dirty).toBe(true);
+        const toast = useAppStore().toasts.find((item) => item.message === "disk full");
+        expect(toast?.action?.label).toBe("Try again");
+
+        mocks.savePage.mockResolvedValue({ ok: true, data: undefined });
+        toast?.action?.run();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(store.saveState).toBe("saved");
+    });
+
+    it("shows a persistent load error during init and clears it on retry", async () => {
+        const store = useProfileStore();
+        expect(store.initializing).toBe(true);
+        mocks.listProfiles.mockResolvedValueOnce({ ok: false, error: "disk unavailable" });
+
+        await store.initProfiles();
+        expect(store.initializing).toBe(false);
+        expect(store.loadError).toBe("disk unavailable");
+        expect(useAppStore().toasts).toEqual([]);
+
+        mocks.listProfiles.mockResolvedValue({ ok: true, data: [] });
+        await store.initProfiles();
+        expect(store.loadError).toBeNull();
+        expect(store.profiles).toEqual([]);
+    });
+
+    it("adds keys to the selection without toggling them off", () => {
+        const store = setupStore();
+        store.selectKey("0");
+        store.addKeyToSelection("2");
+        store.addKeyToSelection("0");
+        expect(store.selectedKeys).toEqual(["0", "2"]);
+    });
 });
