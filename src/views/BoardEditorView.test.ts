@@ -45,25 +45,25 @@ import { useProfileStore } from "@/stores/profileStore";
 
 let wrapper: VueWrapper | null = null;
 
-function setupStore() {
-    const profile = useProfileStore();
-    profile.initializing = false;
-    profile.loadError = null;
-    profile.activeProfile = "main";
-    profile.pages = [{ id: "0", mtimeMs: 1000 }];
-    profile.currentPageId = "0";
-    profile.currentPageMtime = 1000;
-    profile.currentPage = {
-        buttons: {
-            "0": { label: "Source", click: [] },
-            "1": { label: "Target", click: [] },
-            "5": { click: [] },
+async function setupStore(buttons?: Record<string, { label?: string; click: string[] }>) {
+    mocks.listProfiles.mockResolvedValue({
+        ok: true,
+        data: [{ name: "main", isDefault: true }],
+    });
+    mocks.listPages.mockResolvedValue({ ok: true, data: [{ id: "0", mtimeMs: 1000 }] });
+    mocks.loadPage.mockResolvedValue({
+        ok: true,
+        data: {
+            buttons: buttons ?? {
+                "0": { label: "Source", click: [] },
+                "1": { label: "Target", click: [] },
+                "5": { click: [] },
+            },
         },
-    };
-    profile.selectedKeys = [];
-    profile.dirty = false;
-    profile.saveState = "saved";
-    profile.selectKey("0");
+    });
+    const profile = useProfileStore();
+    await profile.intents.init();
+    profile.intents.selectKey("0");
     return profile;
 }
 
@@ -102,31 +102,34 @@ describe("BoardEditorView interactions", () => {
     });
 
     it("shows the save status in the editor chrome without an inspector", async () => {
-        const profile = setupStore();
+        const profile = await setupStore();
         wrapper = mount(BoardEditorView, { attachTo: document.body });
         expect(wrapper.find(".inspector-panel").exists()).toBe(false);
         expect(wrapper.find(".save-indicator").text()).toContain("Saved");
 
-        profile.setLabel("Changed");
+        profile.intents.setLabel("Changed");
         await flushPromises();
         expect(wrapper.find(".save-indicator").text()).toContain("Unsaved");
 
-        await profile.saveNow();
+        await profile.intents.saveNow();
         await flushPromises();
         expect(wrapper.find(".save-indicator").text()).toContain("Saved");
     });
 
     it("keeps native shortcuts in inputs and dialogs while body shortcuts edit the page", async () => {
-        const profile = setupStore();
-        profile.currentPage.buttons["0"]!.label = "Initial";
-        profile.setLabel("Source");
+        const profile = await setupStore({
+            "0": { label: "Initial", click: [] },
+            "1": { label: "Target", click: [] },
+            "5": { click: [] },
+        });
+        profile.intents.setLabel("Source");
         wrapper = mount(BoardEditorView, { attachTo: document.body });
 
         const input = document.createElement("input");
         document.body.appendChild(input);
         pressShortcut(input, "z", { ctrlKey: true });
         await flushPromises();
-        expect(profile.currentPage.buttons["0"]?.label).toBe("Source");
+        expect(profile.editor.page.buttons["0"]?.label).toBe("Source");
         input.remove();
 
         const dialog = document.createElement("div");
@@ -136,16 +139,16 @@ describe("BoardEditorView interactions", () => {
         document.body.appendChild(dialog);
         pressShortcut(dialogButton, "z", { ctrlKey: true });
         await flushPromises();
-        expect(profile.currentPage.buttons["0"]?.label).toBe("Source");
+        expect(profile.editor.page.buttons["0"]?.label).toBe("Source");
         dialog.remove();
 
         pressShortcut(document.body, "z", { ctrlKey: true });
         await flushPromises();
-        expect(profile.currentPage.buttons["0"]?.label).toBe("Initial");
+        expect(profile.editor.page.buttons["0"]?.label).toBe("Initial");
     });
 
     it("moves or swaps a key from the toolbar dialog with an explicit swap", async () => {
-        const profile = setupStore();
+        const profile = await setupStore();
         wrapper = mount(BoardEditorView, { attachTo: document.body });
 
         findButton(wrapper.element, "Move key").click();
@@ -159,8 +162,8 @@ describe("BoardEditorView interactions", () => {
         expect(findButton(panel!, "Swap keys")).toBeDefined();
         findButton(panel!, "Cancel").click();
         await flushPromises();
-        expect(profile.currentPage.buttons["0"]?.label).toBe("Source");
-        expect(profile.currentPage.buttons["1"]?.label).toBe("Target");
+        expect(profile.editor.page.buttons["0"]?.label).toBe("Source");
+        expect(profile.editor.page.buttons["1"]?.label).toBe("Target");
 
         findButton(wrapper.element, "Move key").click();
         await flushPromises();
@@ -171,8 +174,8 @@ describe("BoardEditorView interactions", () => {
         await flushPromises();
         findButton(swapPanel, "Swap keys").click();
         await flushPromises();
-        expect(profile.currentPage.buttons["0"]?.label).toBe("Target");
-        expect(profile.currentPage.buttons["1"]?.label).toBe("Source");
+        expect(profile.editor.page.buttons["0"]?.label).toBe("Target");
+        expect(profile.editor.page.buttons["1"]?.label).toBe("Source");
 
         findButton(wrapper.element, "Move key").click();
         await flushPromises();
@@ -183,14 +186,14 @@ describe("BoardEditorView interactions", () => {
         await flushPromises();
         findButton(movePanel, "Move key").click();
         await flushPromises();
-        expect(profile.currentPage.buttons["1"]).toBeUndefined();
-        expect(profile.currentPage.buttons["5"]?.label).toBe("Source");
+        expect(profile.editor.page.buttons["1"]).toBeUndefined();
+        expect(profile.editor.page.buttons["5"]?.label).toBe("Source");
     });
 
     it("asks before pasting over occupied keys from the toolbar and the shortcut", async () => {
-        const profile = setupStore();
-        expect(profile.copySelectedKeys()).toBe(true);
-        profile.selectKey("1");
+        const profile = await setupStore();
+        expect(profile.intents.copySelection()).toBe(true);
+        profile.intents.selectKey("1");
         wrapper = mount(BoardEditorView, { attachTo: document.body });
         const confirm = useConfirmStore();
 
@@ -199,13 +202,13 @@ describe("BoardEditorView interactions", () => {
         expect(confirm.request?.title).toBe("Replace keys with pasted content?");
         confirm.answer(false);
         await flushPromises();
-        expect(profile.currentPage.buttons["1"]?.label).toBe("Target");
+        expect(profile.editor.page.buttons["1"]?.label).toBe("Target");
 
         pressShortcut(document.body, "v", { ctrlKey: true });
         await flushPromises();
         expect(confirm.request?.title).toBe("Replace keys with pasted content?");
         confirm.answer(true);
         await flushPromises();
-        expect(profile.currentPage.buttons["1"]?.label).toBe("Source");
+        expect(profile.editor.page.buttons["1"]?.label).toBe("Source");
     });
 });

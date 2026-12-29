@@ -231,7 +231,7 @@ export const useDeviceStore = defineStore("device", () => {
         }
 
         const scan = await scanReferences(options.request);
-        const notes = referenceNotes(options.request, scan, profile.activeProfile);
+        const notes = referenceNotes(options.request, scan, profile.session.activeProfile);
         const confirmation =
             options.confirmation ??
             ((connected: boolean) => deleteConfirmation(options.noun, connected));
@@ -295,8 +295,8 @@ export const useDeviceStore = defineStore("device", () => {
      * save is settled first so it cannot write the page back after the delete.
      */
     async function deletePage(id: string): Promise<boolean> {
-        const profileName = profile.activeProfile;
-        if (profileName === "" || !profile.pages.some((page) => page.id === id)) {
+        const profileName = profile.session.activeProfile;
+        if (profileName === "" || !profile.session.pages.some((page) => page.id === id)) {
             return false;
         }
         return deleteThroughOwner({
@@ -304,15 +304,18 @@ export const useDeviceStore = defineStore("device", () => {
             request: { kind: "page", profile: profileName, id },
             title: "Delete page",
             confirmLabel: "Delete page",
-            settle: () => profile.flushPending(),
+            settle: () => profile.intents.flushPending(),
             deleteItem: () => deleteClient.page(profileName, id),
-            applyAftermath: () => profile.applyPageDeleted(profileName, id),
+            applyAftermath: () => profile.intents.applyPageDeleted(profileName, id),
         });
     }
 
     /** The library must keep one profile, and only a profile it lists can go. */
     function isOnlyProfile(name: string): boolean {
-        return profile.profiles.length <= 1 || !profile.profiles.some((item) => item.name === name);
+        return (
+            profile.session.profiles.length <= 1 ||
+            !profile.session.profiles.some((item) => item.name === name)
+        );
     }
 
     /** Why a profile delete cannot start, or `undefined` when it may. */
@@ -339,9 +342,9 @@ export const useDeviceStore = defineStore("device", () => {
             title: "Delete profile",
             confirmLabel: "Delete profile",
             confirmation: (connected) => profileDeleteConfirmation(name, connected),
-            settle: () => profile.settleProfileWrites(name),
+            settle: () => profile.intents.settleProfileWrites(name),
             deleteItem: () => deleteClient.profile(name),
-            applyAftermath: () => profile.applyProfileDeleted(name),
+            applyAftermath: () => profile.intents.applyProfileDeleted(name),
         });
     }
 

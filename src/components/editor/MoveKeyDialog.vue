@@ -5,7 +5,6 @@ import Button from "@/components/ui/Button.vue";
 import Dialog from "@/components/ui/Dialog.vue";
 import Field from "@/components/ui/Field.vue";
 import Select from "@/components/ui/Select.vue";
-import { isKeyOccupied } from "@/editor/pageOperations";
 import { useProfileStore } from "@/stores/profileStore";
 
 const props = defineProps<{ from: string }>();
@@ -17,23 +16,25 @@ const emit = defineEmits<{
 const profile = useProfileStore();
 const target = ref("");
 
+function occupied(key: string): boolean {
+    return profile.editor.board[Number(key)]?.occupied === true;
+}
+
 const options = computed(() =>
     Array.from({ length: BOARD_SIZE }, (_, index) => String(index))
         .filter((key) => key !== props.from)
         .map((key) => ({
             value: key,
-            label: `Key ${Number(key) + 1} ${isKeyOccupied(profile.currentPage, key) ? "(has content)" : "(empty)"}`,
+            label: `Key ${Number(key) + 1} ${occupied(key) ? "(has content)" : "(empty)"}`,
         })),
 );
 
-const targetOccupied = computed(
-    () => target.value !== "" && isKeyOccupied(profile.currentPage, target.value),
-);
+const targetOccupied = computed(() => target.value !== "" && occupied(target.value));
 
 function resetTarget(): void {
     const firstFree = options.value.find((option) => {
         const key = option.value;
-        return !isKeyOccupied(profile.currentPage, key);
+        return !occupied(key);
     });
     target.value = firstFree?.value ?? options.value[0]?.value ?? "";
 }

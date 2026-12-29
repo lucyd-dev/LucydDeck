@@ -115,14 +115,14 @@ function pick(type: ActionTypeDef): void {
     picked.value = type;
     provider.value = providerForType(type);
     const profileNames = [
-        ...(profile.activeProfile === "" ? [] : [profile.activeProfile]),
-        ...profile.profiles
+        ...(profile.session.activeProfile === "" ? [] : [profile.session.activeProfile]),
+        ...profile.session.profiles
             .map((item) => item.name)
-            .filter((name) => name !== profile.activeProfile),
+            .filter((name) => name !== profile.session.activeProfile),
     ];
     values.value = defaultFieldValues(
         type,
-        profile.pages.map((page) => page.id),
+        profile.session.pages.map((page) => page.id),
         profileNames,
     );
     void nextTick(() => {

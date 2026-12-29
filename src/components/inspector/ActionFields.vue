@@ -19,7 +19,7 @@ const profile = useProfileStore();
 function optionsFor(field: ActionFieldDef): Array<{ value: string; label: string }> {
     const current = props.values[field.key] ?? "";
     if (field.optionsSource === "profiles") {
-        const options = profile.profiles.map((item) => ({
+        const options = profile.session.profiles.map((item) => ({
             value: item.name,
             label: item.name,
         }));
@@ -31,7 +31,7 @@ function optionsFor(field: ActionFieldDef): Array<{ value: string; label: string
     if (field.optionsSource !== "profilePages") {
         return field.options ?? [];
     }
-    const options = profile.pages.map((page) => ({
+    const options = profile.session.pages.map((page) => ({
         value: page.id,
         label: pageLabel(page.id),
     }));

@@ -71,14 +71,15 @@ function dragEvent(type: string, transfer: FakeDataTransfer): Event {
     return event;
 }
 
-function setup(board: PageConfig["buttons"]) {
+async function setup(board: PageConfig["buttons"]) {
+    mocks.listProfiles.mockResolvedValue({
+        ok: true,
+        data: [{ name: "main", isDefault: true }],
+    });
+    mocks.listPages.mockResolvedValue({ ok: true, data: [{ id: "0", mtimeMs: 1000 }] });
+    mocks.loadPage.mockResolvedValue({ ok: true, data: { buttons: board } });
     const profile = useProfileStore();
-    profile.activeProfile = "main";
-    profile.pages = [{ id: "0", mtimeMs: 1000 }];
-    profile.currentPageId = "0";
-    profile.currentPage = { buttons: board };
-    profile.currentPageMtime = 1000;
-    profile.selectedKeys = [];
+    await profile.intents.init();
     return profile;
 }
 
@@ -95,11 +96,11 @@ describe("BoardCanvas interactions", () => {
     });
 
     it("asks before swapping keys on an occupied drop target and keeps both on cancel", async () => {
-        const profile = setup({
+        const profile = await setup({
             "0": { label: "A", click: [] },
             "1": { label: "B", click: [] },
         });
-        profile.selectKey("0");
+        profile.intents.selectKey("0");
         const wrapper = mount(BoardCanvas);
         const confirm = useConfirmStore();
 
@@ -116,24 +117,24 @@ describe("BoardCanvas interactions", () => {
         expect(confirm.request?.cancelLabel).toBe("Cancel");
         confirm.answer(false);
         await flushPromises();
-        expect(profile.currentPage.buttons["0"]?.label).toBe("A");
-        expect(profile.currentPage.buttons["1"]?.label).toBe("B");
+        expect(profile.editor.page.buttons["0"]?.label).toBe("A");
+        expect(profile.editor.page.buttons["1"]?.label).toBe("B");
 
         target.element.dispatchEvent(dragEvent("dragover", transfer));
         target.element.dispatchEvent(dragEvent("drop", transfer));
         await flushPromises();
         confirm.answer(true);
         await flushPromises();
-        expect(profile.currentPage.buttons["0"]?.label).toBe("B");
-        expect(profile.currentPage.buttons["1"]?.label).toBe("A");
+        expect(profile.editor.page.buttons["0"]?.label).toBe("B");
+        expect(profile.editor.page.buttons["1"]?.label).toBe("A");
     });
 
     it("moves a key straight onto a free key without a confirmation", async () => {
-        const profile = setup({
+        const profile = await setup({
             "0": { label: "A", click: [] },
             "5": { click: [] },
         });
-        profile.selectKey("0");
+        profile.intents.selectKey("0");
         const wrapper = mount(BoardCanvas);
         const transfer = dataTransfer();
         await wrapper.find('[data-key-index="0"]').trigger("dragstart", { dataTransfer: transfer });
@@ -143,12 +144,12 @@ describe("BoardCanvas interactions", () => {
         await flushPromises();
 
         expect(useConfirmStore().request).toBeNull();
-        expect(profile.currentPage.buttons["5"]?.label).toBe("A");
-        expect(profile.currentPage.buttons["0"]).toBeUndefined();
+        expect(profile.editor.page.buttons["5"]?.label).toBe("A");
+        expect(profile.editor.page.buttons["0"]).toBeUndefined();
     });
 
     it("asks before replacing the icon on an occupied key", async () => {
-        const profile = setup({
+        const profile = await setup({
             "0": { label: "A", imageName: "old", click: [] },
             "1": { label: "Empty target", click: [] },
             "2": { click: [] },
@@ -167,15 +168,15 @@ describe("BoardCanvas interactions", () => {
         expect(confirm.request?.returnFocus).toBe(occupied.element);
         confirm.answer(false);
         await flushPromises();
-        expect(profile.currentPage.buttons["0"]?.imageName).toBe("old");
+        expect(profile.editor.page.buttons["0"]?.imageName).toBe("old");
 
         occupied.element.dispatchEvent(dragEvent("dragover", transfer));
         occupied.element.dispatchEvent(dragEvent("drop", transfer));
         await flushPromises();
         confirm.answer(true);
         await flushPromises();
-        expect(profile.currentPage.buttons["0"]?.imageName).toBe("new");
-        expect(profile.currentPage.buttons["0"]?.label).toBe("A");
+        expect(profile.editor.page.buttons["0"]?.imageName).toBe("new");
+        expect(profile.editor.page.buttons["0"]?.label).toBe("A");
 
         const freeTransfer = dataTransfer();
         freeTransfer.setData(ICON_DRAG_TYPE, "new");
@@ -184,28 +185,28 @@ describe("BoardCanvas interactions", () => {
         free.element.dispatchEvent(dragEvent("drop", freeTransfer));
         await flushPromises();
         expect(useConfirmStore().request).toBeNull();
-        expect(profile.currentPage.buttons["2"]?.imageName).toBe("new");
+        expect(profile.editor.page.buttons["2"]?.imageName).toBe("new");
     });
 
     it("moves focus and selection with arrow keys and extends with shift", async () => {
-        const profile = setup({
+        const profile = await setup({
             "0": { label: "A", click: [] },
             "1": { label: "B", click: [] },
             "2": { label: "C", click: [] },
         });
-        profile.selectKey("0");
+        profile.intents.selectKey("0");
         const wrapper = mount(BoardCanvas, { attachTo: document.body });
         const first = wrapper.find('[data-key-index="0"]');
         (first.element as HTMLElement).focus();
         await first.trigger("keydown", { key: "ArrowRight" });
         await flushPromises();
-        expect(profile.selectedKeys).toEqual(["1"]);
+        expect(profile.editor.selection.keys).toEqual(["1"]);
         expect((document.activeElement as HTMLElement)?.dataset.keyIndex).toBe("1");
 
         const second = wrapper.find('[data-key-index="1"]');
         await second.trigger("keydown", { key: "ArrowRight", shiftKey: true });
         await flushPromises();
-        expect(profile.selectedKeys).toEqual(["1", "2"]);
+        expect(profile.editor.selection.keys).toEqual(["1", "2"]);
         expect((document.activeElement as HTMLElement)?.dataset.keyIndex).toBe("2");
         wrapper.unmount();
     });

@@ -3,10 +3,9 @@ import { nextTick, ref } from "vue";
 import { useProfileStore } from "@/stores/profileStore";
 import { useConfirmStore } from "@/stores/confirmStore";
 import { iconBaseName } from "@shared/icons";
-import { BOARD_COLS, BOARD_ROWS, BOARD_SIZE } from "@shared/schema";
+import { BOARD_COLS, BOARD_ROWS } from "@shared/schema";
 import { directionFromKey, moveBoardIndex, parseBoardIndex } from "@/editor/boardNavigation";
 import { ICON_DRAG_TYPE, KEY_DRAG_TYPE } from "@/editor/dragTypes";
-import { isKeyOccupied } from "@/editor/pageOperations";
 import KeyButton from "./KeyButton.vue";
 
 const profile = useProfileStore();
@@ -66,8 +65,9 @@ async function onDrop(event: DragEvent): Promise<void> {
         if (name === "") {
             return;
         }
-        const existing = profile.currentPage.buttons[key]?.imageName;
-        if (isKeyOccupied(profile.currentPage, key) && existing !== iconBaseName(name)) {
+        const existing = profile.editor.page.buttons[key]?.imageName;
+        const targetOccupied = profile.editor.board[Number(key)]?.occupied === true;
+        if (targetOccupied && existing !== iconBaseName(name)) {
             const confirmed = await confirm.ask({
                 title: `Change the icon on Key ${Number(key) + 1}?`,
                 message: `Key ${Number(key) + 1} already has content. Replace its icon with “${name}” and keep the label, colour and actions?`,
@@ -79,7 +79,7 @@ async function onDrop(event: DragEvent): Promise<void> {
                 return;
             }
         }
-        profile.setImageNameOnKey(key, name);
+        profile.intents.assignIcon(key, name);
         return;
     }
     if (!hasType(event, KEY_DRAG_TYPE)) {
@@ -90,7 +90,7 @@ async function onDrop(event: DragEvent): Promise<void> {
     if (from === null || String(from) === key) {
         return;
     }
-    if (isKeyOccupied(profile.currentPage, key)) {
+    if (profile.editor.board[Number(key)]?.occupied === true) {
         const confirmed = await confirm.ask({
             title: "Swap keys?",
             message: `Key ${Number(key) + 1} already has content. Swap the two keys, or cancel to keep both as they are.`,
@@ -101,10 +101,10 @@ async function onDrop(event: DragEvent): Promise<void> {
         if (!confirmed) {
             return;
         }
-        profile.moveKey(String(from), key, true);
+        profile.intents.moveKey(String(from), key, true);
         return;
     }
-    profile.moveKey(String(from), key, false);
+    profile.intents.moveKey(String(from), key, false);
 }
 
 function onDragEnd(): void {
@@ -122,9 +122,9 @@ function onNavigate(index: string, key: string, extend: boolean): void {
     }
     const nextKey = String(next);
     if (extend) {
-        profile.addKeyToSelection(nextKey);
+        profile.intents.addKeyToSelection(nextKey);
     } else {
-        profile.selectKey(nextKey);
+        profile.intents.selectKey(nextKey);
     }
     void nextTick(() => {
         board.value?.querySelector<HTMLElement>(`[data-key-index="${nextKey}"]`)?.focus();
@@ -145,15 +145,15 @@ function onNavigate(index: string, key: string, extend: boolean): void {
         @drop="onDrop"
     >
         <KeyButton
-            v-for="position in BOARD_SIZE"
-            :key="position - 1"
-            :index="position - 1"
-            :button="profile.currentPage.buttons[String(position - 1)]"
-            :occupied="isKeyOccupied(profile.currentPage, String(position - 1))"
-            :selected="profile.selectedKey === String(position - 1)"
-            :multi-selected="profile.isMultiSelect && profile.isKeySelected(String(position - 1))"
-            :drop-target="dropTarget === String(position - 1)"
-            @select="profile.selectKey"
+            v-for="cell in profile.editor.board"
+            :key="cell.index"
+            :index="cell.index"
+            :button="cell.button"
+            :occupied="cell.occupied"
+            :selected="cell.selected"
+            :multi-selected="cell.multiSelected"
+            :drop-target="dropTarget === cell.key"
+            @select="profile.intents.selectKey"
             @navigate="onNavigate"
             @dragend="onDragEnd"
         />

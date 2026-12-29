@@ -94,19 +94,33 @@ function okSnapshot(overrides: Partial<DeckSnapshot> = {}) {
     return { ok: true as const, data: makeSnapshot(overrides) };
 }
 
-function setup(): {
+async function setup(): Promise<{
     store: ReturnType<typeof useDeviceStore>;
     usb: ReturnType<typeof useUsbStore>;
-} {
+}> {
     const store = useDeviceStore();
     const usb = useUsbStore();
     usb.status = { state: DeviceState.Connected, label: "Connected" };
 
+    mocks.listProfiles.mockResolvedValue({
+        ok: true,
+        data: [{ name: "main", isDefault: true }],
+    });
+    mocks.listPages.mockResolvedValue({ ok: true, data: [{ id: "0", mtimeMs: 1 }] });
+    mocks.loadPage.mockResolvedValue({ ok: true, data: { buttons: {} } });
     const profile = useProfileStore();
-    profile.activeProfile = "main";
-    profile.pages = [{ id: "0", mtimeMs: 1 }];
-    profile.currentPageId = "0";
-    profile.currentPage = { buttons: {} };
+    await profile.intents.init();
+    // Match the old per-test storage defaults after seeding the editor.
+    mocks.listProfiles.mockResolvedValue({
+        ok: true,
+        data: [{ name: "main", isDefault: true }],
+    });
+    mocks.listPages.mockResolvedValue({ ok: true, data: [] });
+    mocks.loadPage.mockResolvedValue({ ok: true, data: { buttons: {} } });
+    mocks.listProfiles.mockClear();
+    mocks.listPages.mockClear();
+    mocks.loadPage.mockClear();
+    mocks.savePage.mockClear();
     return { store, usb };
 }
 
@@ -142,7 +156,7 @@ describe("deviceStore two-sided delete", () => {
     }
 
     it("confirms once, asks for one delete and applies the aftermath on success", async () => {
-        const { store } = setup();
+        const { store } = await setup();
         const profile = useProfileStore();
         const confirm = useConfirmStore();
         const ask = vi.spyOn(confirm, "ask").mockResolvedValue(true);
@@ -161,12 +175,12 @@ describe("deviceStore two-sided delete", () => {
         });
         expect(toast).toHaveBeenCalledWith("success", "Deleted page 1");
         // The library copy went, so the editor moves off the deleted page.
-        expect(profile.currentPageId).toBeNull();
+        expect(profile.session.currentPageId).toBeNull();
         expect(mocks.snapshot).toHaveBeenCalledTimes(1);
     });
 
     it("keeps the page and its editor state when the deck delete fails", async () => {
-        const { store } = setup();
+        const { store } = await setup();
         const profile = useProfileStore();
         vi.spyOn(useConfirmStore(), "ask").mockResolvedValue(true);
         const toast = vi.spyOn(useAppStore(), "pushToast");
@@ -185,13 +199,13 @@ describe("deviceStore two-sided delete", () => {
             "error",
             "Could not delete page 1 from the deck: deck refused. Nothing was deleted.",
         );
-        expect(profile.currentPageId).toBe("0");
+        expect(profile.session.currentPageId).toBe("0");
         expect(mocks.listPages).not.toHaveBeenCalled();
         expect(mocks.snapshot).not.toHaveBeenCalled();
     });
 
     it("reports a library copy that stayed and keeps the page open", async () => {
-        const { store } = setup();
+        const { store } = await setup();
         const profile = useProfileStore();
         vi.spyOn(useConfirmStore(), "ask").mockResolvedValue(true);
         const toast = vi.spyOn(useAppStore(), "pushToast");
@@ -210,14 +224,14 @@ describe("deviceStore two-sided delete", () => {
             "warning",
             "Deleted page 1 from the deck, but the library copy could not be deleted. It is still in the library.",
         );
-        expect(profile.currentPageId).toBe("0");
-        expect(profile.pages).toHaveLength(1);
+        expect(profile.session.currentPageId).toBe("0");
+        expect(profile.session.pages).toHaveLength(1);
         // The deck copy went, so the inventory refreshes; the editor stays put.
         expect(mocks.snapshot).toHaveBeenCalledTimes(1);
     });
 
     it("removes only the library copy when the deck is disconnected", async () => {
-        const { store, usb } = setup();
+        const { store, usb } = await setup();
         usb.status = { state: DeviceState.Disconnected, label: "Disconnected" };
         const confirm = useConfirmStore();
         const ask = vi.spyOn(confirm, "ask").mockResolvedValue(true);
@@ -244,7 +258,7 @@ describe("deviceStore two-sided delete", () => {
     });
 
     it("reports a refused delete when the deck is held by another operation", async () => {
-        const { store } = setup();
+        const { store } = await setup();
         vi.spyOn(useConfirmStore(), "ask").mockResolvedValue(true);
         const toast = vi.spyOn(useAppStore(), "pushToast");
         mocks.deletePageRequest.mockResolvedValue({
@@ -262,11 +276,11 @@ describe("deviceStore two-sided delete", () => {
     });
 
     it("settles a pending autosave before the delete", async () => {
-        const { store } = setup();
+        const { store } = await setup();
         const profile = useProfileStore();
         vi.spyOn(useConfirmStore(), "ask").mockResolvedValue(true);
-        profile.selectKey("0");
-        profile.setLabel("A");
+        profile.intents.selectKey("0");
+        profile.intents.setLabel("A");
         const order: string[] = [];
         mocks.savePage.mockImplementation(async () => {
             order.push("save");
@@ -283,7 +297,7 @@ describe("deviceStore two-sided delete", () => {
     });
 
     it("is disabled while a sync owns the deck and shows the reason", async () => {
-        const { store, usb } = setup();
+        const { store, usb } = await setup();
         const confirm = useConfirmStore();
         const ask = vi.spyOn(confirm, "ask");
         const toast = vi.spyOn(useAppStore(), "pushToast");
@@ -299,7 +313,7 @@ describe("deviceStore two-sided delete", () => {
     });
 
     it("is disabled while a firmware update owns the deck", async () => {
-        const { store } = setup();
+        const { store } = await setup();
         const firmware = useFirmwareStore();
         firmware.state = { ...idleFirmwareState(), phase: "writing" };
 
@@ -316,7 +330,7 @@ describe("deviceStore two-sided delete", () => {
     }
 
     it("confirms once, asks for one icon delete and clears the library state", async () => {
-        const { store } = setup();
+        const { store } = await setup();
         const icons = seedIcon();
         const confirm = useConfirmStore();
         const ask = vi.spyOn(confirm, "ask").mockResolvedValue(true);
@@ -336,7 +350,7 @@ describe("deviceStore two-sided delete", () => {
     });
 
     it("keeps the icon, its preview and its recent entry when the deck delete fails", async () => {
-        const { store } = setup();
+        const { store } = await setup();
         const icons = seedIcon();
         vi.spyOn(useConfirmStore(), "ask").mockResolvedValue(true);
         const toast = vi.spyOn(useAppStore(), "pushToast");
@@ -363,7 +377,7 @@ describe("deviceStore two-sided delete", () => {
     });
 
     it("reports a library copy that stayed and leaves the icon visible", async () => {
-        const { store } = setup();
+        const { store } = await setup();
         const icons = seedIcon();
         vi.spyOn(useConfirmStore(), "ask").mockResolvedValue(true);
         const toast = vi.spyOn(useAppStore(), "pushToast");
@@ -390,7 +404,7 @@ describe("deviceStore two-sided delete", () => {
     });
 
     it("removes only the library icon when the deck is disconnected", async () => {
-        const { store, usb } = setup();
+        const { store, usb } = await setup();
         const icons = seedIcon();
         usb.status = { state: DeviceState.Disconnected, label: "Disconnected" };
         const ask = vi.spyOn(useConfirmStore(), "ask").mockResolvedValue(true);
@@ -419,7 +433,7 @@ describe("deviceStore two-sided delete", () => {
     });
 
     it("keeps the in-use warning and the partial-scan note in the confirmation", async () => {
-        const { store } = setup();
+        const { store } = await setup();
         seedIcon();
         const ask = vi.spyOn(useConfirmStore(), "ask").mockResolvedValue(false);
         mocks.scanReferences.mockResolvedValue({
@@ -439,7 +453,7 @@ describe("deviceStore two-sided delete", () => {
     });
 
     it("is disabled while a sync owns the deck and shows the reason", async () => {
-        const { store, usb } = setup();
+        const { store, usb } = await setup();
         seedIcon();
         const ask = vi.spyOn(useConfirmStore(), "ask");
         const toast = vi.spyOn(useAppStore(), "pushToast");
@@ -454,7 +468,7 @@ describe("deviceStore two-sided delete", () => {
     });
 
     it("is disabled while a firmware update owns the deck", async () => {
-        const { store } = setup();
+        const { store } = await setup();
         seedIcon();
         const firmware = useFirmwareStore();
         firmware.state = { ...idleFirmwareState(), phase: "writing" };
@@ -465,24 +479,34 @@ describe("deviceStore two-sided delete", () => {
         expect(mocks.deleteIconRequest).not.toHaveBeenCalled();
     });
 
-    function seedProfiles(): ReturnType<typeof useProfileStore> {
+    async function seedProfiles(): Promise<ReturnType<typeof useProfileStore>> {
         const profile = useProfileStore();
-        profile.activeProfile = "Gaming Room";
-        profile.profiles = [
-            { name: "Default", isDefault: true },
-            { name: "Gaming Room", isDefault: false },
-        ];
-        mocks.listProfiles.mockResolvedValue({
-            ok: true,
-            data: [{ name: "Default", isDefault: true }],
-        });
+        mocks.listProfiles
+            .mockResolvedValueOnce({
+                ok: true,
+                data: [
+                    { name: "Default", isDefault: true },
+                    { name: "Gaming Room", isDefault: false },
+                ],
+            })
+            .mockResolvedValue({
+                ok: true,
+                data: [{ name: "Default", isDefault: true }],
+            });
         mocks.listPages.mockResolvedValue({ ok: true, data: [{ id: "0", mtimeMs: 5000 }] });
+        mocks.loadPage.mockResolvedValue({ ok: true, data: { buttons: {} } });
+        await profile.intents.init();
+        await profile.intents.selectProfile("Gaming Room");
+        mocks.listProfiles.mockClear();
+        mocks.listPages.mockClear();
+        mocks.loadPage.mockClear();
+        mocks.savePage.mockClear();
         return profile;
     }
 
     it("confirms once, asks for one profile delete and moves off a deleted active profile", async () => {
-        const { store } = setup();
-        const profile = seedProfiles();
+        const { store } = await setup();
+        const profile = await seedProfiles();
         const confirm = useConfirmStore();
         const ask = vi.spyOn(confirm, "ask").mockResolvedValue(true);
         const toast = vi.spyOn(useAppStore(), "pushToast");
@@ -500,13 +524,13 @@ describe("deviceStore two-sided delete", () => {
             name: "Gaming Room",
         });
         expect(toast).toHaveBeenCalledWith("success", "Deleted profile “Gaming Room”");
-        expect(profile.activeProfile).toBe("Default");
+        expect(profile.session.activeProfile).toBe("Default");
         expect(mocks.loadPage).toHaveBeenCalledWith("Default", "0");
     });
 
     it("keeps the profile and its editor state when the deck delete fails", async () => {
-        const { store } = setup();
-        const profile = seedProfiles();
+        const { store } = await setup();
+        const profile = await seedProfiles();
         vi.spyOn(useConfirmStore(), "ask").mockResolvedValue(true);
         const toast = vi.spyOn(useAppStore(), "pushToast");
         mocks.deleteProfileRequest.mockResolvedValue({
@@ -524,15 +548,15 @@ describe("deviceStore two-sided delete", () => {
             "error",
             "Could not delete profile “Gaming Room” from the deck: deck refused. Nothing was deleted.",
         );
-        expect(profile.activeProfile).toBe("Gaming Room");
-        expect(profile.profiles.some((item) => item.name === "Gaming Room")).toBe(true);
+        expect(profile.session.activeProfile).toBe("Gaming Room");
+        expect(profile.session.profiles.some((item) => item.name === "Gaming Room")).toBe(true);
         expect(mocks.listProfiles).not.toHaveBeenCalled();
         expect(mocks.snapshot).not.toHaveBeenCalled();
     });
 
     it("reports a library profile that stayed and leaves the active profile open", async () => {
-        const { store } = setup();
-        const profile = seedProfiles();
+        const { store } = await setup();
+        const profile = await seedProfiles();
         vi.spyOn(useConfirmStore(), "ask").mockResolvedValue(true);
         const toast = vi.spyOn(useAppStore(), "pushToast");
         mocks.deleteProfileRequest.mockResolvedValue({
@@ -550,15 +574,15 @@ describe("deviceStore two-sided delete", () => {
             "warning",
             "Deleted profile “Gaming Room” from the deck, but the library copy could not be deleted. It is still in the library.",
         );
-        expect(profile.activeProfile).toBe("Gaming Room");
-        expect(profile.profiles.some((item) => item.name === "Gaming Room")).toBe(true);
+        expect(profile.session.activeProfile).toBe("Gaming Room");
+        expect(profile.session.profiles.some((item) => item.name === "Gaming Room")).toBe(true);
         // The deck copy went, so the inventory refreshes; the profile stays put.
         expect(mocks.snapshot).toHaveBeenCalledTimes(1);
     });
 
     it("removes only the library profile when the deck is disconnected", async () => {
-        const { store, usb } = setup();
-        const profile = seedProfiles();
+        const { store, usb } = await setup();
+        const profile = await seedProfiles();
         usb.status = { state: DeviceState.Disconnected, label: "Disconnected" };
         const ask = vi.spyOn(useConfirmStore(), "ask").mockResolvedValue(true);
         const toast = vi.spyOn(useAppStore(), "pushToast");
@@ -580,12 +604,12 @@ describe("deviceStore two-sided delete", () => {
             "warning",
             "Deleted profile “Gaming Room” from the library. The deck copy stays, and the next sync removes it.",
         );
-        expect(profile.activeProfile).toBe("Default");
+        expect(profile.session.activeProfile).toBe("Default");
     });
 
     it("does not confirm a profile delete while a sync owns the deck", async () => {
-        const { store, usb } = setup();
-        seedProfiles();
+        const { store, usb } = await setup();
+        await seedProfiles();
         const ask = vi.spyOn(useConfirmStore(), "ask");
         const toast = vi.spyOn(useAppStore(), "pushToast");
         usb.syncing = true;
@@ -598,8 +622,8 @@ describe("deviceStore two-sided delete", () => {
     });
 
     it("does not confirm a profile delete while a firmware update owns the deck", async () => {
-        const { store } = setup();
-        seedProfiles();
+        const { store } = await setup();
+        await seedProfiles();
         const firmware = useFirmwareStore();
         firmware.state = { ...idleFirmwareState(), phase: "writing" };
         const ask = vi.spyOn(useConfirmStore(), "ask");
@@ -614,9 +638,7 @@ describe("deviceStore two-sided delete", () => {
     });
 
     it("does not delete the only remaining profile", async () => {
-        const { store } = setup();
-        const profile = useProfileStore();
-        profile.profiles = [{ name: "main", isDefault: true }];
+        const { store } = await setup();
         const ask = vi.spyOn(useConfirmStore(), "ask");
 
         await expect(store.deleteProfile("main")).resolves.toBe(false);
@@ -626,7 +648,7 @@ describe("deviceStore two-sided delete", () => {
     });
 
     it("does nothing when the confirmation is declined", async () => {
-        const { store } = setup();
+        const { store } = await setup();
         vi.spyOn(useConfirmStore(), "ask").mockResolvedValue(false);
 
         await expect(store.deletePage("0")).resolves.toBe(false);
@@ -663,7 +685,7 @@ describe("deviceStore sync reading", () => {
     }
 
     it("runs the current plan explicitly and refreshes afterwards", async () => {
-        const { store } = setup();
+        const { store } = await setup();
         const usb = useUsbStore();
         const execute = vi
             .spyOn(usb, "executePlan")
@@ -692,7 +714,7 @@ describe("deviceStore sync reading", () => {
     });
 
     it("refuses to run when the reading says In sync", async () => {
-        const { store } = setup();
+        const { store } = await setup();
         const usb = useUsbStore();
         const execute = vi.spyOn(usb, "executePlan");
         store.snapshot = makeSnapshot({ plan: emptyDiffPlan() });
@@ -703,7 +725,7 @@ describe("deviceStore sync reading", () => {
     });
 
     it("refuses to sync while a firmware update owns the deck", async () => {
-        const { store } = setup();
+        const { store } = await setup();
         const usb = useUsbStore();
         const firmware = useFirmwareStore();
         const execute = vi.spyOn(usb, "executePlan");
@@ -725,7 +747,7 @@ describe("deviceStore sync reading", () => {
     });
 
     it("asks before a sync removes a deck profile", async () => {
-        const { store } = setup();
+        const { store } = await setup();
         const usb = useUsbStore();
         const execute = vi.spyOn(usb, "executePlan").mockResolvedValue(syncResult());
         const ask = vi.spyOn(useConfirmStore(), "ask").mockResolvedValue(true);
@@ -748,7 +770,7 @@ describe("deviceStore sync reading", () => {
     });
 
     it("toasts a stale plan and does not refresh when the plan expired during sync", async () => {
-        const { store, usb } = setup();
+        const { store, usb } = await setup();
         const toast = vi.spyOn(useAppStore(), "pushToast");
         const message = "This sync plan is out of date. Refresh the deck and review it again.";
         const before = makeSnapshot({
@@ -773,7 +795,7 @@ describe("deviceStore sync reading", () => {
     });
 
     it("refuses a plan when the snapshot has no plan id", async () => {
-        const { store } = setup();
+        const { store } = await setup();
         const usb = useUsbStore();
         const execute = vi.spyOn(usb, "executePlan");
         store.snapshot = makeSnapshot({
@@ -786,7 +808,7 @@ describe("deviceStore sync reading", () => {
     });
 
     it("runs nothing when the profile removal is declined", async () => {
-        const { store } = setup();
+        const { store } = await setup();
         const usb = useUsbStore();
         const execute = vi.spyOn(usb, "executePlan");
         vi.spyOn(useConfirmStore(), "ask").mockResolvedValue(false);
@@ -801,7 +823,7 @@ describe("deviceStore sync reading", () => {
     });
 
     it("does not ask when only pages and icons are removed", async () => {
-        const { store } = setup();
+        const { store } = await setup();
         const usb = useUsbStore();
         vi.spyOn(usb, "executePlan").mockResolvedValue(syncResult());
         const ask = vi.spyOn(useConfirmStore(), "ask");
@@ -847,7 +869,7 @@ describe("deviceStore snapshot ref", () => {
     });
 
     it("replaces one snapshot ref from exactly one snapshot request", async () => {
-        const { store } = setup();
+        const { store } = await setup();
         const next = makeSnapshot({
             info: deviceInfo,
             inventory: [row],
@@ -870,7 +892,7 @@ describe("deviceStore snapshot ref", () => {
     });
 
     it("keeps the last accepted snapshot when a refresh fails", async () => {
-        const { store } = setup();
+        const { store } = await setup();
         const first = makeSnapshot({ info: deviceInfo, inventory: [row] });
         mocks.snapshot.mockResolvedValueOnce({ ok: true, data: first });
         await store.refresh();
@@ -894,7 +916,7 @@ describe("deviceStore snapshot ref", () => {
     });
 
     it("marks an offline snapshot stale and not syncable", async () => {
-        const { store, usb } = setup();
+        const { store, usb } = await setup();
         const first = makeSnapshot({ info: deviceInfo, inventory: [row] });
         mocks.snapshot.mockResolvedValueOnce({ ok: true, data: first });
         await store.refresh();
@@ -922,7 +944,7 @@ describe("deviceStore snapshot ref", () => {
     });
 
     it("shows a failed plan explicitly and disables sync", async () => {
-        const { store } = setup();
+        const { store } = await setup();
         const usb = useUsbStore();
         const execute = vi.spyOn(usb, "executePlan");
         const error = "Page main/0.json could not be read: invalid JSON";
@@ -939,7 +961,7 @@ describe("deviceStore snapshot ref", () => {
     });
 
     it("discards a late offline answer after reconnect", async () => {
-        const { store, usb } = setup();
+        const { store, usb } = await setup();
         usb.status = { state: DeviceState.Disconnected, label: "Disconnected" };
         let resolveOffline: (value: ReturnType<typeof okSnapshot>) => void = () => undefined;
         mocks.snapshot.mockImplementationOnce(
@@ -972,7 +994,7 @@ describe("deviceStore snapshot ref", () => {
     });
 
     it("discards a live result that arrives after the deck disconnected", async () => {
-        const { store, usb } = setup();
+        const { store, usb } = await setup();
         const first = makeSnapshot({ info: deviceInfo, inventory: [row] });
         mocks.snapshot.mockResolvedValueOnce({ ok: true, data: first });
         await store.refresh();
@@ -1019,7 +1041,7 @@ describe("deviceStore Device → Files delete", () => {
     });
 
     it("is disabled while a sync owns the deck", async () => {
-        const { store, usb } = setup();
+        const { store, usb } = await setup();
         usb.syncing = true;
 
         await expect(store.remove(deviceOnlyIcon)).resolves.toBe(false);
@@ -1029,7 +1051,7 @@ describe("deviceStore Device → Files delete", () => {
     });
 
     it("is disabled while a firmware update owns the deck", async () => {
-        const { store } = setup();
+        const { store } = await setup();
         const firmware = useFirmwareStore();
         firmware.state = { ...idleFirmwareState(), phase: "writing" };
 
@@ -1040,7 +1062,7 @@ describe("deviceStore Device → Files delete", () => {
     });
 
     it("reports a missing deck file as an error", async () => {
-        const { store } = setup();
+        const { store } = await setup();
         const toast = vi.spyOn(useAppStore(), "pushToast");
         mocks.deleteFile.mockResolvedValue({ ok: false, error: "File not found" });
 

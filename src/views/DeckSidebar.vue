@@ -1,10 +1,8 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { ref } from "vue";
 import { FilePlus2, PanelRight, Plus, Trash2 } from "@lucide/vue";
 import { BOARD_SIZE } from "@shared/schema";
 import { pageLabel } from "@shared/pages";
-import type { PageConfig } from "@shared/types";
-import { storageClient } from "@/ipc/client";
 import { useAppStore } from "@/stores/appStore";
 import EmptyState from "@/components/ui/EmptyState.vue";
 import IconButton from "@/components/ui/IconButton.vue";
@@ -18,61 +16,18 @@ const profile = useProfileStore();
 const device = useDeviceStore();
 const deletingPageId = ref<string | null>(null);
 
-const previews = ref<Record<string, PageConfig>>({});
-let previewSeq = 0;
-
-const pageKey = computed(() => profile.pages.map((page) => page.id).join(","));
-
-watch(
-    [() => profile.activeProfile, pageKey],
-    async () => {
-        const seq = ++previewSeq;
-        const entries: Record<string, PageConfig> = {};
-        await Promise.all(
-            profile.pages.map(async (page) => {
-                if (page.id === profile.currentPageId) {
-                    entries[page.id] = profile.currentPage;
-                    return;
-                }
-                const result = await storageClient.loadPage(profile.activeProfile, page.id);
-                if (result.ok) {
-                    entries[page.id] = result.data;
-                }
-            }),
-        );
-        if (seq === previewSeq) {
-            previews.value = entries;
-        }
-    },
-    { immediate: true },
-);
-
-// Keep the open page's thumbnail live while its keys are edited.
-watch(
-    () => profile.currentPage,
-    (page) => {
-        const id = profile.currentPageId;
-        if (id !== null) {
-            previews.value = { ...previews.value, [id]: page };
-        }
-    },
-    { deep: true },
-);
-
-function cells(id: string): Array<string | undefined> {
-    const page = previews.value[id];
-    return Array.from({ length: BOARD_SIZE }, (_, index) => {
-        const button = page?.buttons[String(index)];
-        return button?.backgroundColor;
-    });
+function cells(id: string): readonly (string | undefined)[] {
+    return (
+        profile.editor.thumbnails[id]?.cells ?? Array.from({ length: BOARD_SIZE }, () => undefined)
+    );
 }
 
 function selectPage(id: string): void {
-    void profile.selectPage(id);
+    void profile.intents.selectPage(id);
 }
 
 function createPage(): void {
-    void profile.createPage();
+    void profile.intents.createPage();
 }
 
 async function removePage(id: string): Promise<void> {
@@ -105,23 +60,23 @@ async function removePage(id: string): Promise<void> {
             <IconButton
                 label="New page"
                 variant="ghost"
-                :disabled="!profile.hasProfile"
+                :disabled="!profile.session.hasProfile"
                 @click="createPage"
             >
                 <Plus :size="14" />
             </IconButton>
         </div>
-        <ScrollArea v-if="profile.pages.length > 0" class="page-list">
+        <ScrollArea v-if="profile.session.pages.length > 0" class="page-list">
             <div
-                v-for="page in profile.pages"
+                v-for="page in profile.session.pages"
                 :key="page.id"
                 class="page-card"
-                :class="{ 'page-card--active': page.id === profile.currentPageId }"
+                :class="{ 'page-card--active': page.id === profile.session.currentPageId }"
             >
                 <button
                     class="page-card__select"
                     type="button"
-                    :aria-current="page.id === profile.currentPageId ? 'page' : undefined"
+                    :aria-current="page.id === profile.session.currentPageId ? 'page' : undefined"
                     @click="selectPage(page.id)"
                 >
                     <span class="page-thumb" aria-hidden="true">
@@ -151,7 +106,7 @@ async function removePage(id: string): Promise<void> {
         </ScrollArea>
 
         <EmptyState
-            v-else-if="profile.hasProfile"
+            v-else-if="profile.session.hasProfile"
             title="No pages yet"
             description="Create a page to start placing keys."
             :icon="FilePlus2"
@@ -162,7 +117,7 @@ async function removePage(id: string): Promise<void> {
             {{ device.deckWriteBlockedReason }}
         </p>
 
-        <p v-if="!profile.hasProfile" class="deck-sidebar__hint">
+        <p v-if="!profile.session.hasProfile" class="deck-sidebar__hint">
             Choose a profile above, or create one from the profile menu.
         </p>
     </div>

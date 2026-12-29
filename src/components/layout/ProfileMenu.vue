@@ -56,7 +56,7 @@ onBeforeUnmount(() => document.removeEventListener("mousedown", onDocumentPointe
 
 function choose(name: string): void {
     close();
-    void profile.selectProfile(name);
+    void profile.intents.selectProfile(name);
 }
 
 function toggleRowMenu(name: string, event: MouseEvent): void {
@@ -66,7 +66,7 @@ function toggleRowMenu(name: string, event: MouseEvent): void {
 
 async function setDefault(name: string): Promise<void> {
     rowMenu.value = null;
-    await profile.setDefaultProfile(name);
+    await profile.intents.setDefaultProfile(name);
 }
 
 function startRename(name: string): void {
@@ -97,20 +97,20 @@ async function submitEdit(): Promise<void> {
     if (current === "create") {
         // Close on success; on failure the form stays open with the typed
         // name so it can be corrected.
-        if (await profile.createProfile(name)) {
+        if (await profile.intents.createProfile(name)) {
             close();
         }
         return;
     }
     cancelEdit();
-    if (current === "rename" && name !== profile.activeProfile) {
-        await profile.renameProfile(profile.activeProfile, name);
+    if (current === "rename" && name !== profile.session.activeProfile) {
+        await profile.intents.renameProfile(profile.session.activeProfile, name);
     }
 }
 
 async function exportProfile(name: string): Promise<void> {
     rowMenu.value = null;
-    await profile.exportProfile(name);
+    await profile.intents.exportProfile(name);
 }
 
 async function deleteProfile(name: string): Promise<void> {
@@ -120,7 +120,7 @@ async function deleteProfile(name: string): Promise<void> {
 
 async function importProfile(): Promise<void> {
     close();
-    await profile.importProfile();
+    await profile.intents.importProfile();
 }
 </script>
 
@@ -149,7 +149,9 @@ async function importProfile(): Promise<void> {
             aria-labelledby="profile-section-title"
             @click="toggleOpen"
         >
-            <span class="profile-menu__value">{{ profile.activeProfile || "Select…" }}</span>
+            <span class="profile-menu__value">{{
+                profile.session.activeProfile || "Select…"
+            }}</span>
             <ChevronDown :size="14" />
         </button>
 
@@ -181,11 +183,16 @@ async function importProfile(): Promise<void> {
             </div>
 
             <ul class="profile-menu__list">
-                <li v-for="item in profile.profiles" :key="item.name" class="profile-menu__row">
+                <li
+                    v-for="item in profile.session.profiles"
+                    :key="item.name"
+                    class="profile-menu__row"
+                >
                     <button
                         class="profile-menu__item"
                         :class="{
-                            'profile-menu__item--active': item.name === profile.activeProfile,
+                            'profile-menu__item--active':
+                                item.name === profile.session.activeProfile,
                         }"
                         type="button"
                         role="menuitem"
@@ -251,7 +258,9 @@ async function importProfile(): Promise<void> {
                 </li>
             </ul>
 
-            <p v-if="profile.profiles.length === 0" class="profile-menu__empty">No profiles yet.</p>
+            <p v-if="profile.session.profiles.length === 0" class="profile-menu__empty">
+                No profiles yet.
+            </p>
             <p v-if="busy" class="profile-menu__blocked">
                 Profile changes are unavailable. {{ busy }}.
             </p>
