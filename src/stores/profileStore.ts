@@ -10,6 +10,7 @@ import {
     isKeyOccupied,
     moveKey as moveKeyOperation,
     pasteKeys,
+    pasteTargets,
 } from "@/editor/pageOperations";
 import type { KeyClipboard } from "@/editor/pageOperations";
 import type { SaveState } from "@/editor/saveStatus";
@@ -176,6 +177,37 @@ export const useProfileStore = defineStore("profile", () => {
         historyVersion.value++;
     }
 
+    /** Coalesce key includes the key, so typing on two keys stays two steps. */
+    function keyCoalesce(field: string): string | undefined {
+        const key = selectedKey.value;
+        return key === null ? undefined : `key:${key}:${field}`;
+    }
+
+    /** Bulk coalescing includes the sorted selection. */
+    function bulkCoalesce(field: string): string | undefined {
+        if (selectedKeys.value.length === 0) {
+            return undefined;
+        }
+        const keys = [...selectedKeys.value].sort((a, b) => Number(a) - Number(b)).join(",");
+        return `bulk:${keys}:${field}`;
+    }
+
+    function breakCoalescing(): void {
+        const id = historyPageId();
+        if (id !== null) {
+            history.breakCoalescing(id);
+        }
+    }
+
+    function clearDeferredProfile(name: string): void {
+        const prefix = `${name}/`;
+        for (const key of [...deferredPages.keys()]) {
+            if (key.startsWith(prefix)) {
+                deferredPages.delete(key);
+            }
+        }
+    }
+
     async function writeCurrentPage(): Promise<boolean> {
         const profile = activeProfile.value;
         const id = currentPageId.value;
@@ -297,11 +329,19 @@ export const useProfileStore = defineStore("profile", () => {
         return flushPending();
     }
 
-    async function refreshProfiles(): Promise<void> {
+    async function refreshProfiles(options: { initial?: boolean } = {}): Promise<boolean> {
         const result = await storageClient.listProfiles();
         if (!result.ok) {
-            loadError.value = result.error;
-            return;
+            if (options.initial === true) {
+                loadError.value = result.error;
+            } else {
+                // A later refresh failure must not blank a loaded board; show
+                // it as transient feedback with a retry instead.
+                useAppStore().pushToast("error", result.error, {
+                    action: { label: "Try again", run: () => void refreshProfiles() },
+                });
+            }
+            return false;
         }
         loadError.value = null;
         profiles.value = result.data;
@@ -313,11 +353,13 @@ export const useProfileStore = defineStore("profile", () => {
             activeProfile.value !== "" &&
             !result.data.some((p) => p.name === activeProfile.value)
         ) {
+            const missing = activeProfile.value;
             resetDocument();
-            history.clear();
+            history.clearProfile(missing);
             historyVersion.value++;
             pages.value = [];
         }
+        return true;
     }
 
     async function refreshPages(profile: string | null = activeProfile.value): Promise<void> {
@@ -342,6 +384,7 @@ export const useProfileStore = defineStore("profile", () => {
 
     /** Drop the page-level document, leaving the active profile in place. */
     function clearDocument(): void {
+        breakCoalescing();
         clearAutosaveTimer();
         // Discard a page listing and page load still in flight for the document being dropped.
         pagesRequestSeq++;
@@ -359,9 +402,11 @@ export const useProfileStore = defineStore("profile", () => {
     }
 
     function resetDocument(): void {
+        if (activeProfile.value !== "") {
+            clearDeferredProfile(activeProfile.value);
+        }
         clearDocument();
         activeProfile.value = "";
-        deferredPages.clear();
     }
 
     async function loadPage(id: string, options: { fromDisk?: boolean } = {}): Promise<boolean> {
@@ -369,12 +414,17 @@ export const useProfileStore = defineStore("profile", () => {
         if (profile === "") {
             return false;
         }
+        breakCoalescing();
+        const seq = ++pageLoadSeq;
         const key = pageHistoryKey(profile, id);
         if (options.fromDisk) {
             deferredPages.delete(key);
         } else {
             const deferred = deferredPages.get(key);
             if (deferred !== undefined) {
+                if (seq !== pageLoadSeq || activeProfile.value !== profile) {
+                    return false;
+                }
                 deferredPages.delete(key);
                 currentPage.value = clonePageConfig(deferred);
                 currentPageId.value = id;
@@ -386,20 +436,20 @@ export const useProfileStore = defineStore("profile", () => {
                 externalChange.value = null;
                 pageLoading.value = false;
                 changeRevision++;
+                history.breakCoalescing(key);
                 return true;
             }
         }
 
-        const seq = ++pageLoadSeq;
         pageLoading.value = true;
         const result = await storageClient.loadPage(profile, id).finally(() => {
             if (seq === pageLoadSeq) {
                 pageLoading.value = false;
             }
         });
-        // The user switched profiles while this page was loading; the new
-        // profile owns the document now.
-        if (activeProfile.value !== profile) {
+        // A newer load, or a profile switch (including A -> B -> A), owns the
+        // document now; this response is stale.
+        if (seq !== pageLoadSeq || activeProfile.value !== profile) {
             return false;
         }
         if (!result.ok) {
@@ -418,6 +468,7 @@ export const useProfileStore = defineStore("profile", () => {
             history.clear(key);
             historyVersion.value++;
         }
+        history.breakCoalescing(key);
         return true;
     }
 
@@ -452,7 +503,7 @@ export const useProfileStore = defineStore("profile", () => {
     async function initProfiles(): Promise<void> {
         initializing.value = true;
         try {
-            await refreshProfiles();
+            await refreshProfiles({ initial: true });
             if (profiles.value.length === 0) {
                 return;
             }
@@ -538,19 +589,27 @@ export const useProfileStore = defineStore("profile", () => {
     }
 
     function selectKey(index: string | null, extend = false): void {
+        const previous = selectedKeys.value;
         if (index === null || !isValidBoardIndex(index)) {
             selectedKeys.value = [];
+            breakCoalescing();
             return;
         }
         if (extend) {
-            if (selectedKeys.value.includes(index)) {
-                selectedKeys.value = selectedKeys.value.filter((key) => key !== index);
+            if (previous.includes(index)) {
+                selectedKeys.value = previous.filter((key) => key !== index);
             } else {
-                selectedKeys.value = [...selectedKeys.value, index];
+                selectedKeys.value = [...previous, index];
             }
-            return;
+        } else {
+            selectedKeys.value = [index];
         }
-        selectedKeys.value = [index];
+        if (
+            selectedKeys.value.length !== previous.length ||
+            selectedKeys.value.some((key, position) => key !== previous[position])
+        ) {
+            breakCoalescing();
+        }
     }
 
     function isKeySelected(index: string): boolean {
@@ -564,6 +623,7 @@ export const useProfileStore = defineStore("profile", () => {
         }
         if (!selectedKeys.value.includes(index)) {
             selectedKeys.value = [...selectedKeys.value, index];
+            breakCoalescing();
         }
     }
 
@@ -592,7 +652,7 @@ export const useProfileStore = defineStore("profile", () => {
         if ((existing?.label ?? "") === value) {
             return;
         }
-        recordHistory("label");
+        recordHistory(keyCoalesce("label"));
         const button = ensureSelectedButton();
         if (!button) {
             return;
@@ -613,7 +673,7 @@ export const useProfileStore = defineStore("profile", () => {
         if ((existing?.backgroundColor ?? "") === value) {
             return;
         }
-        recordHistory("background");
+        recordHistory(keyCoalesce("background"));
         const button = ensureSelectedButton();
         if (!button) {
             return;
@@ -682,7 +742,7 @@ export const useProfileStore = defineStore("profile", () => {
         if (button.click[index] === value) {
             return;
         }
-        recordHistory(`step:${index}`);
+        recordHistory(keyCoalesce(`step:${index}`));
         const next = [...button.click];
         next[index] = value;
         button.click = next;
@@ -733,7 +793,7 @@ export const useProfileStore = defineStore("profile", () => {
         if (selectedKeys.value.length === 0) {
             return;
         }
-        recordHistory("bulk:background");
+        recordHistory(bulkCoalesce("background"));
         for (const key of selectedKeys.value) {
             const button = ensureButton(key);
             if (value === "") {
@@ -790,6 +850,7 @@ export const useProfileStore = defineStore("profile", () => {
             return;
         }
         currentPage.value = previous;
+        pruneSelection();
         touch();
     }
 
@@ -804,7 +865,18 @@ export const useProfileStore = defineStore("profile", () => {
             return;
         }
         currentPage.value = next;
+        pruneSelection();
         touch();
+    }
+
+    /** Drop selected keys that no longer exist after an undo or redo. */
+    function pruneSelection(): void {
+        const kept = selectedKeys.value.filter(
+            (key) => currentPage.value.buttons[key] !== undefined,
+        );
+        if (kept.length !== selectedKeys.value.length) {
+            selectedKeys.value = kept;
+        }
     }
 
     /** Copy the occupied keys of the selection into the app clipboard. */
@@ -817,28 +889,47 @@ export const useProfileStore = defineStore("profile", () => {
         return true;
     }
 
+    function currentPasteAnchor(): string | null {
+        const selected = [...selectedKeys.value].sort((a, b) => Number(a) - Number(b));
+        if (selected[0] !== undefined) {
+            return selected[0];
+        }
+        for (let index = 0; index < 15; index++) {
+            if (!isKeyOccupied(currentPage.value, String(index))) {
+                return String(index);
+            }
+        }
+        return null;
+    }
+
+    /** Target keys a paste would replace; empty when the paste is free. */
+    function pasteConflicts(): string[] {
+        if (currentPageId.value === null || clipboard.value === null) {
+            return [];
+        }
+        const anchor = currentPasteAnchor();
+        if (anchor === null) {
+            return [];
+        }
+        return pasteTargets(clipboard.value, anchor)
+            .filter((target) => isKeyOccupied(currentPage.value, target.key))
+            .map((target) => target.key);
+    }
+
     /**
      * Paste the clipboard at the first selected key (or the first free key
-     * when nothing is selected). The whole paste is one undo step.
+     * when nothing is selected). Occupied targets refuse the paste unless
+     * `overwrite` is explicit; the whole paste is one undo step.
      */
-    function pasteClipboard(): boolean {
+    function pasteClipboard(overwrite = false): boolean {
         if (currentPageId.value === null || clipboard.value === null) {
             return false;
         }
-        const selected = [...selectedKeys.value].sort((a, b) => Number(a) - Number(b));
-        let anchor = selected[0];
-        if (anchor === undefined) {
-            for (let index = 0; index < 15; index++) {
-                if (!isKeyOccupied(currentPage.value, String(index))) {
-                    anchor = String(index);
-                    break;
-                }
-            }
-        }
-        if (anchor === undefined) {
+        const anchor = currentPasteAnchor();
+        if (anchor === null) {
             return false;
         }
-        const next = pasteKeys(currentPage.value, clipboard.value, anchor);
+        const next = pasteKeys(currentPage.value, clipboard.value, anchor, { overwrite });
         if (next === null) {
             return false;
         }
@@ -863,6 +954,12 @@ export const useProfileStore = defineStore("profile", () => {
         recordHistory();
         currentPage.value = result.page;
         selectedKeys.value = result.placed;
+        if (result.skipped.length > 0) {
+            useAppStore().pushToast(
+                "warning",
+                `Copied ${result.placed.length} of ${result.placed.length + result.skipped.length} keys. There was no free key for the rest.`,
+            );
+        }
         touch();
         return true;
     }
@@ -882,9 +979,10 @@ export const useProfileStore = defineStore("profile", () => {
         recordHistory();
         currentPage.value = next;
         if (selectedKeys.value.includes(from)) {
-            selectedKeys.value = swap
+            const moved = swap
                 ? selectedKeys.value.map((key) => (key === from ? to : key === to ? from : key))
                 : [...selectedKeys.value.filter((key) => key !== from), to];
+            selectedKeys.value = [...new Set(moved)];
         }
         touch();
         return true;
@@ -941,9 +1039,16 @@ export const useProfileStore = defineStore("profile", () => {
         if (renamed !== newName.trim()) {
             useAppStore().pushToast("info", `Profile name saved as "${renamed}"`);
         }
-        history.clear();
+        history.renameProfile(oldName, renamed);
         historyVersion.value++;
-        deferredPages.clear();
+        const deferredPrefix = `${oldName}/`;
+        const movedDeferred = [...deferredPages.entries()].filter(([key]) =>
+            key.startsWith(deferredPrefix),
+        );
+        for (const [key, page] of movedDeferred) {
+            deferredPages.delete(key);
+            deferredPages.set(`${renamed}/${key.slice(deferredPrefix.length)}`, page);
+        }
         if (activeProfile.value === oldName) {
             activeProfile.value = renamed;
         }
@@ -982,15 +1087,11 @@ export const useProfileStore = defineStore("profile", () => {
         // Drop the profile from the listing now, so no write can target it
         // while the fresh listing is still on its way.
         profiles.value = profiles.value.filter((item) => item.name !== name);
-        for (const key of [...deferredPages.keys()]) {
-            if (key.startsWith(`${name}/`)) {
-                deferredPages.delete(key);
-            }
-        }
+        clearDeferredProfile(name);
+        history.clearProfile(name);
+        historyVersion.value++;
         if (activeWasDeleted) {
             resetDocument();
-            history.clear();
-            historyVersion.value++;
         }
 
         await refreshProfiles();
@@ -1160,6 +1261,7 @@ export const useProfileStore = defineStore("profile", () => {
         redo,
         copySelectedKeys,
         pasteClipboard,
+        pasteConflicts,
         duplicateSelectedKeys,
         moveKey,
         setImageNameOnKey,

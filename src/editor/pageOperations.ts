@@ -88,45 +88,80 @@ export function copyKeys(page: PageConfig, keys: readonly string[]): KeyClipboar
     };
 }
 
-/**
- * Paste the clipboard at the anchor key, preserving relative positions.
- * Cells that fall outside the board are skipped; cells inside replace the
- * target content (one explicit user action, undoable as a whole).
- */
-export function pasteKeys(
-    page: PageConfig,
-    clipboard: KeyClipboard,
-    anchorKey: string,
-): PageConfig | null {
+export interface PasteTarget {
+    key: string;
+    button: ButtonConfig;
+}
+
+/** Resolve the clipboard cells to board keys at an anchor, skipping off-board cells. */
+export function pasteTargets(clipboard: KeyClipboard, anchorKey: string): PasteTarget[] {
     const anchor = indexOfKey(anchorKey);
     if (anchor === null || clipboard.cells.length === 0) {
-        return null;
+        return [];
     }
     const anchorRow = Math.floor(anchor / BOARD_COLS);
     const anchorCol = anchor % BOARD_COLS;
-    const next = clonePageConfig(page);
-    let placed = 0;
+    const targets: PasteTarget[] = [];
     for (const cell of clipboard.cells) {
         const row = anchorRow + cell.row;
         const col = anchorCol + cell.col;
         if (row < 0 || row >= BOARD_ROWS || col < 0 || col >= BOARD_COLS) {
             continue;
         }
-        next.buttons[String(row * BOARD_COLS + col)] = cloneButton(cell.button);
-        placed++;
+        targets.push({
+            key: String(row * BOARD_COLS + col),
+            button: cloneButton(cell.button),
+        });
     }
-    return placed > 0 ? next : null;
+    return targets;
+}
+
+export interface PasteOptions {
+    /** Allow replacing occupied target keys; defaults to refusing. */
+    overwrite?: boolean;
+}
+
+/**
+ * Paste the clipboard at the anchor key, preserving relative positions.
+ * Cells that fall outside the board are skipped. An occupied target refuses
+ * the paste unless `overwrite` is explicit, so a paste never discards content
+ * silently; the whole paste is one undoable change.
+ */
+export function pasteKeys(
+    page: PageConfig,
+    clipboard: KeyClipboard,
+    anchorKey: string,
+    options: PasteOptions = {},
+): PageConfig | null {
+    const targets = pasteTargets(clipboard, anchorKey);
+    if (targets.length === 0) {
+        return null;
+    }
+    if (options.overwrite !== true && targets.some((target) => isKeyOccupied(page, target.key))) {
+        return null;
+    }
+    const next = clonePageConfig(page);
+    for (const target of targets) {
+        next.buttons[target.key] = cloneButton(target.button);
+    }
+    return next;
+}
+
+export interface DuplicateResult {
+    page: PageConfig;
+    /** Keys that received a copy. */
+    placed: string[];
+    /** Source keys that had no free key left to copy into. */
+    skipped: string[];
 }
 
 /**
  * Duplicate the occupied selection into free keys. Each copy takes the next
  * free key after its source (wrapping around the board); sources are never
- * overwritten. Returns the new page and the keys that received a copy.
+ * overwritten. When fewer free keys than sources exist, `skipped` names the
+ * sources without a copy so the UI can tell the user.
  */
-export function duplicateKeys(
-    page: PageConfig,
-    keys: readonly string[],
-): { page: PageConfig; placed: string[] } | null {
+export function duplicateKeys(page: PageConfig, keys: readonly string[]): DuplicateResult | null {
     const sources = [...new Set(keys)]
         .filter((key) => isKeyOccupied(page, key))
         .sort((a, b) => Number(a) - Number(b));
@@ -135,6 +170,7 @@ export function duplicateKeys(
     }
     const next = clonePageConfig(page);
     const placed: string[] = [];
+    const skipped: string[] = [];
     for (const source of sources) {
         const start = Number(source);
         let target: number | null = null;
@@ -146,6 +182,7 @@ export function duplicateKeys(
             }
         }
         if (target === null) {
+            skipped.push(source);
             continue;
         }
         const targetKey = String(target);
@@ -155,7 +192,7 @@ export function duplicateKeys(
     if (placed.length === 0) {
         return null;
     }
-    return { page: next, placed };
+    return { page: next, placed, skipped };
 }
 
 export interface MoveKeyOptions {

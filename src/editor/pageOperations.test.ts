@@ -7,6 +7,7 @@ import {
     isKeyOccupied,
     moveKey,
     pasteKeys,
+    pasteTargets,
 } from "./pageOperations";
 
 function key(overrides: Partial<NonNullable<PageConfig["buttons"][string]>> = {}) {
@@ -102,6 +103,24 @@ describe("page operations", () => {
         expect(Object.keys(clipped.buttons).sort()).toEqual(["1", "13", "6"]);
     });
 
+    it("refuses to overwrite occupied keys on paste unless overwrite is explicit", () => {
+        const page: PageConfig = {
+            buttons: {
+                "0": key({ label: "Source" }),
+                "1": key({ label: "Target" }),
+            },
+        };
+        const clipboard = copyKeys(page, ["0"])!;
+        expect(pasteTargets(clipboard, "1").map((target) => target.key)).toEqual(["1"]);
+
+        expect(pasteKeys(page, clipboard, "1")).toBeNull();
+        expect(page.buttons["1"]?.label).toBe("Target");
+
+        const replaced = pasteKeys(page, clipboard, "1", { overwrite: true })!;
+        expect(replaced.buttons["1"]?.label).toBe("Source");
+        expect(replaced.buttons["0"]?.label).toBe("Source");
+    });
+
     it("duplicates into the next free keys and reports the placed keys", () => {
         const page: PageConfig = {
             buttons: {
@@ -112,9 +131,23 @@ describe("page operations", () => {
         };
         const result = duplicateKeys(page, ["0", "1"])!;
         expect(result.placed).toEqual(["3", "4"]);
+        expect(result.skipped).toEqual([]);
         expect(result.page.buttons["3"]?.label).toBe("A");
         expect(result.page.buttons["4"]?.label).toBe("B");
         expect(result.page.buttons["0"]?.label).toBe("A");
+    });
+
+    it("reports sources skipped when fewer free keys than copies exist", () => {
+        const buttons: PageConfig["buttons"] = {};
+        for (let index = 0; index < 13; index++) {
+            buttons[String(index)] = key({ label: `K${index}` });
+        }
+        const result = duplicateKeys({ buttons }, ["0", "1", "2"])!;
+        expect(result.placed).toEqual(["13", "14"]);
+        expect(result.skipped).toEqual(["2"]);
+        expect(result.page.buttons["13"]?.label).toBe("K0");
+        expect(result.page.buttons["14"]?.label).toBe("K1");
+        expect(result.page.buttons["2"]?.label).toBe("K2");
     });
 
     it("returns null when there is no free key to duplicate into", () => {

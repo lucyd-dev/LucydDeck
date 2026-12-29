@@ -117,6 +117,14 @@ export class PageDocumentHistory {
         return (this.pages.get(pageId)?.future.length ?? 0) > 0;
     }
 
+    /** Stop coalescing further edits into the last entry for one page. */
+    breakCoalescing(pageId: string): void {
+        const state = this.pages.get(pageId);
+        if (state !== undefined) {
+            this.resetCoalescing(state);
+        }
+    }
+
     /** Clear one page's history, or every page when `pageId` is omitted. */
     clear(pageId?: string): void {
         if (pageId === undefined) {
@@ -124,5 +132,31 @@ export class PageDocumentHistory {
             return;
         }
         this.pages.delete(pageId);
+    }
+
+    /** Clear every page history that belongs to one profile. */
+    clearProfile(profile: string): void {
+        const prefix = `${profile}/`;
+        for (const key of [...this.pages.keys()]) {
+            if (key.startsWith(prefix)) {
+                this.pages.delete(key);
+            }
+        }
+    }
+
+    /** Carry a profile's page histories over to its new name. */
+    renameProfile(oldProfile: string, newProfile: string): void {
+        const oldPrefix = `${oldProfile}/`;
+        const moved: Array<[string, PageHistory]> = [];
+        for (const [key, state] of [...this.pages.entries()]) {
+            if (key.startsWith(oldPrefix)) {
+                moved.push([`${newProfile}/${key.slice(oldPrefix.length)}`, state]);
+                this.pages.delete(key);
+            }
+        }
+        for (const [key, state] of moved) {
+            this.resetCoalescing(state);
+            this.pages.set(key, state);
+        }
     }
 }

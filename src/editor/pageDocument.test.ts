@@ -142,4 +142,30 @@ describe("PageDocumentHistory", () => {
         history.record("page-0", page("Home"));
         expect(history.canRedo("page-0")).toBe(false);
     });
+
+    it("breaks coalescing for a selection or page change", () => {
+        const history = new PageDocumentHistory();
+        history.record("page-0", page("H"), { coalesce: "key:0:label", now: 1000 });
+        history.breakCoalescing("page-0");
+        history.record("page-0", page("Ho"), { coalesce: "key:0:label", now: 1100 });
+        expect(history.undo("page-0", page("Home"))).toEqual(page("Ho"));
+        expect(history.canUndo("page-0")).toBe(true);
+    });
+
+    it("clears or renames one profile's histories without touching another", () => {
+        const history = new PageDocumentHistory();
+        history.record("main/0", page("Main 0"));
+        history.record("main/1", page("Main 1"));
+        history.record("work/0", page("Work 0"));
+
+        history.renameProfile("main", "personal");
+        expect(history.canUndo("main/0")).toBe(false);
+        expect(history.canUndo("personal/0")).toBe(true);
+        expect(history.undo("personal/1", page("Main 1 changed"))).toEqual(page("Main 1"));
+        expect(history.canUndo("work/0")).toBe(true);
+
+        history.clearProfile("personal");
+        expect(history.canUndo("personal/0")).toBe(false);
+        expect(history.canUndo("work/0")).toBe(true);
+    });
 });
