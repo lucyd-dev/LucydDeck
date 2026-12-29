@@ -33,8 +33,8 @@ const device: DeviceInventory = {
         { name: "gaming", pages: [{ id: "0", hash: 888 }] },
     ],
     icons: [
-        { filename: "github.png", hash: 444 },
-        { filename: "device-only.png", hash: 666 },
+        { name: "github", hash: 444 },
+        { name: "device-only", hash: 666 },
     ],
 };
 
@@ -87,7 +87,7 @@ describe("device inventory", () => {
         const rows = buildInventory(local, {
             ...device,
             profiles: [],
-            icons: [{ filename: "github.png", hash: null }],
+            icons: [{ name: "github", hash: null }],
         });
         expect(rows.find((row) => row.key === "icon:github")).toMatchObject({
             localHash: "444",
