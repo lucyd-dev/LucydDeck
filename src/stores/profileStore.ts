@@ -5,70 +5,14 @@ import { useAppStore } from "@/stores/appStore";
 import {
     AUTOSAVE_DELAY_MS,
     PageDocument,
-    type ExternalChange,
     type PageDocumentProjection,
-    type PageThumbnails,
 } from "@/editor/pageDocument";
+import type { EditorProjection, KeyView, SessionProjection } from "@/editor/projections";
 import { nextPageId } from "@/editor/pageIds";
 import { isKeyOccupied } from "@/editor/pageOperations";
 import type { KeyClipboard } from "@/editor/pageOperations";
-import type { SaveState } from "@/editor/saveStatus";
 import { BOARD_SIZE, isValidBoardIndex } from "@shared/schema";
-import type { ButtonConfig, PageConfig, PageMeta, ProfileMeta } from "@shared/types";
-
-export interface SessionProjection {
-    profiles: readonly ProfileMeta[];
-    activeProfile: string;
-    pages: readonly PageMeta[];
-    currentPageId: string | null;
-    defaultProfile: string | null;
-    initializing: boolean;
-    pageLoading: boolean;
-    loadError: string | null;
-    hasProfile: boolean;
-    hasPage: boolean;
-}
-
-export interface KeyView {
-    index: number;
-    key: string;
-    button?: ButtonConfig;
-    occupied: boolean;
-    selected: boolean;
-    multiSelected: boolean;
-}
-
-export interface EditorProjection {
-    page: Readonly<PageConfig>;
-    board: readonly KeyView[];
-    selection: {
-        keys: readonly string[];
-        key: string | null;
-        count: number;
-        isMulti: boolean;
-        canCopy: boolean;
-        canPaste: boolean;
-        canDuplicate: boolean;
-        pasteConflicts: readonly string[];
-    };
-    selected: {
-        key: string | null;
-        button?: ButtonConfig;
-        steps: readonly string[];
-        invalidStepCount: number;
-    };
-    history: {
-        canUndo: boolean;
-        canRedo: boolean;
-    };
-    save: {
-        state: SaveState;
-        dirty: boolean;
-        invalidStepCount: number;
-        externalChange: ExternalChange | null;
-    };
-    thumbnails: PageThumbnails;
-}
+import type { PageConfig, PageMeta, ProfileMeta } from "@shared/types";
 
 function pasteAnchor(page: Readonly<PageConfig>, selected: readonly string[]): string | null {
     const sorted = [...selected].sort((a, b) => Number(a) - Number(b));
@@ -195,7 +139,6 @@ export const useProfileStore = defineStore("profile", () => {
                 key: selectedKey,
                 button: selectedButton,
                 steps: selectedButton?.click ?? [],
-                invalidStepCount: doc.invalidStepCount,
             },
             history: {
                 canUndo: doc.canUndo,

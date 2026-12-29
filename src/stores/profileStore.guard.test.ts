@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { createPinia, setActivePinia } from "pinia";
+import { useProfileStore } from "./profileStore";
 
 const ROOT = process.cwd();
 
@@ -51,6 +53,49 @@ describe("profile surface guard", () => {
             [],
         );
         expect(violations(/storageClient/, ["src/views/DeckSidebar.vue"])).toEqual([]);
+    });
+
+    it("documents the complete intent list", () => {
+        setActivePinia(createPinia());
+        const store = useProfileStore();
+        expect(Object.keys(store.intents).sort()).toEqual(
+            [
+                "addKeyToSelection",
+                "addStep",
+                "applyPageDeleted",
+                "applyProfileDeleted",
+                "assignIcon",
+                "checkExternalChanges",
+                "clearKeys",
+                "copySelection",
+                "createPage",
+                "createProfile",
+                "duplicateSelection",
+                "exportProfile",
+                "flushPending",
+                "importProfile",
+                "init",
+                "keepLocalPage",
+                "moveKey",
+                "moveStep",
+                "pasteSelection",
+                "redo",
+                "reloadExternalPage",
+                "removeStep",
+                "renameProfile",
+                "saveNow",
+                "selectKey",
+                "selectPage",
+                "selectProfile",
+                "setBackgroundColor",
+                "setDefaultProfile",
+                "setImageName",
+                "setLabel",
+                "settleProfileWrites",
+                "undo",
+                "updateStep",
+            ].sort(),
+        );
     });
 
     it("keeps tests free of raw page-button/store-ref writes", () => {

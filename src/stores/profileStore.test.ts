@@ -85,50 +85,12 @@ describe("profileStore public surface and projections", () => {
         setActivePinia(createPinia());
     });
 
-    it("exposes only session, editor and the documented intents", async () => {
+    it("exposes only session, editor and intents", async () => {
         const store = useProfileStore();
         const keys = Object.keys(store).filter(
             (key) => !key.startsWith("$") && !key.startsWith("_"),
         );
         expect(keys.sort()).toEqual(["editor", "intents", "session"]);
-        expect(Object.keys(store.intents).sort()).toEqual(
-            [
-                "addKeyToSelection",
-                "addStep",
-                "applyPageDeleted",
-                "applyProfileDeleted",
-                "assignIcon",
-                "checkExternalChanges",
-                "clearKeys",
-                "copySelection",
-                "createPage",
-                "createProfile",
-                "duplicateSelection",
-                "exportProfile",
-                "flushPending",
-                "importProfile",
-                "init",
-                "keepLocalPage",
-                "moveKey",
-                "moveStep",
-                "pasteSelection",
-                "redo",
-                "reloadExternalPage",
-                "removeStep",
-                "renameProfile",
-                "saveNow",
-                "selectKey",
-                "selectPage",
-                "selectProfile",
-                "setBackgroundColor",
-                "setDefaultProfile",
-                "setImageName",
-                "setLabel",
-                "settleProfileWrites",
-                "undo",
-                "updateStep",
-            ].sort(),
-        );
         const module = await import("./profileStore");
         expect(Object.keys(module)).toEqual(["useProfileStore"]);
     });
@@ -546,10 +508,11 @@ describe("profileStore session lifecycle", () => {
             files: {
                 "main/0": { buttons: { "0": { label: "Home", click: [] } } },
                 "main/1": { buttons: { "0": { label: "One", click: [] } } },
+                "main/2": { buttons: { "0": { label: "Two", click: [] } } },
             },
         });
         // Deleting another page leaves the open page alone.
-        await store.intents.applyPageDeleted("main", "1");
+        await store.intents.applyPageDeleted("main", "2");
         expect(store.session.currentPageId).toBe("0");
 
         // Deleting the open page opens the lowest remaining page from disk.
@@ -760,7 +723,6 @@ describe("profileStore selection and editor intents", () => {
         store.intents.setImageName("bar");
         expect(store.editor.page.buttons["1"]?.backgroundColor).toBe("#445566");
         expect(store.editor.page.buttons["1"]?.imageName).toBe("bar");
-        expect(store.editor.selected.invalidStepCount).toBe(0);
 
         store.intents.clearKeys();
         expect(store.editor.page.buttons["0"]).toBeUndefined();
