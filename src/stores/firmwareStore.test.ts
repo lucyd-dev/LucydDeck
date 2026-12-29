@@ -388,6 +388,7 @@ describe("firmwareStore", () => {
     });
 
     it("turns a silent failed post-connect check into a neutral release state", async () => {
+        useUsbStore().setStatus({ state: DeviceState.Connected, label: "LucydDeck" });
         const store = useFirmwareStore();
         emit(
             "firmware:state",
@@ -405,6 +406,26 @@ describe("firmwareStore", () => {
 
         expect(store.state.release.status).toBe("idle");
         expect(store.state.release.error).toBeNull();
+    });
+
+    it("clears a no-deck state when the connected silent check fails offline in main", async () => {
+        const stale = state({
+            installedVersion: "0.4.1",
+            release: { status: "no-deck", latest: null, error: null },
+        });
+        mocks.state.mockResolvedValue({ ok: true, data: stale });
+        mocks.check.mockResolvedValue({ ok: true, data: stale });
+        const store = useFirmwareStore();
+        const usb = useUsbStore();
+
+        emit("firmware:state", stale);
+        usb.setStatus({ state: DeviceState.Connected, label: "LucydDeck" });
+
+        await vi.waitFor(() => expect(mocks.check).toHaveBeenCalledWith({ silent: true }));
+        await vi.waitFor(() => expect(store.state.release.status).toBe("idle"));
+        expect(store.state.release.latest).toBeNull();
+        expect(store.state.release.error).toBeNull();
+        expect(mocks.pushToast).not.toHaveBeenCalled();
     });
 
     it("leaves the error state when a lost deck is detected again", async () => {

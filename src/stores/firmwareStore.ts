@@ -112,15 +112,7 @@ export const useFirmwareStore = defineStore("firmware", () => {
         const result = await firmwareClient.check(silent ? { silent: true } : {});
         if (!result.ok) {
             if (silent) {
-                if (
-                    state.value.release.status === "no-deck" ||
-                    state.value.release.status === "unknown"
-                ) {
-                    state.value = {
-                        ...state.value,
-                        release: { ...state.value.release, status: "idle", error: null },
-                    };
-                }
+                settleSilentNoDeck();
                 return;
             }
             useAppStore().pushToast("error", result.error);
@@ -128,6 +120,26 @@ export const useFirmwareStore = defineStore("firmware", () => {
             return;
         }
         apply(result.data);
+        if (silent) {
+            settleSilentNoDeck();
+        }
+    }
+
+    /**
+     * The main process keeps the previous release on a failed silent check.
+     * While the deck is connected, "no deck" is stale and must not leave the
+     * Firmware section stuck in a checking state.
+     */
+    function settleSilentNoDeck(): void {
+        if (!usb.connected) {
+            return;
+        }
+        if (state.value.release.status === "no-deck") {
+            state.value = {
+                ...state.value,
+                release: { ...state.value.release, status: "idle", error: null },
+            };
+        }
     }
 
     /**

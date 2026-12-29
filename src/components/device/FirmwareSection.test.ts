@@ -231,7 +231,10 @@ describe("FirmwareSection", () => {
         wrapper = mount(FirmwareSection, { attachTo: document.body });
         await flushPromises();
 
-        expect(wrapper.text()).toContain("Checking for a newer release…");
+        expect(wrapper.text()).toContain(
+            "Check for updates to see if a newer release is available.",
+        );
         expect(wrapper.text()).not.toContain("Connect the deck to check for updates.");
+        expect(wrapper.text()).not.toContain("Checking for a newer release…");
     });
 });
