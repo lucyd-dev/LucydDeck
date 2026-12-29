@@ -8,7 +8,7 @@ import { createPageArtifact, type PageArtifact } from "@shared/artifact";
 import { DeckSnapshotService } from "../services/DeckSnapshotService";
 import { DeleteService } from "../services/DeleteService";
 import { DeviceLock, deviceBusyMessage } from "../services/DeviceLock";
-import { FirmwareService } from "../services/FirmwareService";
+import { FirmwareSessionController } from "../services/firmware/FirmwareSession";
 import { StorageService } from "../services/StorageService";
 import { SyncExecutor } from "../services/SyncExecutor";
 import { registerIpcHandlers } from "./register";
@@ -119,7 +119,7 @@ describe("IPC deck ownership guards", () => {
             isConnected: () => usb.connected,
             lock,
         });
-        const firmware = new FirmwareService({
+        const firmware = new FirmwareSessionController({
             usb: { resumeScanning: vi.fn(), connected: true } as never,
             device: {} as never,
             flasher: {} as never,
