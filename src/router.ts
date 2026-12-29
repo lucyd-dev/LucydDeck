@@ -8,30 +8,32 @@ import PluginsSidebar from "@/views/PluginsSidebar.vue";
 import SettingsView from "@/views/SettingsView.vue";
 import SettingsSidebar from "@/views/SettingsSidebar.vue";
 
+export const routes = [
+    {
+        path: "/",
+        name: "deck",
+        components: { default: DeckView, sidebar: DeckSidebar },
+        meta: { inspector: true },
+    },
+    {
+        path: "/plugins",
+        name: "plugins",
+        components: { default: PluginsView, sidebar: PluginsSidebar },
+    },
+    {
+        path: "/device",
+        name: "device",
+        components: { default: DeviceView, sidebar: DeviceSidebar },
+    },
+    {
+        path: "/settings",
+        name: "settings",
+        components: { default: SettingsView, sidebar: SettingsSidebar },
+    },
+    { path: "/:pathMatch(.*)*", redirect: "/" },
+];
+
 export default createRouter({
     history: createWebHashHistory(),
-    routes: [
-        {
-            path: "/",
-            name: "deck",
-            components: { default: DeckView, sidebar: DeckSidebar },
-            meta: { inspector: true },
-        },
-        {
-            path: "/plugins",
-            name: "plugins",
-            components: { default: PluginsView, sidebar: PluginsSidebar },
-        },
-        {
-            path: "/device",
-            name: "device",
-            components: { default: DeviceView, sidebar: DeviceSidebar },
-        },
-        {
-            path: "/settings",
-            name: "settings",
-            components: { default: SettingsView, sidebar: SettingsSidebar },
-        },
-        { path: "/:pathMatch(.*)*", redirect: "/" },
-    ],
+    routes,
 });
