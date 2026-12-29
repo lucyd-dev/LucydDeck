@@ -2,11 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
     PARTIAL_SCAN_NOTE,
     deleteConfirmation,
+    deleteCopy,
     deleteOutcome,
     deviceFileDeleteConfirmation,
     deviceFileDeletedMessage,
     pluginDeleteConfirmation,
     pluginDeletedMessage,
+    pluginDeleteTitle,
     profileDeleteConfirmation,
     referenceSentence,
 } from "./references";
@@ -93,6 +95,23 @@ describe("profileDeleteConfirmation", () => {
 });
 
 describe("device-file and plugin removal copy", () => {
+    it("keeps dialog titles, button labels and failure fallbacks here", () => {
+        expect(deleteCopy.page).toEqual({ title: "Delete page", confirmLabel: "Delete page" });
+        expect(deleteCopy.icon).toEqual({ title: "Delete icon", confirmLabel: "Delete icon" });
+        expect(deleteCopy.profile).toEqual({
+            title: "Delete profile",
+            confirmLabel: "Delete profile",
+        });
+        expect(deleteCopy.plugin).toEqual({ confirmLabel: "Remove", cancelLabel: "Cancel" });
+        expect(deleteCopy.deviceFile).toEqual({
+            title: "Delete from deck",
+            confirmLabel: "Delete from deck",
+        });
+        expect(deleteCopy.fallbackError).toBe("The delete could not be completed.");
+        expect(deleteCopy.unknownError).toBe("unknown error");
+        expect(pluginDeleteTitle("Hello")).toBe("Remove Hello?");
+    });
+
     it("keeps the deck-only confirmation and success text", () => {
         expect(deviceFileDeleteConfirmation("stale")).toBe(
             'Delete "stale" from the deck? Your library is not changed.',

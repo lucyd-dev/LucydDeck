@@ -14,11 +14,13 @@ import type { IpcResponse, ReferenceQuery, ReferenceScanResult } from "@shared/i
 import { pageLabel } from "@shared/pages";
 import {
     deleteConfirmation,
+    deleteCopy,
     deleteOutcome,
     deviceFileDeleteConfirmation,
     deviceFileDeletedMessage,
     pluginDeleteConfirmation,
     pluginDeletedMessage,
+    pluginDeleteTitle,
     profileDeleteConfirmation,
     referenceNotes,
 } from "./references";
@@ -72,6 +74,9 @@ export interface DeleteWithReferencesOptions {
     call: () => Promise<DeleteExecution>;
     applyAftermath?: () => Promise<void>;
     refresh: () => Promise<boolean | void>;
+    /** Runs once the user confirmed and before the call; till the flow settles. */
+    onCallStart?: () => void;
+    onCallEnd?: () => void;
 }
 
 export interface DeleteWithReferencesPorts {
@@ -92,87 +97,83 @@ export interface DeleteFlowResult {
     ok: boolean;
 }
 
-export function deleteScanQuery(target: DeleteTarget): ReferenceQuery | null {
+interface TargetIdentity {
+    query: ReferenceQuery | null;
+    noun: string;
+    title: string;
+    confirmLabel: string;
+    cancelLabel?: string;
+    message(context: DeleteContext): string;
+}
+
+function targetIdentity(target: DeleteTarget): TargetIdentity {
     switch (target.kind) {
         case "page":
-            return { kind: "page", profile: target.profile, id: target.id };
+            return {
+                query: { kind: "page", profile: target.profile, id: target.id },
+                noun: pageLabel(target.id),
+                title: deleteCopy.page.title,
+                confirmLabel: deleteCopy.page.confirmLabel,
+                message: (context) => deleteConfirmation(pageLabel(target.id), context.connected),
+            };
         case "icon":
-            return { kind: "icon", name: target.name };
+            return {
+                query: { kind: "icon", name: target.name },
+                noun: `Icon “${target.name}”`,
+                title: deleteCopy.icon.title,
+                confirmLabel: deleteCopy.icon.confirmLabel,
+                message: (context) =>
+                    deleteConfirmation(`Icon “${target.name}”`, context.connected),
+            };
         case "profile":
-            return { kind: "profile", name: target.name };
+            return {
+                query: { kind: "profile", name: target.name },
+                noun: `Profile “${target.name}”`,
+                title: deleteCopy.profile.title,
+                confirmLabel: deleteCopy.profile.confirmLabel,
+                message: (context) => profileDeleteConfirmation(target.name, context.connected),
+            };
         case "plugin":
-            return { kind: "plugin", handle: target.handle };
+            return {
+                query: { kind: "plugin", handle: target.handle },
+                noun: `Plugin “${target.name}”`,
+                title: pluginDeleteTitle(target.name),
+                confirmLabel: deleteCopy.plugin.confirmLabel,
+                cancelLabel: deleteCopy.plugin.cancelLabel,
+                message: () => pluginDeleteConfirmation(),
+            };
         case "device-file":
-            return null;
+            return {
+                query: null,
+                noun: target.row.name,
+                title: deleteCopy.deviceFile.title,
+                confirmLabel: deleteCopy.deviceFile.confirmLabel,
+                message: () => deviceFileDeleteConfirmation(target.row.name),
+            };
     }
+}
+
+export function deleteScanQuery(target: DeleteTarget): ReferenceQuery | null {
+    return targetIdentity(target).query;
 }
 
 /** Noun used in dialog and outcome sentences. */
 export function deleteTargetNoun(target: DeleteTarget): string {
-    switch (target.kind) {
-        case "page":
-            return pageLabel(target.id);
-        case "icon":
-            return `Icon “${target.name}”`;
-        case "profile":
-            return `Profile “${target.name}”`;
-        case "plugin":
-            return `Plugin “${target.name}”`;
-        case "device-file":
-            return target.row.name;
-    }
+    return targetIdentity(target).noun;
 }
 
 /** Pure dialog model for one target; `notes` are attached by `withDeleteNotes`. */
 export function buildDeleteDialog(target: DeleteTarget, context: DeleteContext): DeleteDialogModel {
-    switch (target.kind) {
-        case "page":
-            return {
-                kind: "page",
-                title: "Delete page",
-                message: deleteConfirmation(pageLabel(target.id), context.connected),
-                notes: [],
-                confirmLabel: "Delete page",
-                danger: true,
-            };
-        case "icon":
-            return {
-                kind: "icon",
-                title: "Delete icon",
-                message: deleteConfirmation(`Icon “${target.name}”`, context.connected),
-                notes: [],
-                confirmLabel: "Delete icon",
-                danger: true,
-            };
-        case "profile":
-            return {
-                kind: "profile",
-                title: "Delete profile",
-                message: profileDeleteConfirmation(target.name, context.connected),
-                notes: [],
-                confirmLabel: "Delete profile",
-                danger: true,
-            };
-        case "plugin":
-            return {
-                kind: "plugin",
-                title: `Remove ${target.name}?`,
-                message: pluginDeleteConfirmation(),
-                notes: [],
-                confirmLabel: "Remove",
-                cancelLabel: "Cancel",
-                danger: true,
-            };
-        case "device-file":
-            return {
-                kind: "device-file",
-                title: "Delete from deck",
-                message: deviceFileDeleteConfirmation(target.row.name),
-                notes: [],
-                confirmLabel: "Delete from deck",
-                danger: true,
-            };
-    }
+    const identity = targetIdentity(target);
+    return {
+        kind: target.kind,
+        title: identity.title,
+        message: identity.message(context),
+        notes: [],
+        confirmLabel: identity.confirmLabel,
+        ...(identity.cancelLabel === undefined ? {} : { cancelLabel: identity.cancelLabel }),
+        danger: true,
+    };
 }
 
 export function withDeleteNotes(
@@ -191,18 +192,23 @@ export function confirmationMessage(model: DeleteDialogModel): string {
  * Turn one call result into the toast and follow-up rules. Kept pure so the
  * partial-delete/retry decisions can be tested without a store or IPC.
  */
+function failureReport(message: string): DeleteReport {
+    return {
+        success: false,
+        toast: { level: "error", message },
+        refresh: false,
+        aftermath: false,
+        toastAfterRefresh: false,
+    };
+}
+
 export function deleteReport(target: DeleteTarget, execution: DeleteExecution): DeleteReport {
     if (target.kind === "plugin") {
-        if (execution.kind !== "plugin" || !execution.ok) {
-            const error =
-                execution.kind === "plugin" && !execution.ok ? execution.error : "unknown error";
-            return {
-                success: false,
-                toast: { level: "error", message: error },
-                refresh: false,
-                aftermath: false,
-                toastAfterRefresh: false,
-            };
+        if (execution.kind !== "plugin") {
+            return failureReport(deleteCopy.fallbackError);
+        }
+        if (!execution.ok) {
+            return failureReport(execution.error || deleteCopy.unknownError);
         }
         return {
             success: true,
@@ -213,18 +219,11 @@ export function deleteReport(target: DeleteTarget, execution: DeleteExecution): 
         };
     }
     if (target.kind === "device-file") {
-        if (execution.kind !== "device-file" || !execution.ok) {
-            const error =
-                execution.kind === "device-file" && !execution.ok
-                    ? execution.error
-                    : "unknown error";
-            return {
-                success: false,
-                toast: { level: "error", message: error },
-                refresh: false,
-                aftermath: false,
-                toastAfterRefresh: false,
-            };
+        if (execution.kind !== "device-file") {
+            return failureReport(deleteCopy.fallbackError);
+        }
+        if (!execution.ok) {
+            return failureReport(execution.error || deleteCopy.unknownError);
         }
         return {
             success: true,
@@ -235,22 +234,10 @@ export function deleteReport(target: DeleteTarget, execution: DeleteExecution): 
         };
     }
     if (execution.kind !== "two-sided") {
-        return {
-            success: false,
-            toast: { level: "error", message: "The delete could not be completed." },
-            refresh: false,
-            aftermath: false,
-            toastAfterRefresh: false,
-        };
+        return failureReport(deleteCopy.fallbackError);
     }
     if (!execution.response.ok) {
-        return {
-            success: false,
-            toast: { level: "error", message: execution.response.error },
-            refresh: false,
-            aftermath: false,
-            toastAfterRefresh: false,
-        };
+        return failureReport(execution.response.error);
     }
     const data = execution.response.data;
     const outcome = deleteOutcome(deleteTargetNoun(target), data);
@@ -299,33 +286,38 @@ export async function runDeleteWithReferences(
     }
 
     await options.settle?.();
-    const execution = await options.call();
-    const report = deleteReport(options.target, execution);
+    options.onCallStart?.();
+    try {
+        const execution = await options.call();
+        const report = deleteReport(options.target, execution);
 
-    if (!report.success) {
-        if (report.toast !== undefined) {
+        if (!report.success) {
+            if (report.toast !== undefined) {
+                ports.toast(report.toast.level, report.toast.message);
+            }
+            if (report.refresh) {
+                await options.refresh();
+            }
+            ports.finish?.(options.target, false);
+            return { status: "failed", ok: false };
+        }
+
+        if (report.toast !== undefined && !report.toastAfterRefresh) {
             ports.toast(report.toast.level, report.toast.message);
         }
-        if (report.refresh) {
-            await options.refresh();
+        if (report.aftermath) {
+            await options.applyAftermath?.();
         }
-        ports.finish?.(options.target, false);
-        return { status: "failed", ok: false };
+        let refreshed: boolean | void = true;
+        if (report.refresh) {
+            refreshed = await options.refresh();
+        }
+        if (report.toast !== undefined && report.toastAfterRefresh && refreshed !== false) {
+            ports.toast(report.toast.level, report.toast.message);
+        }
+        ports.finish?.(options.target, true);
+        return { status: "done", ok: true };
+    } finally {
+        options.onCallEnd?.();
     }
-
-    if (report.toast !== undefined && !report.toastAfterRefresh) {
-        ports.toast(report.toast.level, report.toast.message);
-    }
-    if (report.aftermath) {
-        await options.applyAftermath?.();
-    }
-    let refreshed: boolean | void = true;
-    if (report.refresh) {
-        refreshed = await options.refresh();
-    }
-    if (report.toast !== undefined && report.toastAfterRefresh && refreshed !== false) {
-        ports.toast(report.toast.level, report.toast.message);
-    }
-    ports.finish?.(options.target, true);
-    return { status: "done", ok: true };
 }

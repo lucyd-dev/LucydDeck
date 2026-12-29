@@ -54,13 +54,7 @@ export interface InspectorExternalBanner {
     keepLabel: string;
 }
 
-export interface InspectorBulkView {
-    title: string;
-    clearLabel: string;
-    meta: string;
-    hint: string;
-    color: string;
-    hasColor: boolean;
+interface InspectorAppearanceCopy {
     colorTitle: string;
     colorLabel: string;
     colorAriaLabel: string;
@@ -70,7 +64,16 @@ export interface InspectorBulkView {
     iconTitle: string;
 }
 
-export interface InspectorKeyView {
+export interface InspectorBulkView extends InspectorAppearanceCopy {
+    title: string;
+    clearLabel: string;
+    meta: string;
+    hint: string;
+    color: string;
+    hasColor: boolean;
+}
+
+export interface InspectorKeyView extends InspectorAppearanceCopy {
     label: string;
     labelPlaceholder: string;
     labelAriaLabel: string;
@@ -83,13 +86,6 @@ export interface InspectorKeyView {
     clearLabel: string;
     clearTitle: string;
     previewTitle: string;
-    colorTitle: string;
-    colorLabel: string;
-    colorAriaLabel: string;
-    resetTitle: string;
-    resetAriaLabel: string;
-    iconLabel: string;
-    iconTitle: string;
 }
 
 export interface InspectorActionsView {

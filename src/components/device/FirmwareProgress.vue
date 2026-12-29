@@ -29,7 +29,9 @@ const view = computed(() => firmware.presentation.progress);
                 <span v-if="view.showPercent" class="firmware-progress__percent">
                     {{ view.percent }}%
                 </span>
-                <Button v-if="view.canCancel" size="sm" @click="firmware.cancel()">Cancel</Button>
+                <Button v-if="view.canCancel" size="sm" @click="firmware.cancel()">
+                    {{ view.cancelLabel }}
+                </Button>
                 <Button
                     v-else-if="view.canRetry"
                     size="sm"
@@ -38,7 +40,7 @@ const view = computed(() => firmware.presentation.progress);
                     :disabled="view.retryDisabled"
                     @click="firmware.retry()"
                 >
-                    Retry
+                    {{ view.retryLabel }}
                 </Button>
             </div>
         </div>
@@ -47,7 +49,7 @@ const view = computed(() => firmware.presentation.progress);
             v-if="view.showBar"
             class="progress"
             role="progressbar"
-            aria-label="Firmware write progress"
+            :aria-label="view.barLabel"
             :aria-valuenow="view.percent"
             aria-valuemin="0"
             aria-valuemax="100"

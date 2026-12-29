@@ -39,7 +39,9 @@ export interface FirmwareUpdateView {
     available: boolean;
     canCheck: boolean;
     checkLoading: boolean;
+    checkLabel: string;
     showCancel: boolean;
+    cancelLabel: string;
     blockedReason?: string;
     actionNote: string;
     buttonLabel: string | null;
@@ -60,11 +62,14 @@ export interface FirmwareProgressView {
     percent: number;
     showPercent: boolean;
     showBar: boolean;
+    barLabel: string;
     stageKind: "done" | "error" | "busy";
     stageText: string;
     note: string | null;
     canCancel: boolean;
+    cancelLabel: string;
     canRetry: boolean;
+    retryLabel: string;
     retryLoading: boolean;
     retryDisabled: boolean;
 }
@@ -98,19 +103,15 @@ export interface FirmwarePresentation {
     update: FirmwareUpdateView;
     localFlash: FirmwareLocalFlashView;
     progress: FirmwareProgressView;
-    /** Shared blocked copy for the other surfaces. */
-    blocked: {
-        update?: string;
-        localFlash?: string;
-        syncHint: string;
-        deckWrite: string;
-        busyToast?: string;
-    };
 }
 
 export const FIRMWARE_UPDATE_RUNNING_NOTE = "An update is running. Do not unplug the deck.";
 export const FIRMWARE_DECK_WRITE_BLOCKED = "Wait for the firmware update to finish";
 export const FIRMWARE_SYNC_BLOCKED_HINT = "Wait for the firmware update to finish before syncing";
+
+const CONNECT_TO_UPDATE = "Connect the deck to update its firmware.";
+const WAIT_FOR_SYNC = "Wait for the sync to finish before updating the firmware.";
+const WAIT_FOR_TRANSFER = "Wait for the file transfer to finish before updating the firmware.";
 
 export function formatFirmwareSize(bytes: number): string {
     return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
@@ -137,39 +138,39 @@ export interface FirmwareBlockContext {
     transferring: boolean;
 }
 
-/** Why a release update cannot start right now, besides release state. */
-export function firmwareUpdateBlockedReason(input: FirmwareBlockContext): string | undefined {
-    if (input.installing) {
-        return FIRMWARE_UPDATE_RUNNING_NOTE;
+function actionBlockedReason(
+    input: FirmwareBlockContext,
+    runningReason: string | undefined,
+): string | undefined {
+    if (runningReason !== undefined) {
+        return runningReason;
     }
     if (!input.connected) {
-        return "Connect the deck to update its firmware.";
+        return CONNECT_TO_UPDATE;
     }
     if (input.syncing) {
-        return "Wait for the sync to finish before updating the firmware.";
+        return WAIT_FOR_SYNC;
     }
     if (input.transferring) {
-        return "Wait for the file transfer to finish before updating the firmware.";
+        return WAIT_FOR_TRANSFER;
     }
     return undefined;
+}
+
+/** Why a release update cannot start right now, besides release state. */
+export function firmwareUpdateBlockedReason(input: FirmwareBlockContext): string | undefined {
+    return actionBlockedReason(input, input.installing ? FIRMWARE_UPDATE_RUNNING_NOTE : undefined);
 }
 
 function localFlashBlockedReason(
     input: FirmwareBlockContext & { active: boolean; checking: boolean },
 ): string | undefined {
-    if (input.active) {
-        return input.installing ? FIRMWARE_UPDATE_RUNNING_NOTE : "Checking for the latest release…";
-    }
-    if (!input.connected) {
-        return "Connect the deck to update its firmware.";
-    }
-    if (input.syncing) {
-        return "Wait for the sync to finish before updating the firmware.";
-    }
-    if (input.transferring) {
-        return "Wait for the file transfer to finish before updating the firmware.";
-    }
-    return undefined;
+    const running = input.active
+        ? input.installing
+            ? FIRMWARE_UPDATE_RUNNING_NOTE
+            : "Checking for the latest release…"
+        : undefined;
+    return actionBlockedReason(input, running);
 }
 
 /** Presence reason for firmwareStore's refuseWhileDeckBusy toasts. */
@@ -177,10 +178,10 @@ export function firmwareBusyToast(
     input: Pick<FirmwarePresentationInput, "syncing" | "transferring">,
 ): string | undefined {
     if (input.syncing) {
-        return "Wait for the sync to finish before updating the firmware.";
+        return WAIT_FOR_SYNC;
     }
     if (input.transferring) {
-        return "Wait for the file transfer to finish before updating the firmware.";
+        return WAIT_FOR_TRANSFER;
     }
     return undefined;
 }
@@ -323,7 +324,9 @@ export function presentFirmware(input: FirmwarePresentationInput): FirmwarePrese
             available: updateAvailable,
             canCheck: !active,
             checkLoading: checking,
+            checkLabel: "Check for updates",
             showCancel: checking,
+            cancelLabel: "Cancel",
             ...(updateBlocked === undefined ? {} : { blockedReason: updateBlocked }),
             actionNote: updateAvailable
                 ? (updateBlocked ?? `Firmware ${latest?.version ?? ""} is ready to flash.`)
@@ -348,23 +351,16 @@ export function presentFirmware(input: FirmwarePresentationInput): FirmwarePrese
             percent,
             showPercent: state.phase === "writing",
             showBar: state.phase === "writing",
+            barLabel: "Firmware write progress",
             stageKind,
             stageText,
             note: installing ? FIRMWARE_UPDATE_RUNNING_NOTE : null,
             canCancel,
+            cancelLabel: "Cancel",
             canRetry,
+            retryLabel: "Retry",
             retryLoading: input.starting,
             retryDisabled: active,
-        },
-        blocked: {
-            ...(updateBlocked === undefined ? {} : { update: updateBlocked }),
-            ...(flashBlocked === undefined ? {} : { localFlash: flashBlocked }),
-            syncHint: FIRMWARE_SYNC_BLOCKED_HINT,
-            deckWrite: FIRMWARE_DECK_WRITE_BLOCKED,
-            ...(() => {
-                const busyToast = firmwareBusyToast(input);
-                return busyToast === undefined ? {} : { busyToast };
-            })(),
         },
     };
 }

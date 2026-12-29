@@ -118,10 +118,10 @@ onMounted(() => {
                         @click="checkForUpdate()"
                     >
                         <RefreshCw :size="14" />
-                        <span>Check for updates</span>
+                        <span>{{ view.update.checkLabel }}</span>
                     </Button>
                     <Button v-if="view.update.showCancel" size="sm" @click="firmware.cancel()">
-                        Cancel
+                        {{ view.update.cancelLabel }}
                     </Button>
                     <Button
                         v-if="view.update.available"

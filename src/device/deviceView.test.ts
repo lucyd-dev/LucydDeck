@@ -87,15 +87,16 @@ describe("deviceHeaderView", () => {
             syncing: false,
             firmwareInstalling: false,
             firmwareStageLabel: "",
-            firmwareProgress: null,
+            firmwareProgressPercent: 0,
             syncAction: SYNC,
-            syncProgress: null,
+            syncProgress: syncProgressView(null),
         });
         expect(view).toMatchObject({
             subtitle: "Deck connected",
             connect: { label: "Disconnect", variant: "secondary", loading: true },
             refresh: { disabled: false, loading: false },
             staleBanner: null,
+            syncAction: SYNC,
             firmwareProgress: null,
             syncProgress: null,
         });
@@ -108,9 +109,9 @@ describe("deviceHeaderView", () => {
                 syncing: false,
                 firmwareInstalling: false,
                 firmwareStageLabel: "",
-                firmwareProgress: null,
+                firmwareProgressPercent: 0,
                 syncAction: SYNC,
-                syncProgress: null,
+                syncProgress: syncProgressView(null),
             }),
         ).toMatchObject({
             subtitle: "No deck connected",
@@ -130,9 +131,9 @@ describe("deviceHeaderView", () => {
             syncing: true,
             firmwareInstalling: true,
             firmwareStageLabel: "",
-            firmwareProgress: { percent: 42 },
+            firmwareProgressPercent: 42,
             syncAction: SYNC,
-            syncProgress: { phase: "upload", percent: 10 },
+            syncProgress: syncProgressView({ phase: "upload", percent: 10 } as SyncProgressPayload),
         });
         expect(firmware.firmwareProgress).toEqual({
             percent: 42,
@@ -149,9 +150,9 @@ describe("deviceHeaderView", () => {
             syncing: true,
             firmwareInstalling: false,
             firmwareStageLabel: "",
-            firmwareProgress: null,
+            firmwareProgressPercent: 0,
             syncAction: SYNC,
-            syncProgress: { phase: "upload", percent: 10 },
+            syncProgress: syncProgressView({ phase: "upload", percent: 10 } as SyncProgressPayload),
         });
         expect(syncing.syncProgress).toEqual({
             percent: 10,

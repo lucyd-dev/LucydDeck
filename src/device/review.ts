@@ -76,12 +76,12 @@ function pageName(ref: SyncPageRef): string {
     return `${ref.profile} / ${pageLabel(ref.id)}`;
 }
 
-function iconName(ref: SyncIconRef): string {
-    return ref.name;
+function names(items: readonly (SyncPageRef | SyncIconRef)[]): string[] {
+    return items.map((item) => ("id" in item ? pageName(item) : item.name));
 }
 
-function names(items: readonly (SyncPageRef | SyncIconRef)[]): string[] {
-    return items.map((item) => ("id" in item ? pageName(item) : iconName(item as SyncIconRef)));
+function group(id: ReviewGroup["id"], label: string, rows: readonly ReviewRow[]): ReviewGroup {
+    return { id, label, count: rows.length, rows };
 }
 
 export function reviewRows(input: ReviewInput): ReviewProjection {
@@ -103,71 +103,47 @@ export function reviewRows(input: ReviewInput): ReviewProjection {
     }
 
     const plannedRemovals = diffPlanDeletions(plan);
-    const rows = (
-        groupId: ReviewGroup["id"],
-        items: readonly { key: string; text: string }[],
-    ): ReviewGroup => ({
-        id: groupId,
-        label: "",
-        count: items.length,
-        rows: items,
-    });
-
     const groups: ReviewGroup[] = [
-        {
-            ...rows(
-                "profilesToCreate",
-                plan.profilesToCreate.map((name) => ({ key: name, text: name })),
-            ),
-            label: "Profiles to create",
-        },
-        {
-            ...rows(
-                "profileRenames",
-                plan.profileRenames.map((rename) => ({
-                    key: rename.from,
-                    text: `${rename.from} → ${rename.to}`,
-                })),
-            ),
-            label: "Profiles to rename",
-        },
-        {
-            ...rows(
-                "pagesToUpload",
-                plan.pagesToUpload.map((page) => ({
-                    key: `${page.profile}/${page.id}`,
-                    text: pageName(page),
-                })),
-            ),
-            label: "Pages to send",
-        },
-        {
-            ...rows(
-                "iconsToUpload",
-                plan.iconsToUpload.map((icon) => ({
-                    key: icon.name,
-                    text: iconName(icon),
-                })),
-            ),
-            label: "Icons to send",
-        },
-        {
-            ...rows("removals", [
-                ...plan.pagesToDelete.map((page) => ({
-                    key: `page:${page.profile}/${page.id}`,
-                    text: pageName(page),
-                })),
-                ...plan.iconsToDelete.map((icon) => ({
-                    key: `icon:${icon.name}`,
-                    text: iconName(icon),
-                })),
-                ...plan.profilesToDelete.map((name) => ({
-                    key: `profile:${name}`,
-                    text: `Profile “${name}”`,
-                })),
-            ]),
-            label: "Files and profiles to remove",
-        },
+        group(
+            "profilesToCreate",
+            "Profiles to create",
+            plan.profilesToCreate.map((name) => ({ key: name, text: name })),
+        ),
+        group(
+            "profileRenames",
+            "Profiles to rename",
+            plan.profileRenames.map((rename) => ({
+                key: rename.from,
+                text: `${rename.from} → ${rename.to}`,
+            })),
+        ),
+        group(
+            "pagesToUpload",
+            "Pages to send",
+            plan.pagesToUpload.map((page) => ({
+                key: `${page.profile}/${page.id}`,
+                text: pageName(page),
+            })),
+        ),
+        group(
+            "iconsToUpload",
+            "Icons to send",
+            plan.iconsToUpload.map((icon) => ({ key: icon.name, text: icon.name })),
+        ),
+        group("removals", "Files and profiles to remove", [
+            ...plan.pagesToDelete.map((page) => ({
+                key: `page:${page.profile}/${page.id}`,
+                text: pageName(page),
+            })),
+            ...plan.iconsToDelete.map((icon) => ({
+                key: `icon:${icon.name}`,
+                text: icon.name,
+            })),
+            ...plan.profilesToDelete.map((name) => ({
+                key: `profile:${name}`,
+                text: `Profile “${name}”`,
+            })),
+        ]),
     ];
 
     const warnings: ReviewWarning[] = [];

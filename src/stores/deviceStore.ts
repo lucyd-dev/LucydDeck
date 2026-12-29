@@ -19,6 +19,7 @@ import {
     withDeleteNotes,
 } from "@/device/deleteWithReferences";
 import type { DeleteWithReferencesPorts } from "@/device/deleteWithReferences";
+import { syncProgressView } from "@/device/deviceView";
 import {
     deckWriteBlockedReason as readDeckWriteBlockedReason,
     deleteDisabledReason as readDeleteDisabledReason,
@@ -95,6 +96,7 @@ export const useDeviceStore = defineStore("device", () => {
         readDeleteDisabledReason(writeInput.value),
     );
     const canDelete = computed(() => deleteDisabledReason.value === undefined);
+    const syncProgress = computed(() => syncProgressView(usb.syncProgress));
     const syncAction = computed(() =>
         readSyncAction({
             connected: usb.connected,
@@ -206,7 +208,7 @@ export const useDeviceStore = defineStore("device", () => {
      * confirmation and reports the result; the library is not touched.
      */
     async function remove(row: InventoryRow): Promise<boolean> {
-        if (!canDelete.value || (row.kind !== "page" && row.kind !== "icon")) {
+        if (row.kind !== "page" && row.kind !== "icon") {
             return false;
         }
         const request =
@@ -217,22 +219,24 @@ export const useDeviceStore = defineStore("device", () => {
             {
                 target: { kind: "device-file", row },
                 context: deleteContext(),
+                blockedReason: deleteDisabledReason.value,
                 call: async () => {
-                    deletingKey.value = row.key;
-                    try {
-                        const response = await usbClient.deleteFile(request);
-                        return response.ok
-                            ? { kind: "device-file" as const, ok: true as const }
-                            : {
-                                  kind: "device-file" as const,
-                                  ok: false as const,
-                                  error: response.error,
-                              };
-                    } finally {
-                        deletingKey.value = null;
-                    }
+                    const response = await usbClient.deleteFile(request);
+                    return response.ok
+                        ? { kind: "device-file" as const, ok: true as const }
+                        : {
+                              kind: "device-file" as const,
+                              ok: false as const,
+                              error: response.error,
+                          };
                 },
                 refresh: refreshAfterDelete,
+                onCallStart: () => {
+                    deletingKey.value = row.key;
+                },
+                onCallEnd: () => {
+                    deletingKey.value = null;
+                },
             },
             deletePorts,
         );
@@ -360,6 +364,7 @@ export const useDeviceStore = defineStore("device", () => {
         deckWriteBlockedReason,
         profileDeleteBlockedReason,
         syncAction,
+        syncProgress,
         refresh,
         syncNow,
         remove,

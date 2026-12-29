@@ -19,7 +19,7 @@ import FirmwareSection from "@/components/device/FirmwareSection.vue";
 import HashValue from "@/components/device/HashValue.vue";
 import InventoryDeleteButton from "@/components/device/InventoryDeleteButton.vue";
 import { useSectionQuery } from "@/composables/useSectionQuery";
-import { deviceHeaderView, deviceInfoView, filesView, syncProgressView } from "@/device/deviceView";
+import { deviceHeaderView, deviceInfoView, filesView } from "@/device/deviceView";
 import { reviewRows } from "@/device/review";
 import { useDeviceStore } from "@/stores/deviceStore";
 import { useFirmwareStore } from "@/stores/firmwareStore";
@@ -40,9 +40,9 @@ const header = computed(() =>
         syncing: usb.syncing,
         firmwareInstalling: firmware.presentation.installing,
         firmwareStageLabel: firmware.presentation.stageLabel,
-        firmwareProgress: firmware.progress,
+        firmwareProgressPercent: firmware.presentation.progress.percent,
         syncAction: device.syncAction,
-        syncProgress: usb.syncProgress,
+        syncProgress: device.syncProgress,
     }),
 );
 const info = computed(() =>
@@ -68,8 +68,6 @@ const review = computed(() =>
         summary: device.summary,
     }),
 );
-const syncLine = computed(() => syncProgressView(usb.syncProgress));
-
 function rowIcon(kind: InventoryKind): Component {
     if (kind === "profile") {
         return Folder;
@@ -156,14 +154,14 @@ watch(
                         </span>
                         <span class="progress-label">{{ header.syncProgress.label }}</span>
                     </template>
-                    <Tooltip v-else :text="device.syncAction.hint" placement="bottom" align="end">
+                    <Tooltip v-else :text="header.syncAction.hint" placement="bottom" align="end">
                         <Button
                             variant="primary"
-                            :disabled="device.syncAction.disabled"
+                            :disabled="header.syncAction.disabled"
                             @click="device.syncNow()"
                         >
                             <Upload :size="14" />
-                            <span>{{ device.syncAction.label }}</span>
+                            <span>{{ header.syncAction.label }}</span>
                         </Button>
                     </Tooltip>
                 </div>
@@ -388,16 +386,16 @@ watch(
                             <span
                                 class="progress"
                                 role="progressbar"
-                                :aria-valuenow="syncLine.percent"
+                                :aria-valuenow="device.syncProgress.percent"
                                 aria-valuemin="0"
                                 aria-valuemax="100"
                             >
                                 <span
                                     class="progress__bar"
-                                    :style="{ width: `${syncLine.percent}%` }"
+                                    :style="{ width: `${device.syncProgress.percent}%` }"
                                 ></span>
                             </span>
-                            <span class="progress-label">{{ syncLine.label }}</span>
+                            <span class="progress-label">{{ device.syncProgress.label }}</span>
                         </template>
                     </div>
                 </template>

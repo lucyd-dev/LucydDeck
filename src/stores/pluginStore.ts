@@ -6,6 +6,7 @@ import { pluginsClient, storageClient } from "@/ipc/client";
 import { eventChannels, on } from "@/ipc/events";
 import type { PluginRegistration } from "@/actions/registry";
 import { runDeleteWithReferences } from "@/device/deleteWithReferences";
+import type { DeleteDialogModel } from "@/device/deleteWithReferences";
 import { pluginCommandProblem } from "@/editor/pluginCommandProblem";
 import type { DeleteWithReferencesPorts } from "@/device/deleteWithReferences";
 import { useAppStore } from "@/stores/appStore";
@@ -15,15 +16,14 @@ import { useAppStore } from "@/stores/appStore";
  * picker watches. Main owns the processes; this store mirrors their status and
  * turns status/registration pushes into a fresh list.
  */
-export interface PluginRemovalView {
+export type PluginRemovalView = Pick<
+    DeleteDialogModel,
+    "title" | "message" | "notes" | "confirmLabel"
+> & {
     handle: string;
     name: string;
-    title: string;
-    message: string;
-    notes: readonly string[];
-    confirmLabel: string;
     cancelLabel: string;
-}
+};
 
 export const usePluginStore = defineStore("plugins", () => {
     const plugins = ref<PluginMeta[]>([]);
@@ -209,7 +209,7 @@ export const usePluginStore = defineStore("plugins", () => {
                 }
                 const current = removalState.value;
                 if (current !== null) {
-                    removalState.value = withRemovalNotes(current, notes);
+                    removalState.value = { ...current, notes };
                 }
             });
             return new Promise<boolean>((resolve) => {
@@ -229,13 +229,6 @@ export const usePluginStore = defineStore("plugins", () => {
             removalState.value = null;
         },
     };
-
-    function withRemovalNotes(
-        current: PluginRemovalView,
-        notes: readonly string[],
-    ): PluginRemovalView {
-        return { ...current, notes };
-    }
 
     async function runPluginRemoval(
         handle: string,

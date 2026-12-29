@@ -143,6 +143,8 @@ describe("firmware presentation status and copy", () => {
         expect(available.release.publishedAtLabel).not.toBe("");
         expect(available.update).toMatchObject({
             available: true,
+            checkLabel: "Check for updates",
+            cancelLabel: "Cancel",
             buttonLabel: "Update to 0.5.0",
             actionNote: "Firmware 0.5.0 is ready to flash.",
             buttonDisabled: false,
@@ -175,11 +177,14 @@ describe("firmware presentation status and copy", () => {
             percent: 42,
             showPercent: true,
             showBar: true,
+            barLabel: "Firmware write progress",
             stageKind: "busy",
             stageText: "Writing the firmware. Do not unplug the deck.",
             note: FIRMWARE_UPDATE_RUNNING_NOTE,
             canCancel: false,
+            cancelLabel: "Cancel",
             canRetry: false,
+            retryLabel: "Retry",
         });
     });
 

@@ -5,7 +5,6 @@
 // ---------------------------------------------------------------------------
 
 import type { DeviceInfo, SyncProgressPayload } from "@shared/ipc";
-import type { FlashProgressPayload } from "@shared/firmware";
 import type {
     InventoryKind,
     InventoryRow,
@@ -25,9 +24,9 @@ export interface DeviceHeaderInput {
     syncing: boolean;
     firmwareInstalling: boolean;
     firmwareStageLabel: string;
-    firmwareProgress: FlashProgressPayload | null;
+    firmwareProgressPercent: number;
     syncAction: SyncReading;
-    syncProgress: SyncProgressPayload | null;
+    syncProgress: ProgressLineView;
 }
 
 export interface ProgressLineView {
@@ -49,6 +48,7 @@ export interface DeviceHeaderView {
         loading: boolean;
     };
     staleBanner: string | null;
+    syncAction: SyncReading;
     firmwareProgress: ProgressLineView | null;
     syncProgress: ProgressLineView | null;
 }
@@ -78,17 +78,15 @@ export function deviceHeaderView(input: DeviceHeaderInput): DeviceHeaderView {
         staleBanner: input.stale
             ? "The deck disconnected. Showing the last files from this session. Reconnect and refresh to sync or delete files again."
             : null,
+        syncAction: input.syncAction,
         firmwareProgress: input.firmwareInstalling
             ? {
-                  percent: input.firmwareProgress?.percent ?? 0,
+                  percent: input.firmwareProgressPercent,
                   label: input.firmwareStageLabel || "Updating the firmware…",
                   ariaLabel: "Firmware update progress",
               }
             : null,
-        syncProgress:
-            !input.firmwareInstalling && input.syncing
-                ? syncProgressView(input.syncProgress)
-                : null,
+        syncProgress: !input.firmwareInstalling && input.syncing ? input.syncProgress : null,
     };
 }
 

@@ -349,6 +349,38 @@ describe("runDeleteWithReferences", () => {
         expect(result).toEqual({ status: "done", ok: true });
     });
 
+    it("keeps call hooks active across the call, toast and refresh", async () => {
+        const trace = trackingPorts();
+        const order: string[] = [];
+        const result = await runDeleteWithReferences(
+            options(
+                { kind: "device-file", row: ROW },
+                {
+                    call: async () => {
+                        order.push("call");
+                        return { kind: "device-file", ok: true };
+                    },
+                    refresh: async () => {
+                        order.push("refresh");
+                        return true;
+                    },
+                    onCallStart: () => order.push("start"),
+                    onCallEnd: () => order.push("end"),
+                },
+            ),
+            {
+                ...trace.ports,
+                toast(level, message) {
+                    order.push("toast");
+                    trace.toasts.push({ level, message });
+                },
+            },
+        );
+
+        expect(result.ok).toBe(true);
+        expect(order).toEqual(["start", "call", "toast", "refresh", "end"]);
+    });
+
     it("does not settle or call when the dialog is cancelled", async () => {
         const trace = trackingPorts();
         const settle = vi.fn();

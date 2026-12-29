@@ -12,6 +12,21 @@ import type { DeleteResult } from "@shared/delete";
 
 export const PARTIAL_SCAN_NOTE = "Some pages could not be read, so this list may be incomplete.";
 
+/** Dialog titles/labels and failure fallbacks shared by the delete flow. */
+export const deleteCopy = {
+    page: { title: "Delete page", confirmLabel: "Delete page" },
+    icon: { title: "Delete icon", confirmLabel: "Delete icon" },
+    profile: { title: "Delete profile", confirmLabel: "Delete profile" },
+    plugin: { confirmLabel: "Remove", cancelLabel: "Cancel" },
+    deviceFile: { title: "Delete from deck", confirmLabel: "Delete from deck" },
+    fallbackError: "The delete could not be completed.",
+    unknownError: "unknown error",
+} as const;
+
+export function pluginDeleteTitle(name: string): string {
+    return `Remove ${name}?`;
+}
+
 /** One toast that says what the delete did to each copy. */
 export interface DeleteOutcome {
     level: "success" | "warning" | "error";
