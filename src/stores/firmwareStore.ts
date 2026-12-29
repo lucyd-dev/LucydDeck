@@ -1,20 +1,14 @@
 import { computed, ref, shallowRef, watch } from "vue";
 import { defineStore } from "pinia";
-import {
-    FirmwareErrorCodes,
-    FLASH_STAGE_COPY,
-    idleFirmwareState,
-    isFirmwareActive,
-    isFirmwareBusy,
-} from "@shared/firmware";
+import { FirmwareErrorCodes, idleFirmwareState, isFirmwareBusy } from "@shared/firmware";
 import type {
     FirmwareCheckRequest,
     FirmwareErrorCode,
-    FlashPhase,
     FlashProgressPayload,
     FirmwareImageInfo,
     FirmwareState,
 } from "@shared/firmware";
+import { firmwareBusyToast, presentFirmware } from "@shared/firmwarePresentation";
 import { eventChannels, on } from "@/ipc/events";
 import { firmwareClient } from "@/ipc/client";
 import { useAppStore } from "@/stores/appStore";
@@ -31,34 +25,17 @@ export const useFirmwareStore = defineStore("firmware", () => {
     const starting = ref(false);
     const usb = useUsbStore();
 
-    const isBusy = computed(() => isFirmwareBusy(state.value.phase));
-    const isActive = computed(() => isFirmwareActive(state.value));
-    /** A real install owns the deck; a launch check only reads device info. */
-    const installing = computed(
-        () =>
-            starting.value ||
-            state.value.phase === "downloading" ||
-            isFirmwareBusy(state.value.phase),
+    const presentation = computed(() =>
+        presentFirmware({
+            state: state.value,
+            progress: progress.value,
+            connected: usb.connected,
+            syncing: usb.syncing,
+            transferring: usb.transferring,
+            picking: picking.value,
+            starting: starting.value,
+        }),
     );
-    const checking = computed(() => state.value.release.status === "checking");
-    const updateAvailable = computed(() => state.value.release.status === "available");
-    const canRetry = computed(() => state.value.error?.retryable === true);
-    const canCancel = computed(
-        () =>
-            state.value.release.status === "checking" ||
-            state.value.phase === "downloading" ||
-            state.value.phase === "handoff" ||
-            state.value.phase === "locating",
-    );
-    /** One sentence for the stage the deck is in, shared by every surface. */
-    const stageLabel = computed(() => {
-        if (state.value.release.status === "checking") {
-            return "Checking for the latest release…";
-        }
-        return state.value.phase in FLASH_STAGE_COPY
-            ? FLASH_STAGE_COPY[state.value.phase as FlashPhase]
-            : "";
-    });
 
     function apply(next: FirmwareState): void {
         state.value = next;
@@ -106,7 +83,7 @@ export const useFirmwareStore = defineStore("firmware", () => {
     /** Ask for the newest stable release. A launch check stays quiet on failure. */
     async function checkForUpdate(request: FirmwareCheckRequest = {}): Promise<void> {
         const silent = request.silent === true;
-        if (isActive.value) {
+        if (presentation.value.active) {
             return;
         }
         const result = await firmwareClient.check(silent ? { silent: true } : {});
@@ -147,18 +124,12 @@ export const useFirmwareStore = defineStore("firmware", () => {
      * whether the user reaches them from Settings or another surface.
      */
     function refuseWhileDeckBusy(): boolean {
-        if (usb.syncing) {
-            useAppStore().pushToast(
-                "warning",
-                "Wait for the sync to finish before updating the firmware.",
-            );
-            return true;
-        }
-        if (usb.transferring) {
-            useAppStore().pushToast(
-                "warning",
-                "Wait for the file transfer to finish before updating the firmware.",
-            );
+        const message = firmwareBusyToast({
+            syncing: usb.syncing,
+            transferring: usb.transferring,
+        });
+        if (message !== undefined) {
+            useAppStore().pushToast("warning", message);
             return true;
         }
         return false;
@@ -166,7 +137,7 @@ export const useFirmwareStore = defineStore("firmware", () => {
 
     /** Install the release the last successful check offered. */
     async function installUpdate(): Promise<boolean> {
-        if (starting.value || isActive.value) {
+        if (starting.value || presentation.value.active) {
             return false;
         }
         if (refuseWhileDeckBusy()) {
@@ -188,7 +159,7 @@ export const useFirmwareStore = defineStore("firmware", () => {
 
     /** Open the picker and validate; `null` when the user cancelled. */
     async function chooseLocal(): Promise<FirmwareImageInfo | null> {
-        if (isActive.value || picking.value) {
+        if (presentation.value.active || picking.value) {
             return null;
         }
         if (refuseWhileDeckBusy()) {
@@ -242,7 +213,7 @@ export const useFirmwareStore = defineStore("firmware", () => {
 
     /** Write again on the bootloader port kept from a failed write. */
     async function retry(): Promise<boolean> {
-        if (starting.value || isActive.value || !canRetry.value) {
+        if (starting.value || presentation.value.active || !presentation.value.canRetry) {
             return false;
         }
         if (refuseWhileDeckBusy()) {
@@ -276,12 +247,12 @@ export const useFirmwareStore = defineStore("firmware", () => {
     watch(
         () => usb.connected,
         (connected) => {
-            if (!connected || isActive.value) {
+            if (!connected || presentation.value.active) {
                 return;
             }
             void (async () => {
                 await refresh();
-                if (usb.connected && !isActive.value) {
+                if (usb.connected && !presentation.value.active) {
                     await checkForUpdate({ silent: true });
                 }
             })();
@@ -300,14 +271,7 @@ export const useFirmwareStore = defineStore("firmware", () => {
         progress,
         picking,
         starting,
-        isBusy,
-        isActive,
-        installing,
-        checking,
-        updateAvailable,
-        canRetry,
-        canCancel,
-        stageLabel,
+        presentation,
         refresh,
         checkForUpdate,
         installUpdate,

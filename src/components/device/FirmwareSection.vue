@@ -5,98 +5,21 @@ import FirmwareProgress from "@/components/device/FirmwareProgress.vue";
 import Button from "@/components/ui/Button.vue";
 import { useConfirmStore } from "@/stores/confirmStore";
 import { useFirmwareStore } from "@/stores/firmwareStore";
-import { useUsbStore } from "@/stores/usbStore";
-import { boardLabel } from "@/device/boardLabel";
 
 const confirm = useConfirmStore();
-const usb = useUsbStore();
 const firmware = useFirmwareStore();
-
-const latestRelease = computed(() => firmware.state.release.latest);
-const releaseStatus = computed(() => firmware.state.release.status);
-const updating = computed(() => firmware.isBusy || firmware.installing);
-
-const releaseMessage = computed(() => {
-    if (updating.value) {
-        return "Firmware update in progress.";
-    }
-    switch (releaseStatus.value) {
-        case "checking":
-            return "Checking for the latest release…";
-        case "no-deck":
-            return usb.connected
-                ? "Check for updates to see if a newer release is available."
-                : "Connect the deck to check for updates.";
-        case "available":
-            return `Version ${latestRelease.value?.version ?? "of the firmware"} is available.`;
-        case "up-to-date":
-            return "The deck is up to date.";
-        case "newer-installed":
-            return "The deck's firmware version is newer than the latest release.";
-        case "no-board":
-            return "The app could not read this deck's model, so no update is offered.";
-        case "no-firmware":
-            return "No firmware release is available for this deck.";
-        case "incompatible":
-            return "The latest firmware release is not available for this deck.";
-        case "unknown":
-            return "The deck's firmware version could not be read, so no update is offered.";
-        case "error":
-            return firmware.state.release.error?.message ?? "The update check failed. Try again.";
-        default:
-            return "Check for the latest stable release.";
-    }
-});
-
-/** Why the update cannot start right now, besides firmware state. */
-const updateBlockedReason = computed<string | undefined>(() => {
-    if (updating.value) {
-        return "An update is running. Do not unplug the deck.";
-    }
-    if (!usb.connected) {
-        return "Connect the deck to update its firmware.";
-    }
-    if (usb.syncing) {
-        return "Wait for the sync to finish before updating the firmware.";
-    }
-    if (usb.transferring) {
-        return "Wait for the file transfer to finish before updating the firmware.";
-    }
-    return undefined;
-});
-
-function releaseDate(value: string | null): string {
-    if (value === null) {
-        return "";
-    }
-    const date = new Date(value);
-    return Number.isNaN(date.getTime())
-        ? ""
-        : date.toLocaleDateString(undefined, {
-              year: "numeric",
-              month: "short",
-              day: "numeric",
-          });
-}
+const view = computed(() => firmware.presentation);
 
 async function checkForUpdate(): Promise<void> {
     await firmware.checkForUpdate();
 }
 
 async function updateRelease(): Promise<void> {
-    const release = latestRelease.value;
-    if (release === null) {
+    const copy = view.value.update.confirmation;
+    if (copy === null) {
         return;
     }
-    const confirmed = await confirm.ask({
-        title: `Update to firmware ${release.version}?`,
-        message:
-            `This downloads firmware ${release.version} and writes it to the deck. ` +
-            "Profiles, pages, icons and the active page stay on the deck. " +
-            "Do not unplug the deck while the update runs.",
-        confirmLabel: "Update firmware",
-        danger: true,
-    });
+    const confirmed = await confirm.ask(copy);
     if (!confirmed) {
         return;
     }
@@ -113,17 +36,8 @@ onMounted(() => {
         <div class="card">
             <div class="card__header">
                 <h2 class="card__title">Deck firmware</h2>
-                <span
-                    class="badge"
-                    :class="
-                        updating
-                            ? 'badge--info'
-                            : usb.connected
-                              ? 'badge--success'
-                              : 'badge--warning'
-                    "
-                >
-                    {{ updating ? "Updating" : usb.connected ? "Connected" : "Not connected" }}
+                <span class="badge" :class="`badge--${view.deck.badgeTone}`">
+                    {{ view.deck.badgeLabel }}
                 </span>
             </div>
             <p class="settings-section__intro">
@@ -132,20 +46,18 @@ onMounted(() => {
             <div class="about-grid">
                 <div class="about-item">
                     <p class="about-item__label">Deck firmware version</p>
-                    <p class="about-item__value">
-                        {{ firmware.state.installedVersion || "—" }}
-                    </p>
+                    <p class="about-item__value">{{ view.deck.installedVersion }}</p>
                 </div>
                 <div class="about-item">
                     <p class="about-item__label">Deck model</p>
-                    <p class="about-item__value">{{ boardLabel(firmware.state.board) }}</p>
+                    <p class="about-item__value">{{ view.deck.modelLabel }}</p>
                 </div>
             </div>
             <p
-                v-if="!usb.connected && !updating"
+                v-if="view.deck.connectionHint"
                 class="settings-section__intro settings-section__intro--after"
             >
-                Connect the deck to read its firmware version.
+                {{ view.deck.connectionHint }}
             </p>
         </div>
 
@@ -154,11 +66,8 @@ onMounted(() => {
         <div class="card">
             <div class="card__header">
                 <h2 class="card__title">Firmware update</h2>
-                <span
-                    class="badge"
-                    :class="`badge--${releaseStatus === 'error' ? 'error' : 'info'}`"
-                >
-                    {{ latestRelease ? `Latest ${latestRelease.version}` : "Latest release" }}
+                <span class="badge" :class="`badge--${view.release.badgeTone}`">
+                    {{ view.release.badgeLabel }}
                 </span>
             </div>
             <p class="settings-section__intro">
@@ -168,73 +77,62 @@ onMounted(() => {
             <div class="about-grid">
                 <div class="about-item">
                     <p class="about-item__label">Installed</p>
-                    <p class="about-item__value">
-                        {{ firmware.state.installedVersion || "—" }}
-                    </p>
+                    <p class="about-item__value">{{ view.deck.installedVersion }}</p>
                 </div>
                 <div class="about-item">
                     <p class="about-item__label">Latest release</p>
-                    <p class="about-item__value">{{ latestRelease?.version || "—" }}</p>
+                    <p class="about-item__value">{{ view.release.latestVersion || "—" }}</p>
                 </div>
-                <div v-if="releaseDate(latestRelease?.publishedAt ?? null)" class="about-item">
+                <div v-if="view.release.publishedAtLabel" class="about-item">
                     <p class="about-item__label">Released</p>
-                    <p class="about-item__value">
-                        {{ releaseDate(latestRelease?.publishedAt ?? null) }}
-                    </p>
+                    <p class="about-item__value">{{ view.release.publishedAtLabel }}</p>
                 </div>
             </div>
             <p class="firmware-status">
                 <Loader2
-                    v-if="releaseStatus === 'checking'"
+                    v-if="view.release.status === 'checking'"
                     :size="14"
                     class="is-spinning"
                     aria-hidden="true"
                 />
-                <span>{{ releaseMessage }}</span>
+                <span>{{ view.release.message }}</span>
                 <a
-                    v-if="firmware.updateAvailable && latestRelease"
-                    :href="latestRelease.notesUrl"
+                    v-if="view.update.available && view.release.notesUrl"
+                    :href="view.release.notesUrl"
                     target="_blank"
                     rel="noreferrer"
                 >
                     Release notes
                 </a>
             </p>
-            <div v-if="!updating" class="settings-row">
+            <div v-if="!view.installing" class="settings-row">
                 <div>
                     <p class="settings-row__label">Update</p>
-                    <p class="settings-row__value">
-                        {{
-                            firmware.updateAvailable
-                                ? (updateBlockedReason ??
-                                  `Firmware ${latestRelease?.version} is ready to flash.`)
-                                : "Check again to look for a newer release."
-                        }}
-                    </p>
+                    <p class="settings-row__value">{{ view.update.actionNote }}</p>
                 </div>
                 <div class="settings-row__actions">
                     <Button
                         size="sm"
-                        :loading="firmware.checking"
-                        :disabled="firmware.isActive"
+                        :loading="view.update.checkLoading"
+                        :disabled="!view.update.canCheck"
                         @click="checkForUpdate()"
                     >
                         <RefreshCw :size="14" />
                         <span>Check for updates</span>
                     </Button>
-                    <Button v-if="firmware.checking" size="sm" @click="firmware.cancel()">
+                    <Button v-if="view.update.showCancel" size="sm" @click="firmware.cancel()">
                         Cancel
                     </Button>
                     <Button
-                        v-if="firmware.updateAvailable"
+                        v-if="view.update.available"
                         variant="primary"
                         size="sm"
-                        :loading="firmware.starting"
-                        :disabled="updateBlockedReason !== undefined || firmware.isActive"
+                        :loading="view.update.buttonLoading"
+                        :disabled="view.update.buttonDisabled"
                         @click="updateRelease()"
                     >
                         <Download :size="14" />
-                        <span>Update to {{ latestRelease?.version }}</span>
+                        <span>{{ view.update.buttonLabel }}</span>
                     </Button>
                 </div>
             </div>

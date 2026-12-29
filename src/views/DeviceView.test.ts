@@ -4,6 +4,7 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { createMemoryHistory, createRouter } from "vue-router";
 import { idleFirmwareState } from "@shared/firmware";
+import { DeviceState } from "@shared/ipc";
 import { emptyDiffPlan } from "@shared/sync";
 import type { DeckSnapshot, InventoryRow } from "@shared/deckSnapshot";
 
@@ -12,6 +13,7 @@ const mocks = vi.hoisted(() => ({
     firmwareState: vi.fn(),
     firmwareCheck: vi.fn(),
     firmwareUpdate: vi.fn(),
+    deleteFile: vi.fn(),
     pushToast: vi.fn(),
     setDeviceStatus: vi.fn(),
 }));
@@ -34,7 +36,7 @@ vi.mock("@/ipc/client", () => ({
         status: vi.fn(),
         connect: vi.fn(),
         disconnect: vi.fn(),
-        deleteFile: vi.fn(),
+        deleteFile: mocks.deleteFile,
     },
     deckClient: { snapshot: mocks.snapshot },
     firmwareClient: {
@@ -65,6 +67,9 @@ vi.mock("@/stores/appStore", () => ({
 }));
 
 import DeviceView from "./DeviceView.vue";
+import { useConfirmStore } from "@/stores/confirmStore";
+import { useDeviceStore } from "@/stores/deviceStore";
+import { useUsbStore } from "@/stores/usbStore";
 
 const ICON_ROW: InventoryRow = {
     key: "icon:github",
@@ -109,8 +114,12 @@ describe("DeviceView sections and copy", () => {
             ok: true,
             data: idleFirmwareState(),
         });
-        mocks.firmwareCheck.mockReset();
+        mocks.firmwareCheck.mockReset().mockResolvedValue({
+            ok: true,
+            data: idleFirmwareState(),
+        });
         mocks.firmwareUpdate.mockReset();
+        mocks.deleteFile.mockReset().mockResolvedValue({ ok: true, data: undefined });
         mocks.pushToast.mockReset();
         mocks.setDeviceStatus.mockReset();
     });
@@ -192,6 +201,139 @@ describe("DeviceView sections and copy", () => {
         expect(text).toContain("only on deck");
         expect(text).not.toContain("Inventory");
         expect(text).not.toContain("CRC32");
+        wrapper.unmount();
+    });
+
+    it("renders Review groups, warnings and footer from reviewRows", async () => {
+        mocks.snapshot.mockResolvedValue({
+            ok: true,
+            data: snapshot({
+                inventory: [ICON_ROW],
+                plan: {
+                    ...emptyDiffPlan(),
+                    profilesToCreate: ["work"],
+                    profileRenames: [{ from: "old", to: "new" }],
+                    pagesToUpload: [{ profile: "main", id: "0" }],
+                    iconsToUpload: [{ name: "github" }],
+                    pagesToDelete: [{ profile: "gaming", id: "3" }],
+                    profilesToDelete: ["stale"],
+                    profileRenameFallback: "Ambiguous rename fallback.",
+                    missingIcons: [{ name: "camera" }],
+                    missingPluginCommands: ["hello:greet"],
+                    setActiveProfile: "work",
+                },
+            }),
+        });
+        const wrapper = await mountAt("review");
+        const text = wrapper.text();
+        expect(text).toContain("Profiles to create");
+        expect(text).toContain("work");
+        expect(text).toContain("old → new");
+        expect(text).toContain("Pages to send");
+        expect(text).toContain("main / Page 1");
+        expect(text).toContain("Icons to send");
+        expect(text).toContain("Files and profiles to remove");
+        expect(text).toContain("gaming / Page 4");
+        expect(text).toContain("Profile “stale”");
+        expect(text).toContain("Ambiguous rename fallback.");
+        expect(text).toContain(
+            "Missing icons: camera. Add them in Deck before syncing the pages that use them.",
+        );
+        expect(text).toContain("Some steps on your pages belong to a plugin that is not installed");
+        expect(text).toContain("1 item already matches and stay untouched.");
+        expect(text).toContain("2 items that are only on the deck are removed by this sync.");
+        expect(text).toContain("5 changes");
+        expect(text).toContain("The deck profile is renamed in place, so its pages stay intact.");
+        expect(text).toContain("The deck switches to profile");
+        expect(text).toContain("work");
+        wrapper.unmount();
+    });
+
+    it("renders inventory states, summary badges and the device-only note", async () => {
+        const rows: InventoryRow[] = [
+            {
+                key: "profile:main",
+                kind: "profile",
+                name: "main",
+                state: "in-sync",
+                localHash: "1",
+                deviceHash: "1",
+            },
+            {
+                key: "page:main:0",
+                kind: "page",
+                name: "Page 1",
+                profile: "main",
+                pageId: "0",
+                state: "out-of-sync",
+                localHash: "2",
+                deviceHash: "3",
+            },
+            {
+                key: "icon:stale",
+                kind: "icon",
+                name: "stale",
+                state: "device-only",
+                localHash: null,
+                deviceHash: "4",
+            },
+        ];
+        mocks.snapshot.mockResolvedValue({
+            ok: true,
+            data: snapshot({
+                inventory: rows,
+                library: { profiles: [{ name: "main", pages: [] }], icons: [] },
+            }),
+        });
+        const wrapper = await mountAt("files");
+        const text = wrapper.text();
+        expect(text).toContain("In sync");
+        expect(text).toContain("Changed");
+        expect(text).toContain("Only on deck");
+        expect(text).toContain("1 only on deck");
+        expect(text).toContain("1 changed");
+        expect(text).toContain("1 file exists only on the deck.");
+        expect(wrapper.find('button[aria-label="Delete stale from deck"]').exists()).toBe(true);
+        wrapper.unmount();
+    });
+
+    it("confirms a deck-only file remove from Device → Files with the shared copy", async () => {
+        const row: InventoryRow = {
+            key: "icon:stale",
+            kind: "icon",
+            name: "stale",
+            state: "device-only",
+            localHash: null,
+            deviceHash: "1",
+        };
+        mocks.snapshot.mockResolvedValue({ ok: true, data: snapshot({ inventory: [row] }) });
+        const router = createRouter({
+            history: createMemoryHistory(),
+            routes: [{ path: "/device", component: DeviceView }],
+        });
+        await router.push("/device?section=files");
+        await router.isReady();
+        const wrapper = mount(DeviceView, { global: { plugins: [router] } });
+        await flushPromises();
+        await flushPromises();
+        const usb = useUsbStore();
+        usb.setStatus({ state: DeviceState.Connected, label: "Connected" });
+        await flushPromises();
+        await flushPromises();
+        const ask = vi.spyOn(useConfirmStore(), "ask").mockResolvedValue(true);
+        const deleteButton = wrapper.find('button[aria-label="Delete stale from deck"]');
+        expect(deleteButton.exists()).toBe(true);
+        await deleteButton.trigger("click");
+        await flushPromises();
+
+        expect(ask).toHaveBeenCalledWith({
+            title: "Delete from deck",
+            message: 'Delete "stale" from the deck? Your library is not changed.',
+            confirmLabel: "Delete from deck",
+            danger: true,
+        });
+        expect(mocks.deleteFile).toHaveBeenCalledWith({ kind: "icon", name: "stale" });
+        expect(useDeviceStore().deletingKey).toBeNull();
         wrapper.unmount();
     });
 

@@ -198,7 +198,7 @@ describe("firmwareStore", () => {
         await store.checkForUpdate();
 
         expect(mocks.check).toHaveBeenCalledWith({});
-        expect(store.updateAvailable).toBe(true);
+        expect(store.presentation.updateAvailable).toBe(true);
         expect(store.state.release.latest?.version).toBe("0.4.0");
     });
 
@@ -244,7 +244,7 @@ describe("firmwareStore", () => {
             state({ release: { status: "up-to-date", latest: RELEASE, error: null } }),
         );
 
-        expect(store.updateAvailable).toBe(false);
+        expect(store.presentation.updateAvailable).toBe(false);
     });
 
     it("installs the offered release and reports completion", async () => {
@@ -284,16 +284,16 @@ describe("firmwareStore", () => {
             "firmware:state",
             state({ release: { status: "checking", latest: null, error: null } }),
         );
-        expect(store.installing).toBe(false);
+        expect(store.presentation.installing).toBe(false);
 
         emit("firmware:state", state({ phase: "downloading" }));
-        expect(store.installing).toBe(true);
+        expect(store.presentation.installing).toBe(true);
 
         emit("firmware:state", state({ phase: "writing" }));
-        expect(store.installing).toBe(true);
+        expect(store.presentation.installing).toBe(true);
 
         emit("firmware:state", state({ phase: "done" }));
-        expect(store.installing).toBe(false);
+        expect(store.presentation.installing).toBe(false);
     });
 
     it("refuses firmware actions while a file transfer is open", async () => {
@@ -466,7 +466,7 @@ describe("firmwareStore", () => {
                 error: { code: "FIRMWARE_NO_RETURN", message: "Unplug and replug." },
             }),
         );
-        expect(store.canRetry).toBe(false);
+        expect(store.presentation.canRetry).toBe(false);
 
         emit(
             "firmware:state",
@@ -475,7 +475,7 @@ describe("firmwareStore", () => {
                 error: { code: "FIRMWARE_WRITE_FAILED", message: "Try again.", retryable: true },
             }),
         );
-        expect(store.canRetry).toBe(true);
+        expect(store.presentation.canRetry).toBe(true);
     });
 
     it("offers Cancel only before the write starts", () => {
@@ -485,19 +485,19 @@ describe("firmwareStore", () => {
             "firmware:state",
             state({ release: { status: "checking", latest: null, error: null } }),
         );
-        expect(store.canCancel).toBe(true);
+        expect(store.presentation.canCancel).toBe(true);
 
         for (const phase of ["downloading", "handoff", "locating"] as const) {
             emit("firmware:state", state({ phase }));
-            expect(store.canCancel).toBe(true);
+            expect(store.presentation.canCancel).toBe(true);
         }
         for (const phase of ["writing", "returning"] as const) {
             emit("firmware:state", state({ phase }));
-            expect(store.canCancel).toBe(false);
+            expect(store.presentation.canCancel).toBe(false);
         }
 
         emit("firmware:state", state({ phase: "idle" }));
-        expect(store.canCancel).toBe(false);
+        expect(store.presentation.canCancel).toBe(false);
     });
 
     it("retries the retained write and reports completion", async () => {
@@ -518,7 +518,7 @@ describe("firmwareStore", () => {
 
         expect(mocks.retry).toHaveBeenCalledTimes(1);
         expect(store.state.phase).toBe("done");
-        expect(store.canRetry).toBe(false);
+        expect(store.presentation.canRetry).toBe(false);
     });
 
     it("does not retry without a retained write", async () => {

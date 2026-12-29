@@ -5,73 +5,54 @@ import Button from "@/components/ui/Button.vue";
 import { useFirmwareStore } from "@/stores/firmwareStore";
 
 const firmware = useFirmwareStore();
-
-const percent = computed(() => firmware.progress?.percent ?? 0);
-const showProgress = computed(
-    () =>
-        firmware.isBusy ||
-        firmware.state.phase === "downloading" ||
-        firmware.state.phase === "done" ||
-        firmware.state.error !== null,
-);
+const view = computed(() => firmware.presentation.progress);
 </script>
 
 <template>
-    <div v-if="showProgress" class="firmware-progress">
+    <div v-if="view.visible" class="firmware-progress">
         <div class="firmware-progress__row">
             <span class="firmware-progress__stage">
                 <CheckCircle2
-                    v-if="firmware.state.phase === 'done'"
+                    v-if="view.stageKind === 'done'"
                     :size="14"
                     class="firmware-progress__icon firmware-progress__icon--success"
                 />
                 <TriangleAlert
-                    v-else-if="firmware.state.error !== null"
+                    v-else-if="view.stageKind === 'error'"
                     :size="14"
                     class="firmware-progress__icon firmware-progress__icon--error"
                 />
                 <Loader2 v-else :size="14" class="is-spinning" aria-hidden="true" />
-                <span v-if="firmware.state.phase === 'done'">
-                    Firmware written. The deck is on
-                    {{ firmware.state.installedVersion || "the new version" }}.
-                </span>
-                <span v-else-if="firmware.state.error !== null">
-                    {{ firmware.state.error.message }}
-                </span>
-                <span v-else>{{ firmware.stageLabel }}</span>
+                <span>{{ view.stageText }}</span>
             </span>
             <div class="firmware-progress__actions">
-                <span v-if="firmware.state.phase === 'writing'" class="firmware-progress__percent">
-                    {{ percent }}%
+                <span v-if="view.showPercent" class="firmware-progress__percent">
+                    {{ view.percent }}%
                 </span>
-                <Button v-if="firmware.canCancel" size="sm" @click="firmware.cancel()">
-                    Cancel
-                </Button>
+                <Button v-if="view.canCancel" size="sm" @click="firmware.cancel()">Cancel</Button>
                 <Button
-                    v-else-if="firmware.canRetry"
+                    v-else-if="view.canRetry"
                     size="sm"
                     variant="primary"
-                    :loading="firmware.starting"
-                    :disabled="firmware.isActive"
+                    :loading="view.retryLoading"
+                    :disabled="view.retryDisabled"
                     @click="firmware.retry()"
                 >
                     Retry
                 </Button>
             </div>
         </div>
-        <p v-if="firmware.installing" class="firmware-progress__note">
-            An update is running. Do not unplug the deck.
-        </p>
+        <p v-if="view.note" class="firmware-progress__note">{{ view.note }}</p>
         <div
-            v-if="firmware.state.phase === 'writing'"
+            v-if="view.showBar"
             class="progress"
             role="progressbar"
             aria-label="Firmware write progress"
-            :aria-valuenow="percent"
+            :aria-valuenow="view.percent"
             aria-valuemin="0"
             aria-valuemax="100"
         >
-            <div class="progress__bar" :style="{ width: `${percent}%` }"></div>
+            <div class="progress__bar" :style="{ width: `${view.percent}%` }"></div>
         </div>
     </div>
 </template>

@@ -7,6 +7,7 @@ import type { AppSettings } from "@shared/settings";
 import { WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH } from "@shared/settings";
 import { eventChannels } from "@shared/ipc";
 import { LATEST_MANIFEST_URL } from "@shared/firmwareRelease";
+import { quitDuringFlashDialog } from "@shared/firmwarePresentation";
 import { StorageService } from "./main/services/StorageService";
 import { UsbService } from "./main/services/UsbService";
 import { FileTransfer } from "./main/services/FileTransfer";
@@ -65,12 +66,13 @@ const quitGuard = new QuitGuard();
 
 /** Ask once per flash whether to quit while the deck is busy. */
 async function askQuitDuringFlash(): Promise<boolean> {
+    const copy = quitDuringFlashDialog();
     const options = {
         type: "warning" as const,
-        title: "Firmware flash in progress",
-        message: "A firmware flash is running right now.",
-        detail: "Quitting now can leave the deck without a working firmware. Keep the app open until the flash finishes.",
-        buttons: ["Keep flashing", "Quit anyway"],
+        title: copy.title,
+        message: copy.message,
+        detail: copy.detail,
+        buttons: [copy.keepLabel, copy.quitLabel],
         defaultId: 0,
         cancelId: 0,
         noLink: true,
