@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
     savePage: vi.fn(),
     scanReferences: vi.fn(),
     iconList: vi.fn(),
+    syncExecute: vi.fn(),
 }));
 
 vi.mock("@/ipc/client", () => ({
@@ -38,7 +39,7 @@ vi.mock("@/ipc/client", () => ({
         list: mocks.iconList,
     },
     syncClient: {
-        execute: vi.fn(),
+        execute: mocks.syncExecute,
     },
     usbClient: {
         deleteFile: mocks.deleteFile,
@@ -79,6 +80,7 @@ function makeSnapshot(overrides: Partial<DeckSnapshot> = {}): DeckSnapshot {
         inventory: [],
         plan: emptyDiffPlan(),
         planError: null,
+        planId: "plan-1",
         ...overrides,
     };
 }
@@ -665,7 +667,7 @@ describe("deviceStore sync reading", () => {
             ...emptyDiffPlan(),
             pagesToUpload: [{ profile: "main", id: "0" }],
         };
-        store.snapshot = makeSnapshot({ plan });
+        store.snapshot = makeSnapshot({ plan, planId: "plan-7" });
 
         const order: string[] = [];
         execute.mockImplementation(async () => {
@@ -679,7 +681,7 @@ describe("deviceStore sync reading", () => {
 
         await expect(store.syncNow()).resolves.toBe(true);
 
-        expect(execute).toHaveBeenCalledWith(plan, { allowRemovals: true });
+        expect(execute).toHaveBeenCalledWith("plan-7");
         expect(mocks.snapshot).toHaveBeenCalledTimes(1);
         expect(order).toEqual(["execute", "snapshot"]);
     });
@@ -727,7 +729,7 @@ describe("deviceStore sync reading", () => {
             pagesToDelete: [{ profile: "main", id: "9" }],
             profilesToDelete: ["stale"],
         };
-        store.snapshot = makeSnapshot({ plan });
+        store.snapshot = makeSnapshot({ plan, planId: "plan-9" });
 
         await expect(store.syncNow()).resolves.toBe(true);
 
@@ -737,7 +739,45 @@ describe("deviceStore sync reading", () => {
             danger: true,
         });
         expect(ask.mock.calls[0]?.[0].message).toContain("“stale”");
-        expect(execute).toHaveBeenCalledWith(plan, { allowRemovals: true });
+        expect(execute).toHaveBeenCalledWith("plan-9");
+    });
+
+    it("toasts a stale plan and does not refresh when the plan expired during sync", async () => {
+        const { store, usb } = setup();
+        const toast = vi.spyOn(useAppStore(), "pushToast");
+        const message = "This sync plan is out of date. Refresh the deck and review it again.";
+        const before = makeSnapshot({
+            plan: { ...emptyDiffPlan(), pagesToUpload: [{ profile: "main", id: "0" }] },
+            planId: "plan-stale",
+        });
+        store.snapshot = before;
+        mocks.syncExecute.mockResolvedValueOnce({
+            ok: false,
+            code: "SYNC_PLAN_STALE",
+            error: message,
+        });
+
+        await expect(store.syncNow()).resolves.toBe(false);
+
+        expect(mocks.syncExecute).toHaveBeenCalledWith("plan-stale");
+        expect(toast).toHaveBeenCalledWith("error", message);
+        expect(usb.syncing).toBe(false);
+        expect(usb.syncProgress).toBeNull();
+        expect(mocks.snapshot).not.toHaveBeenCalled();
+        expect(store.snapshot).toBe(before);
+    });
+
+    it("refuses a plan when the snapshot has no plan id", async () => {
+        const { store } = setup();
+        const usb = useUsbStore();
+        const execute = vi.spyOn(usb, "executePlan");
+        store.snapshot = makeSnapshot({
+            plan: { ...emptyDiffPlan(), pagesToUpload: [{ profile: "main", id: "0" }] },
+            planId: null,
+        });
+
+        await expect(store.syncNow()).resolves.toBe(false);
+        expect(execute).not.toHaveBeenCalled();
     });
 
     it("runs nothing when the profile removal is declined", async () => {

@@ -635,12 +635,58 @@ describe("StorageService library scan", () => {
         const scan = storage.scanLibrary();
 
         expect(loadArtifact).toHaveBeenCalledTimes(3);
-        expect(iconHash).toHaveBeenCalledTimes(1);
+        expect(iconHash).not.toHaveBeenCalled();
         expect(listPages).not.toHaveBeenCalled();
         expect(scan.pageErrors).toEqual([]);
         expect(scan.iconErrors).toEqual([]);
         expect(scan.referencedIcons).toEqual(["ghost"]);
         expect(scan.pluginCommands).toEqual(["hello:greet"]);
+        function expectedBytes(
+            profile: string,
+            id: string,
+            page: { buttons: Record<string, unknown> },
+        ) {
+            const result = createPageArtifact(profile, id, page as never);
+            if (!result.ok) {
+                throw new Error(result.errors.join("; "));
+            }
+            return new TextDecoder().decode(result.artifact.bytes);
+        }
+
+        expect(scan.pageArtifacts).toHaveLength(3);
+        expect(
+            scan.pageArtifacts.map((artifact) => ({
+                identity: artifact.identity.identity,
+                crc32: artifact.crc32,
+                bytes: new TextDecoder().decode(artifact.bytes),
+            })),
+        ).toEqual([
+            {
+                identity: "main/0",
+                crc32: artifactHash("main", "0", mainPage),
+                bytes: expectedBytes("main", "0", mainPage),
+            },
+            {
+                identity: "main/1",
+                crc32: artifactHash("main", "1", { buttons: {} }),
+                bytes: expectedBytes("main", "1", { buttons: {} }),
+            },
+            {
+                identity: "work/0",
+                crc32: artifactHash("work", "0", { buttons: {} }),
+                bytes: expectedBytes("work", "0", { buttons: {} }),
+            },
+        ]);
+        expect(scan.iconFiles).toEqual([
+            {
+                name: "github",
+                bytes: new Uint8Array(png),
+            },
+        ]);
+        expect(Object.isFrozen(scan)).toBe(true);
+        expect(Object.isFrozen(scan.pageArtifacts)).toBe(true);
+        expect(scan.pageIndex.get("main/0")?.crc32).toBe(artifactHash("main", "0", mainPage));
+        expect(scan.iconIndex.get("github")?.bytes).toEqual(new Uint8Array(png));
         expect(scan.inventory).toEqual({
             profiles: [
                 {
@@ -671,6 +717,33 @@ describe("StorageService library scan", () => {
             ],
             icons: [{ name: "github", hash: crc32Upload(new Uint8Array(png)) }],
         });
+    });
+
+    it("reads each icon file once during the scan", () => {
+        storage.createProfile("main");
+        const png = Buffer.from([4, 5, 6]);
+        const iconPath = path.join(storage.iconsDir(), "github.png");
+        fs.writeFileSync(iconPath, png);
+        const original = fs.readFileSync.bind(fs);
+        const reads: string[] = [];
+        const spy = vi.spyOn(fs, "readFileSync").mockImplementation(((
+            ...args: Parameters<typeof fs.readFileSync>
+        ) => {
+            reads.push(String(args[0]));
+            return original(...args);
+        }) as typeof fs.readFileSync);
+
+        try {
+            const scan = storage.scanLibrary();
+
+            expect(reads.filter((file) => file === iconPath)).toHaveLength(1);
+            expect(scan.inventory.icons).toEqual([
+                { name: "github", hash: crc32Upload(new Uint8Array(png)) },
+            ]);
+            expect(scan.iconFiles).toEqual([{ name: "github", bytes: new Uint8Array(png) }]);
+        } finally {
+            spy.mockRestore();
+        }
     });
 
     it("keeps an unreadable page with an unknown hash and records the error", () => {

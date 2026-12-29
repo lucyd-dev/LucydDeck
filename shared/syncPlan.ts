@@ -1,16 +1,56 @@
-import log from "electron-log/main";
-import { isEntityName, sanitizeEntityName } from "@shared/names";
-import type { LibraryScan } from "@shared/deckSnapshot";
-import type { DeckInventory } from "@shared/inventory";
-import { type DiffPlan, type ProfileRename, emptyDiffPlan } from "@shared/sync";
-import type { Crc32 } from "@shared/types";
-import { SyncError, SyncErrorCodes } from "./SyncError";
+import { isEntityName, sanitizeEntityName } from "./names";
+import type { LibraryScan } from "./deckSnapshot";
+import type { DeckInventory } from "./inventory";
+import { type DiffPlan, type ProfileRename, emptyDiffPlan } from "./sync";
+import type { Crc32 } from "./types";
+export const SyncPlanErrorCodes = {
+    InvalidPage: "SYNC_INVALID_PAGE",
+} as const;
 
-export { SyncError, SyncErrorCodes } from "./SyncError";
+/** A pure planning failure: the library cannot be turned into a safe plan. */
+export class SyncPlanError extends Error {
+    readonly code: string;
 
-export interface PlanSyncOptions {
-    /** Profile the user wants active after sync. */
+    constructor(message: string, code: string) {
+        super(message);
+        this.name = "SyncPlanError";
+        this.code = code;
+    }
+}
+
+/** A local icon the planner refuses to create because its name is pre-grammar. */
+export interface SkippedLegacyIcon {
+    name: string;
+    /** What `sanitizeEntityName` would produce, for the caller's log note. */
+    sanitized: string;
+}
+
+/**
+ * The local icons the legacy-name rule skips: unreadable icons are handled by
+ * the icon error policy, and an icon the deck already has may be overwritten.
+ * Shared with the caller so its log note never re-derives the rule.
+ */
+export function skippedLegacyIcons(library: LibraryScan, deck: DeckInventory): SkippedLegacyIcon[] {
+    const unusable = new Set(library.iconErrors.map((icon) => icon.name));
+    const deckNames = new Set(deck.icons.map((icon) => icon.name));
+    return library.inventory.icons
+        .filter(
+            (icon) =>
+                !unusable.has(icon.name) && !isEntityName(icon.name) && !deckNames.has(icon.name),
+        )
+        .map((icon) => ({ name: icon.name, sanitized: sanitizeEntityName(icon.name) }));
+}
+
+export interface SyncPolicy {
+    /** `handle:command` values the enabled plugins register. */
+    pluginCommands: readonly string[];
+    /** Profile the user wants active after sync (optional). */
     activeProfile?: string;
+    /**
+     * Whether device-only removals belong in the plan. Only an explicit sync
+     * plans removals (`"include"`); a future background pass uses `"skip"`.
+     */
+    removals: "include" | "skip";
 }
 
 /** One local profile as the planner sees it: canonical page CRCs. */
@@ -63,7 +103,11 @@ interface RenameAssessment {
  * side corresponds too. Anything else falls back to create plus remove, the
  * behaviour without rename detection.
  */
-function detectRename(local: LocalScan, device: readonly DeviceProfileScan[]): RenameAssessment {
+function detectRename(
+    local: LocalScan,
+    device: readonly DeviceProfileScan[],
+    removals: SyncPolicy["removals"],
+): RenameAssessment {
     const localNames = new Set(local.profiles.map((profile) => profile.name));
     const deviceByName = new Map(device.map((profile) => [profile.name, profile]));
     const deviceOnly = device.filter((profile) => !localNames.has(profile.name));
@@ -100,12 +144,16 @@ function detectRename(local: LocalScan, device: readonly DeviceProfileScan[]): R
 
     const deviceNames = deviceOnly.map((profile) => `"${profile.name}"`).join(", ");
     const localList = localOnly.map((profile) => `"${profile.name}"`).join(", ");
+    const deckOutcome =
+        removals === "include"
+            ? "and removes the deck one instead."
+            : "and leaves the deck one in place instead.";
     return {
         rename: null,
         fallbackReason:
             `The pages of ${deviceNames} on the deck also match ${localList} in the library, ` +
-            "but not one-to-one; not guessing a rename. The sync creates the local profile " +
-            "and removes the deck one instead.",
+            `but not one-to-one; not guessing a rename. The sync creates the local profile ` +
+            deckOutcome,
     };
 }
 
@@ -114,9 +162,9 @@ function scanToLocalProfiles(scan: LibraryScan): LocalProfileScan[] {
         const pages = new Map<string, Crc32>();
         for (const page of profile.pages) {
             if (page.hash === undefined) {
-                throw new SyncError(
+                throw new SyncPlanError(
                     `Page ${profile.name}/${page.id}.json could not be read`,
-                    SyncErrorCodes.InvalidPage,
+                    SyncPlanErrorCodes.InvalidPage,
                 );
             }
             pages.set(page.id, page.hash);
@@ -142,11 +190,10 @@ function deviceToScans(device: DeckInventory): DeviceProfileScan[] {
 export function planSync(
     scan: LibraryScan,
     deviceInventory: DeckInventory,
-    pluginCommands: readonly string[],
-    options: PlanSyncOptions = {},
+    policy: SyncPolicy,
 ): DiffPlan {
     if (scan.pageErrors.length > 0) {
-        throw new SyncError(scan.pageErrors[0].message, SyncErrorCodes.InvalidPage);
+        throw new SyncPlanError(scan.pageErrors[0].message, SyncPlanErrorCodes.InvalidPage);
     }
 
     const local: LocalScan = {
@@ -157,7 +204,7 @@ export function planSync(
     const device = deviceToScans(deviceInventory);
 
     const plan = emptyDiffPlan();
-    const enabledPluginCommands = new Set(pluginCommands);
+    const enabledPluginCommands = new Set(policy.pluginCommands);
     for (const command of local.pluginCommands) {
         if (!enabledPluginCommands.has(command)) {
             plan.missingPluginCommands.push(command);
@@ -167,14 +214,12 @@ export function planSync(
     const localNames = new Set(local.profiles.map((profile) => profile.name));
     const deviceByName = new Map(device.map((profile) => [profile.name, profile]));
 
-    const assessment = detectRename(local, device);
+    const assessment = detectRename(local, device, policy.removals);
     const rename = assessment.rename;
     if (rename !== null) {
         plan.profileRenames.push(rename);
-        log.info(`[sync] profile rename detected: "${rename.from}" -> "${rename.to}"`);
     } else if (assessment.fallbackReason !== null) {
         plan.profileRenameFallback = assessment.fallbackReason;
-        log.warn(`[sync] ${assessment.fallbackReason}`);
     }
 
     for (const profile of local.profiles) {
@@ -196,9 +241,11 @@ export function planSync(
                 plan.pagesToUpload.push({ profile: profile.name, id });
             }
         }
-        for (const id of devicePages.keys()) {
-            if (!profile.pages.has(id)) {
-                plan.pagesToDelete.push({ profile: profile.name, id });
+        if (policy.removals === "include") {
+            for (const id of devicePages.keys()) {
+                if (!profile.pages.has(id)) {
+                    plan.pagesToDelete.push({ profile: profile.name, id });
+                }
             }
         }
     }
@@ -209,24 +256,19 @@ export function planSync(
     const deviceIcons = new Map<string, Crc32 | null>(
         deviceInventory.icons.map((icon) => [icon.name, icon.hash]),
     );
+    const skippedLegacy = new Set(
+        skippedLegacyIcons(scan, deviceInventory).map((icon) => icon.name),
+    );
 
     for (const icon of localIcons) {
         if (unusableIcons.has(icon.name)) {
             continue;
         }
         const localHash = icon.hash;
-        if (!isEntityName(icon.name) && !deviceIcons.has(icon.name)) {
-            // A legacy name is only writable when the deck already has that
-            // file (the firmware's overwrite exception). A new one would be
-            // rejected, so leave it out instead of aborting the whole sync.
-            const sanitized = sanitizeEntityName(icon.name);
-            log.warn(
-                `[sync] icon "${icon.name}" cannot be created on the deck: not an entity name` +
-                    (sanitized === ""
-                        ? ""
-                        : ` (would sanitize to "${sanitized}"); rename the file to send it`) +
-                    "; skipping",
-            );
+        // A legacy name is only writable when the deck already has that file
+        // (the firmware's overwrite exception). A new one would be rejected,
+        // so leave it out instead of aborting the whole sync.
+        if (skippedLegacy.has(icon.name)) {
             continue;
         }
         const deviceHash = deviceIcons.get(icon.name);
@@ -236,13 +278,19 @@ export function planSync(
             deviceHash === null ||
             deviceHash !== localHash
         ) {
-            plan.iconsToUpload.push({ name: icon.name });
+            plan.iconsToUpload.push(
+                isEntityName(icon.name)
+                    ? { name: icon.name }
+                    : { name: icon.name, allowLegacyName: true },
+            );
         }
     }
 
-    for (const name of deviceIcons.keys()) {
-        if (!localIconNames.has(name)) {
-            plan.iconsToDelete.push({ name });
+    if (policy.removals === "include") {
+        for (const name of deviceIcons.keys()) {
+            if (!localIconNames.has(name)) {
+                plan.iconsToDelete.push({ name });
+            }
         }
     }
 
@@ -259,20 +307,13 @@ export function planSync(
         (profile) =>
             !localNames.has(profile.name) && (rename === null || rename.from !== profile.name),
     );
-    if (local.profiles.length === 0) {
-        if (profilesToPrune.length > 0) {
-            log.info(
-                `[sync] the library has no profiles; leaving ${profilesToPrune.length} ` +
-                    "deck profile(s) in place",
-            );
-        }
-    } else {
+    if (policy.removals === "include" && local.profiles.length > 0) {
         for (const profile of profilesToPrune) {
             plan.profilesToDelete.push(profile.name);
         }
     }
 
-    const requested = options.activeProfile;
+    const requested = policy.activeProfile;
     if (
         requested !== undefined &&
         requested !== "" &&

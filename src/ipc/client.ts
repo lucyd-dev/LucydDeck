@@ -9,7 +9,6 @@ import type {
 import type { PluginConfigValues } from "@shared/plugins";
 import type { AppSettings } from "@shared/settings";
 import type { PageConfig } from "@shared/types";
-import type { DiffPlan } from "@shared/sync";
 import type { FirmwareCheckRequest, FlashLocalRequest } from "@shared/firmware";
 
 /**
@@ -80,15 +79,8 @@ export const iconsClient = {
 };
 
 export const syncClient = {
-    /**
-     * Execute a plan. `allowRemovals` is set only by an explicit sync; an
-     * autosync call leaves it off and the main process skips every removal.
-     */
-    execute: (plan: DiffPlan, options: { allowRemovals?: boolean } = {}) =>
-        invoke(channels.sync.execute, {
-            plan,
-            ...(options.allowRemovals === true ? { allowRemovals: true } : {}),
-        }),
+    /** Execute the plan bundle the current snapshot built, by opaque id. */
+    execute: (planId: string) => invoke(channels.sync.execute, { planId }),
 };
 
 /** One pull of everything the Device view knows about the deck and library. */

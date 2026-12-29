@@ -20,8 +20,9 @@ import type { UsbService } from "../services/UsbService";
 import type { DeviceService } from "../services/DeviceService";
 import type { FileTransfer } from "../services/FileTransfer";
 import type { ImagePipelineService } from "../services/ImagePipelineService";
-import type { SyncService } from "../services/SyncService";
+import type { SyncExecutor } from "../services/SyncExecutor";
 import type { DeckSnapshotService } from "../services/DeckSnapshotService";
+import { SyncPlanStaleError } from "../services/DeckSnapshotService";
 import type { FirmwareService } from "../services/FirmwareService";
 import type { DeleteService } from "../services/DeleteService";
 import { DeviceLockError } from "../services/DeviceLock";
@@ -47,7 +48,7 @@ export interface IpcServices {
     device: DeviceService;
     fileTransfer: FileTransfer;
     imagePipeline: ImagePipelineService;
-    sync: SyncService;
+    sync: SyncExecutor;
     snapshot: DeckSnapshotService;
     firmware: FirmwareService;
     deletes: DeleteService;
@@ -398,15 +399,16 @@ export function registerIpcHandlers(services: IpcServices): void {
         }
     });
 
-    // --- sync (Step 3 delta-sync engine) --------------------------------
-    register(channels.sync.reconcile, async ({ activeProfile }) => ({
-        ok: true,
-        data: await sync.reconcile({ activeProfile }),
-    }));
-    register(channels.sync.execute, async ({ plan, allowRemovals }) => ({
-        ok: true,
-        data: await sync.executePlan(plan, { allowRemovals: allowRemovals === true }),
-    }));
+    // --- sync (execute the snapshot's own plan bundle) ------------------
+    register(channels.sync.execute, async ({ planId }) => {
+        const bundle = snapshot.planFor(planId);
+        if (bundle === null) {
+            throw new SyncPlanStaleError();
+        }
+        const data = await sync.execute(bundle.plan, bundle.sources);
+        snapshot.completePlan(planId);
+        return { ok: true, data };
+    });
 
     // --- deck snapshot (one pull for the Device view) -------------------
     register(channels.deck.snapshot, async () => ({

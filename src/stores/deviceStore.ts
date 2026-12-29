@@ -141,7 +141,8 @@ export const useDeviceStore = defineStore("device", () => {
     /** Push the current review plan, then refresh the inventory and plan. */
     async function syncNow(): Promise<boolean> {
         const current = plan.value;
-        if (syncAction.value.disabled || current === null) {
+        const planId = snapshot.value?.planId ?? null;
+        if (syncAction.value.disabled || current === null || planId === null) {
             return false;
         }
         // A profile removal takes its pages with it, so it is the one removal
@@ -166,7 +167,7 @@ export const useDeviceStore = defineStore("device", () => {
                 return false;
             }
         }
-        const result = await usb.executePlan(current, { allowRemovals: true });
+        const result = await usb.executePlan(planId);
         if (result !== null) {
             await refresh();
         }

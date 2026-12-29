@@ -141,8 +141,10 @@ describe("DeckSnapshotService", () => {
         expect(device.calls).toEqual({ info: 1, profiles: 1, images: 1 });
         expect(scan).toHaveBeenCalledTimes(1);
         expect(loadArtifact).toHaveBeenCalledTimes(2);
-        expect(iconHash).toHaveBeenCalledTimes(1);
+        expect(iconHash).not.toHaveBeenCalled();
         expect(result.info).toEqual(info());
+        expect(typeof result.planId).toBe("string");
+        expect(result.planId).not.toBe("");
         expect(result.plan).toEqual({
             profilesToCreate: [],
             profileRenames: [],
@@ -157,6 +159,13 @@ describe("DeckSnapshotService", () => {
             setActiveProfile: null,
         });
         expect(result.planError).toBeNull();
+        const bundle = snapshot.planFor(result.planId!);
+        expect(bundle).not.toBeNull();
+        expect(bundle?.plan).toBe(result.plan);
+        expect(bundle?.sources.page({ profile: "main", id: "1" })).not.toBeNull();
+        expect("pageArtifacts" in result).toBe(false);
+        expect("iconFiles" in result).toBe(false);
+        expect(JSON.stringify(result)).not.toContain("pageArtifacts");
         expect(result.inventory.find((row) => row.key === "page:main:0")?.state).toBe("in-sync");
         expect(result.inventory.find((row) => row.key === "page:main:1")?.state).toBe(
             "out-of-sync",
@@ -211,6 +220,7 @@ describe("DeckSnapshotService", () => {
         const result = await service().snapshot();
 
         expect(result.plan).toBeNull();
+        expect(result.planId).toBeNull();
         expect(result.planError).toContain("Page main/0.json could not be read");
         expect(result.inventory.find((row) => row.key === "page:main:0")).toMatchObject({
             localHash: null,
@@ -285,6 +295,7 @@ describe("DeckSnapshotService", () => {
         const offline = await snapshot.snapshot();
         expect(offline.info).toEqual(info("1.0.0"));
         expect(offline.plan).toBeNull();
+        expect(offline.planId).toBeNull();
         expect(offline.planError).toBeTruthy();
     });
 
@@ -315,6 +326,7 @@ describe("DeckSnapshotService", () => {
             info: null,
             inventory: [],
             plan: null,
+            planId: null,
             device: { profiles: [], icons: [] },
         });
         expect(first.planError).toBeTruthy();
@@ -330,6 +342,7 @@ describe("DeckSnapshotService", () => {
             "device-only",
         );
         expect(offline.plan).toBeNull();
+        expect(offline.planId).toBeNull();
         // A new process starts with no remembered deck read.
         const fresh = service();
         const second = await fresh.snapshot();
@@ -354,5 +367,66 @@ describe("DeckSnapshotService", () => {
             "local-only",
         );
         expect(offline.plan).toBeNull();
+    });
+    it("keeps recent connected plans across a late offline answer and expires older ones", async () => {
+        const snapshot = service();
+        device.profiles = [];
+        const live = await snapshot.snapshot();
+        expect(live.planId).not.toBeNull();
+
+        connected = false;
+        const offline = await snapshot.snapshot();
+        expect(offline.planId).toBeNull();
+        expect(snapshot.planFor(live.planId!)).not.toBeNull();
+
+        connected = true;
+        const planIds = [live.planId!];
+        for (let i = 0; i < 4; i++) {
+            const next = await snapshot.snapshot();
+            expect(next.planId).not.toBeNull();
+            planIds.push(next.planId!);
+        }
+        // Five connected plans were built; the oldest is outside the four-plan window.
+        expect(snapshot.planFor(planIds[0]!)).toBeNull();
+        for (const planId of planIds.slice(1)) {
+            expect(snapshot.planFor(planId)).not.toBeNull();
+        }
+    });
+
+    it("drops a plan bundle when the execution completes", async () => {
+        const snapshot = service();
+        const result = await snapshot.snapshot();
+        expect(result.planId).not.toBeNull();
+
+        snapshot.completePlan(result.planId!);
+
+        expect(snapshot.planFor(result.planId!)).toBeNull();
+    });
+
+    it("invalidates earlier plans when a connected snapshot fails closed", async () => {
+        const snapshot = service();
+        const first = await snapshot.snapshot();
+        expect(first.planId).not.toBeNull();
+
+        storage.createProfile("main");
+        fs.writeFileSync(path.join(dataDir, "profiles", "main", "0.json"), "{not json");
+        const failed = await snapshot.snapshot();
+
+        expect(failed.plan).toBeNull();
+        expect(failed.planId).toBeNull();
+        expect(snapshot.planFor(first.planId!)).toBeNull();
+    });
+
+    it("logs a skipped legacy icon from the pure planner decision", async () => {
+        storage.createProfile("main");
+        fs.writeFileSync(path.join(storage.iconsDir(), "v1.2.png"), Buffer.from([1]));
+        device.images = [];
+
+        const result = await service().snapshot();
+
+        expect(result.plan?.iconsToUpload).toEqual([]);
+        expect(vi.mocked(log.warn)).toHaveBeenCalledWith(
+            expect.stringContaining('icon "v1.2" cannot be created on the deck'),
+        );
     });
 });

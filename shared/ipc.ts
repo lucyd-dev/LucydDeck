@@ -6,7 +6,7 @@ import type {
     FlashProgressPayload,
     FirmwareState,
 } from "./firmware";
-import type { DiffPlan, SyncResult } from "./sync";
+import type { SyncResult } from "./sync";
 import type { DeckSnapshot } from "./deckSnapshot";
 import type { DeleteResult } from "./delete";
 import type {
@@ -69,7 +69,6 @@ export const channels = {
         preview: "icons:preview",
     },
     sync: {
-        reconcile: "sync:reconcile",
         execute: "sync:execute",
     },
     deck: {
@@ -195,18 +194,9 @@ export interface IconPreviewRequest {
     name: string;
 }
 
-export interface SyncReconcileRequest {
-    /** Profile the user wants active after sync (optional). */
-    activeProfile?: string;
-}
-
 export interface SyncExecuteRequest {
-    plan: DiffPlan;
-    /**
-     * Run the plan's device removals. Only a sync the user starts sets this;
-     * an autosync pass omits it so a background run cannot wipe deck state.
-     */
-    allowRemovals?: boolean;
+    /** Opaque handle to the plan bundle from the current deck snapshot. */
+    planId: string;
 }
 
 export interface UsbSetActivePageRequest {
@@ -338,8 +328,7 @@ export interface RequestMap {
     [channels.icons.importData]: IconImportDataRequest;
     [channels.icons.preview]: IconPreviewRequest;
 
-    // sync (Step 3 delta-sync engine)
-    [channels.sync.reconcile]: SyncReconcileRequest;
+    // sync (execute the plan bundle from the current snapshot)
     [channels.sync.execute]: SyncExecuteRequest;
 
     // deck (one pull snapshot of what the app knows about the deck)
@@ -413,7 +402,6 @@ export interface ResponseMap {
     [channels.icons.preview]: IpcResponse<IconPreview | null>;
 
     // sync
-    [channels.sync.reconcile]: IpcResponse<DiffPlan>;
     [channels.sync.execute]: IpcResponse<SyncResult>;
 
     // deck

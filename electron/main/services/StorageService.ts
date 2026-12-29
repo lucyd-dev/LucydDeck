@@ -16,11 +16,15 @@ import { crc32Upload } from "@shared/crc32";
 import type {
     LibraryIconError,
     LibraryPageError,
-    LibraryScan,
     LocalIconSummary,
     LocalPageSummary,
     LocalProfileSummary,
 } from "@shared/deckSnapshot";
+import {
+    createLibrarySnapshot,
+    type LibraryIconFile,
+    type LibrarySnapshot,
+} from "./LibrarySnapshot";
 
 export const DATA_DIR_ENV = "LUCYD_DECK_DATA_DIR";
 export const APP_DIR_NAME = "LucydDeck";
@@ -141,15 +145,21 @@ export class StorageService {
 
     /**
      * CRC-32 of a stored icon file (matches the device list hash), or `null`
-     * when the file does not exist. Single hashing helper for `icons:list` and
-     * `SyncService` so the algorithm cannot drift.
+     * when the file does not exist. Uses the same read-and-hash helper as the
+     * library scan so the algorithm cannot drift.
      */
     iconHash(name: string): Crc32 | null {
         const file = this.iconFilePath(name);
         if (!fs.existsSync(file)) {
             return null;
         }
-        return crc32Upload(new Uint8Array(fs.readFileSync(file)));
+        return this.readIconData(file).hash;
+    }
+
+    /** Read one icon file once and hash the exact bytes read. */
+    private readIconData(file: string): { bytes: Uint8Array; hash: Crc32 } {
+        const bytes = new Uint8Array(fs.readFileSync(file));
+        return { bytes, hash: crc32Upload(bytes) };
     }
 
     /** List stored `icons/*.png` as `{name (base), path}`, sorted by name. */
@@ -442,16 +452,18 @@ export class StorageService {
     }
 
     /**
-     * Walk the library once and return everything inventory and planning need:
-     * page/icon hashes, the references found in pages and any page that could
-     * not be read. A page file is read and hashed once (through its artifact);
-     * no `listPages()` pass runs first, so nothing is hashed twice. No cache.
+     * Walk the library once and return everything inventory, planning and
+     * execution need: page/icon hashes, references, any page/icon that could
+     * not be read, and the source artifacts from that same read. A page file is
+     * read and hashed once (through its artifact), and an icon file is read and
+     * hashed once; no `listPages()` pass runs first, so nothing is read or
+     * hashed twice. No cache.
      *
      * Failing to list profiles or pages aborts the whole scan; an individual
      * unreadable page stays in the inventory with an unknown hash and records
      * an error so planning can fail closed.
      */
-    scanLibrary(): LibraryScan {
+    scanLibrary(): LibrarySnapshot {
         let profileNames: string[];
         try {
             profileNames = this.listProfiles().map((profile) => profile.name);
@@ -463,6 +475,7 @@ export class StorageService {
         const referencedIcons = new Set<string>();
         const pluginCommands = new Set<string>();
         const pageErrors: LibraryPageError[] = [];
+        const pageArtifacts: PageArtifact[] = [];
         const profiles: LocalProfileSummary[] = [];
 
         for (const name of profileNames) {
@@ -489,6 +502,7 @@ export class StorageService {
                 const mtimeMs = safeMtimeMs(file);
                 try {
                     const artifact = this.loadPageArtifact(name, id);
+                    pageArtifacts.push(artifact);
                     for (const button of Object.values(artifact.page.buttons)) {
                         if (button.imageName) {
                             referencedIcons.add(button.imageName);
@@ -518,16 +532,19 @@ export class StorageService {
 
         const icons: LocalIconSummary[] = [];
         const iconErrors: LibraryIconError[] = [];
-        let iconFiles: Array<{ name: string; path: string }>;
+        const iconFiles: LibraryIconFile[] = [];
+        let iconEntries: Array<{ name: string; path: string }>;
         try {
-            iconFiles = this.listIconFiles();
+            iconEntries = this.listIconFiles();
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             throw new StorageError(`The library could not be read (icon list): ${message}`);
         }
-        for (const icon of iconFiles) {
+        for (const icon of iconEntries) {
             try {
-                icons.push({ name: icon.name, hash: this.iconHash(icon.name) });
+                const { bytes, hash } = this.readIconData(this.iconFilePath(icon.name));
+                icons.push({ name: icon.name, hash });
+                iconFiles.push({ name: icon.name, bytes });
             } catch (error) {
                 const message = error instanceof Error ? error.message : String(error);
                 iconErrors.push({ name: icon.name, message });
@@ -536,13 +553,15 @@ export class StorageService {
             }
         }
 
-        return {
+        return createLibrarySnapshot({
             inventory: { profiles, icons },
             referencedIcons: [...referencedIcons],
             pluginCommands: [...pluginCommands],
             pageErrors,
             iconErrors,
-        };
+            pageArtifacts,
+            iconFiles,
+        });
     }
 
     /**

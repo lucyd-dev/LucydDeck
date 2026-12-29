@@ -82,29 +82,36 @@ cat > "$D/profiles/PluginPass/0.json" <<'JSON'
 JSON
 ```
 
-Reconcile before syncing, and read the plan:
+Refresh the snapshot before syncing, and read its plan:
 
 ```bash
 node "$MAIN/scripts/cdp.mjs" '
-const plan = await window.lucyd.invoke("sync:reconcile", { activeProfile: "PluginPass" });
-return plan;
+const snapshot = await window.lucyd.invoke("deck:snapshot", undefined);
+return snapshot.ok ? { planId: snapshot.data.planId, plan: snapshot.data.plan } : snapshot;
 '
 ```
 
-Proceed only when `profilesToDelete`, `pagesToDelete` and `iconsToDelete` are empty. The copied library should keep them empty. Upload with removals off:
+Proceed only when `profilesToDelete`, `pagesToDelete` and `iconsToDelete` are empty. The copied library should keep them empty. Upload the snapshot's plan (checking its removals first):
 
 ```bash
 node "$MAIN/scripts/cdp.mjs" '
-const plan = await window.lucyd.invoke("sync:reconcile", { activeProfile: "PluginPass" });
-if (!plan.ok) return plan;
-return window.lucyd.invoke("sync:execute", { plan: plan.data, allowRemovals: false });
+const snapshot = await window.lucyd.invoke("deck:snapshot", undefined);
+if (!snapshot.ok || snapshot.data.plan === null) return snapshot;
+const plan = snapshot.data.plan;
+if (plan.profilesToDelete.length || plan.pagesToDelete.length || plan.iconsToDelete.length) {
+    return { stopped: "plan has removals", plan };
+}
+return window.lucyd.invoke("sync:execute", { planId: snapshot.data.planId });
 '
 ```
 
-Set page 1 and confirm the deck is on `PluginPass`:
+Set the deck on `PluginPass`, then page 1:
 
 ```bash
-node "$MAIN/scripts/cdp.mjs" 'return window.lucyd.invoke("usb:setActivePage", { id: "0" })'
+node "$MAIN/scripts/cdp.mjs" '
+await window.lucyd.invoke("usb:setActiveProfile", { name: "PluginPass" });
+return window.lucyd.invoke("usb:setActivePage", { id: "0" });
+'
 ```
 
 Press the top-left key. The app log should show both lines:
@@ -150,7 +157,7 @@ return {
 '
 ```
 
-Both values must be `false`. The toast says the icon was deleted. Remove the test page from the isolated library so the restore reconcile stays clean:
+Both values must be `false`. The toast says the icon was deleted. Remove the test page from the isolated library so the restore snapshot stays clean:
 
 ```bash
 rm "$D/profiles/Default/250.json"
@@ -193,9 +200,13 @@ With the deck connected, create a throwaway profile and upload it:
 node "$MAIN/scripts/cdp.mjs" '
 const created = await window.lucyd.invoke("storage:createProfile", { name: "zz-profile-check" });
 await window.lucyd.invoke("storage:savePage", { profile: "zz-profile-check", id: "0", page: { buttons: { "0": { label: "delete check" } } } });
-const plan = await window.lucyd.invoke("sync:reconcile", { activeProfile: "zz-profile-check" });
-if (!plan.ok) return plan;
-return { created, plan: await window.lucyd.invoke("sync:execute", { plan: plan.data, allowRemovals: false }) };
+const snapshot = await window.lucyd.invoke("deck:snapshot", undefined);
+if (!snapshot.ok || snapshot.data.plan === null) return snapshot;
+const plan = snapshot.data.plan;
+if (plan.profilesToDelete.length || plan.pagesToDelete.length || plan.iconsToDelete.length) {
+    return { stopped: "plan has removals", plan };
+}
+return { created, plan: await window.lucyd.invoke("sync:execute", { planId: snapshot.data.planId }) };
 '
 ```
 
@@ -222,9 +233,14 @@ Repeat for the disconnected path:
 node "$MAIN/scripts/cdp.mjs" '
 await window.lucyd.invoke("storage:createProfile", { name: "zz-offline-profile" });
 await window.lucyd.invoke("storage:savePage", { profile: "zz-offline-profile", id: "0", page: { buttons: {} } });
-const plan = await window.lucyd.invoke("sync:reconcile", { activeProfile: "zz-offline-profile" });
-if (!plan.ok) return plan;
-await window.lucyd.invoke("sync:execute", { plan: plan.data, allowRemovals: false });
+const snapshot = await window.lucyd.invoke("deck:snapshot", undefined);
+if (!snapshot.ok || snapshot.data.plan === null) return snapshot;
+const plan = snapshot.data.plan;
+if (plan.profilesToDelete.length || plan.pagesToDelete.length || plan.iconsToDelete.length) {
+    return { stopped: "plan has removals", plan };
+}
+await window.lucyd.invoke("sync:execute", { planId: snapshot.data.planId });
+await window.lucyd.invoke("usb:setActiveProfile", { name: "zz-offline-profile" });
 return window.lucyd.invoke("usb:disconnect", undefined);
 '
 ```
@@ -237,10 +253,13 @@ await window.lucyd.invoke("usb:connect", undefined);
 await new Promise(r => setTimeout(r, 3500));
 const library = await window.lucyd.invoke("storage:listProfiles", undefined);
 const snapshot = await window.lucyd.invoke("deck:snapshot", undefined);
-const plan = await window.lucyd.invoke("sync:reconcile", {});
-if (!plan.ok) return plan;
-if (!plan.data.profilesToDelete.includes("zz-offline-profile")) return { stopped: "plan did not list the deck-only profile", library, snapshot };
-return { library, snapshot, cleaned: await window.lucyd.invoke("sync:execute", { plan: plan.data, allowRemovals: true }) };
+if (!snapshot.ok || snapshot.data.plan === null) return snapshot;
+const plan = snapshot.data.plan;
+if (!plan.profilesToDelete.includes("zz-offline-profile")) return { stopped: "plan did not list the deck-only profile", library, snapshot };
+if (plan.pagesToDelete.length || plan.iconsToDelete.length || plan.profilesToDelete.some(name => name !== "zz-offline-profile")) {
+    return { stopped: "plan has unexpected removals", plan, library, snapshot };
+}
+return { library, snapshot, cleaned: await window.lucyd.invoke("sync:execute", { planId: snapshot.data.planId }) };
 '
 ```
 
@@ -255,9 +274,13 @@ node "$MAIN/scripts/cdp.mjs" '
 for (const id of ["250", "251", "252", "253", "254", "255"]) {
     await window.lucyd.invoke("storage:savePage", { profile: "Default", id, page: { buttons: {} } });
 }
-const plan = await window.lucyd.invoke("sync:reconcile", {});
-if (!plan.ok) return plan;
-const sync = window.lucyd.invoke("sync:execute", { plan: plan.data, allowRemovals: false });
+const snapshot = await window.lucyd.invoke("deck:snapshot", undefined);
+if (!snapshot.ok || snapshot.data.plan === null) return snapshot;
+const plan = snapshot.data.plan;
+if (plan.profilesToDelete.length || plan.pagesToDelete.length || plan.iconsToDelete.length) {
+    return { stopped: "plan has removals", plan };
+}
+const sync = window.lucyd.invoke("sync:execute", { planId: snapshot.data.planId });
 const deleted = await window.lucyd.invoke("delete:page", { profile: "Default", id: "250" });
 const wrote = await window.lucyd.invoke("usb:setActiveProfile", { name: "Default" });
 return { deleted, wrote, sync: await sync };
@@ -272,7 +295,7 @@ After the sync, the lock must be free: run an ordinary write and confirm it succ
 node "$MAIN/scripts/cdp.mjs" 'return window.lucyd.invoke("usb:setActivePage", { id: "0" })'
 ```
 
-Remove the test pages from the isolated library before the restore reconcile:
+Remove the test pages from the isolated library before the restore snapshot:
 
 ```bash
 rm -f "$D/profiles/Default/"{250,251,252,253,254,255}.json
@@ -289,10 +312,18 @@ return window.lucyd.invoke("delete:profile", { name: "PluginPass" });
 '
 ```
 
-Reconcile again. The plan should have no profile removals left:
+Refresh once more. The plan should have no profile removals left:
 
 ```bash
-node "$MAIN/scripts/cdp.mjs" 'return window.lucyd.invoke("sync:reconcile", {})'
+node "$MAIN/scripts/cdp.mjs" '
+const snapshot = await window.lucyd.invoke("deck:snapshot", undefined);
+if (!snapshot.ok || snapshot.data.plan === null) return snapshot;
+return { planError: snapshot.data.planError, deletions: {
+    pages: snapshot.data.plan.pagesToDelete,
+    icons: snapshot.data.plan.iconsToDelete,
+    profiles: snapshot.data.plan.profilesToDelete,
+} };
+'
 ```
 
 Remove the test plugin and stop the app:
@@ -308,7 +339,7 @@ The real `~/.config/LucydDeck` was never edited. If the deck still shows the tes
 ## Notes
 
 - The isolated data dir must be removed after the pass. It contains a copy of the user's profiles and icons.
-- Never run `allowRemovals: true` without reading the plan first.
+- Never run `sync:execute` for a plan whose removal lists you have not read first.
 - A key press runs the handler on the host. A plugin that only logs looks like nothing happened on the deck; check the log.
 - The native install dialog is for humans. The IPC `plugins:inspect` and `plugins:install` path is the automated equivalent.
 - The CDP driver needs Node 22's `fetch` and `WebSocket`.
