@@ -557,6 +557,24 @@ describe("IPC deck ownership guards", () => {
         expect(device.createProfile).toHaveBeenCalledTimes(2);
     });
 
+    it("refuses a plan evicted by newer snapshots when sync:execute runs", async () => {
+        const first = await invoke(channels.deck.snapshot, undefined);
+        const firstPlanId = (first as { ok: true; data: { planId: string } }).data.planId;
+        for (let i = 0; i < 4; i++) {
+            await invoke(channels.deck.snapshot, undefined);
+        }
+
+        const result = await invoke(channels.sync.execute, { planId: firstPlanId });
+
+        expect(result).toMatchObject({
+            ok: false,
+            code: "SYNC_PLAN_STALE",
+            error: "This sync plan is out of date. Refresh the deck and review it again.",
+        });
+        expect(device.createProfile).not.toHaveBeenCalled();
+        expect(device.uploadPage).not.toHaveBeenCalled();
+    });
+
     it("refuses a stale plan id without touching the deck", async () => {
         const result = await invoke(channels.sync.execute, { planId: "plan-old" });
 

@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
     savePage: vi.fn(),
     scanReferences: vi.fn(),
     iconList: vi.fn(),
+    syncExecute: vi.fn(),
 }));
 
 vi.mock("@/ipc/client", () => ({
@@ -38,7 +39,7 @@ vi.mock("@/ipc/client", () => ({
         list: mocks.iconList,
     },
     syncClient: {
-        execute: vi.fn(),
+        execute: mocks.syncExecute,
     },
     usbClient: {
         deleteFile: mocks.deleteFile,
@@ -739,6 +740,31 @@ describe("deviceStore sync reading", () => {
         });
         expect(ask.mock.calls[0]?.[0].message).toContain("“stale”");
         expect(execute).toHaveBeenCalledWith("plan-9");
+    });
+
+    it("toasts a stale plan and does not refresh when the plan expired during sync", async () => {
+        const { store, usb } = setup();
+        const toast = vi.spyOn(useAppStore(), "pushToast");
+        const message = "This sync plan is out of date. Refresh the deck and review it again.";
+        const before = makeSnapshot({
+            plan: { ...emptyDiffPlan(), pagesToUpload: [{ profile: "main", id: "0" }] },
+            planId: "plan-stale",
+        });
+        store.snapshot = before;
+        mocks.syncExecute.mockResolvedValueOnce({
+            ok: false,
+            code: "SYNC_PLAN_STALE",
+            error: message,
+        });
+
+        await expect(store.syncNow()).resolves.toBe(false);
+
+        expect(mocks.syncExecute).toHaveBeenCalledWith("plan-stale");
+        expect(toast).toHaveBeenCalledWith("error", message);
+        expect(usb.syncing).toBe(false);
+        expect(usb.syncProgress).toBeNull();
+        expect(mocks.snapshot).not.toHaveBeenCalled();
+        expect(store.snapshot).toBe(before);
     });
 
     it("refuses a plan when the snapshot has no plan id", async () => {
