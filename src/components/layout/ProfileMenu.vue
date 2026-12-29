@@ -215,17 +215,17 @@ async function importProfile(): Promise<void> {
                             @click="setDefault(item.name)"
                         >
                             <Star :size="13" />
-                            <span>Set as Default</span>
+                            <span>Set as default</span>
                         </button>
                         <button
                             class="profile-menu__subitem"
                             type="button"
                             :disabled="busy !== undefined"
-                            :title="busy ?? 'Rename / Edit'"
+                            :title="busy ?? 'Rename'"
                             @click="startRename(item.name)"
                         >
                             <Pencil :size="13" />
-                            <span>Rename / Edit</span>
+                            <span>Rename</span>
                         </button>
                         <button
                             class="profile-menu__subitem"
@@ -233,19 +233,19 @@ async function importProfile(): Promise<void> {
                             @click="exportProfile(item.name)"
                         >
                             <Download :size="13" />
-                            <span>Export Profile</span>
+                            <span>Export profile</span>
                         </button>
                         <button
                             class="profile-menu__subitem profile-menu__subitem--danger"
                             type="button"
                             :disabled="device.profileDeleteBlockedReason(item.name) !== undefined"
                             :title="
-                                device.profileDeleteBlockedReason(item.name) ?? 'Delete Profile'
+                                device.profileDeleteBlockedReason(item.name) ?? 'Delete profile'
                             "
                             @click="deleteProfile(item.name)"
                         >
                             <Trash2 :size="13" />
-                            <span>Delete Profile</span>
+                            <span>Delete profile</span>
                         </button>
                     </div>
                 </li>

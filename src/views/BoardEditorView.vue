@@ -115,18 +115,6 @@ function retrySave(): void {
     void profile.saveNow();
 }
 
-function createNamedProfile(): void {
-    void createFirstProfile();
-}
-
-function createNamedPage(): void {
-    void createFirstPage();
-}
-
-function reloadLibrary(): void {
-    retryInit();
-}
-
 const canEditPage = computed(() => profile.hasPage && !profile.initializing);
 </script>
 
@@ -203,7 +191,7 @@ const canEditPage = computed(() => profile.hasPage && !profile.initializing);
             title="Could not load your library"
             :description="profile.loadError"
         >
-            <Button variant="primary" @click="reloadLibrary">Try again</Button>
+            <Button variant="primary" @click="retryInit">Try again</Button>
         </EmptyState>
 
         <div v-else-if="!profile.hasProfile" class="card start-panel">
@@ -219,7 +207,7 @@ const canEditPage = computed(() => profile.hasPage && !profile.initializing);
             </div>
 
             <div class="start-panel__steps">
-                <form class="start-panel__step" @submit.prevent="createNamedProfile">
+                <form class="start-panel__step" @submit.prevent="createFirstProfile">
                     <div>
                         <h3 class="start-panel__step-title">1. Create a profile</h3>
                         <p class="start-panel__step-text">
@@ -273,13 +261,19 @@ const canEditPage = computed(() => profile.hasPage && !profile.initializing);
             </div>
         </div>
 
+        <LoadingState
+            v-else-if="profile.pageLoading && !profile.hasPage"
+            label="Loading page…"
+            compact
+        />
+
         <EmptyState
             v-else-if="!profile.hasPage"
             :icon="FilePlus2"
             title="No pages yet"
             description="Create a page to start placing keys, icons and actions on your deck."
         >
-            <Button variant="primary" :loading="creatingPage" @click="createNamedPage">
+            <Button variant="primary" :loading="creatingPage" @click="createFirstPage">
                 <Plus :size="14" />
                 <span>Create page</span>
             </Button>

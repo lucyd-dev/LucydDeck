@@ -143,6 +143,13 @@
     word-break: break-all;
 }
 
+.settings-row__hint {
+    margin: var(--space-2xs) 0 0;
+    color: var(--color-text-faint);
+    font-size: 0.76rem;
+    line-height: var(--leading-relaxed);
+}
+
 .settings-row__actions {
     display: flex;
     flex-wrap: wrap;

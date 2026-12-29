@@ -66,6 +66,8 @@ export const useProfileStore = defineStore("profile", () => {
     const clipboard = ref<KeyClipboard | null>(null);
     /** True until the first profile/page resolution finishes. */
     const initializing = ref(true);
+    /** True while a page is being read from storage. */
+    const pageLoading = ref(false);
     /** Persistent load error for the first-run / library panel. */
     const loadError = ref<string | null>(null);
 
@@ -78,6 +80,7 @@ export const useProfileStore = defineStore("profile", () => {
     let saveAgain = false;
     let changeRevision = 0;
     let pagesRequestSeq = 0;
+    let pageLoadSeq = 0;
     /** Profiles deleted this session; a queued write must not revive one. */
     const retiredProfiles = new Set<string>();
 
@@ -287,7 +290,7 @@ export const useProfileStore = defineStore("profile", () => {
             changeRevision++;
             useAppStore().pushToast(
                 "warning",
-                "That page has invalid steps. Its changes stay in the editor until you fix them.",
+                "Some action steps on that page need fixing. Its changes stay in the editor until you do.",
             );
             return true;
         }
@@ -340,8 +343,10 @@ export const useProfileStore = defineStore("profile", () => {
     /** Drop the page-level document, leaving the active profile in place. */
     function clearDocument(): void {
         clearAutosaveTimer();
-        // Discard a page listing still in flight for the document being dropped.
+        // Discard a page listing and page load still in flight for the document being dropped.
         pagesRequestSeq++;
+        pageLoadSeq++;
+        pageLoading.value = false;
         pages.value = [];
         currentPageId.value = null;
         currentPage.value = emptyPageConfig();
@@ -379,12 +384,19 @@ export const useProfileStore = defineStore("profile", () => {
                 dirty.value = true;
                 saveState.value = "blocked";
                 externalChange.value = null;
+                pageLoading.value = false;
                 changeRevision++;
                 return true;
             }
         }
 
-        const result = await storageClient.loadPage(profile, id);
+        const seq = ++pageLoadSeq;
+        pageLoading.value = true;
+        const result = await storageClient.loadPage(profile, id).finally(() => {
+            if (seq === pageLoadSeq) {
+                pageLoading.value = false;
+            }
+        });
         // The user switched profiles while this page was loading; the new
         // profile owns the document now.
         if (activeProfile.value !== profile) {
@@ -472,7 +484,7 @@ export const useProfileStore = defineStore("profile", () => {
         }
         const id = nextPageId(pages.value);
         if (id === null) {
-            useAppStore().pushToast("error", "All 256 page ids are in use");
+            useAppStore().pushToast("error", "This profile already has 256 pages, the maximum.");
             return;
         }
         const result = await storageClient.savePage(activeProfile.value, id, emptyPageConfig());
@@ -1109,6 +1121,7 @@ export const useProfileStore = defineStore("profile", () => {
         externalChange,
         clipboard,
         initializing,
+        pageLoading,
         loadError,
         invalidStepCount,
         hasProfile,

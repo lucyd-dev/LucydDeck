@@ -87,7 +87,7 @@ The plugin should show **Running**. If it shows **Failed**, open its error and f
 
 1. Open **Deck**.
 2. Select a key.
-3. Choose **Add Action**.
+3. Choose **Add action**.
 4. Open the **Hello** row and pick **Say hello**.
 5. Sync the page to the deck.
 6. Press the key.

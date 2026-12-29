@@ -193,4 +193,32 @@ describe("pluginStore", () => {
             "This action needs Hello, which is not running.",
         );
     });
+
+    it("exposes a loading state while the plugin list is being read", async () => {
+        let finish: (value: { ok: true; data: PluginMeta[] }) => void = () => {};
+        vi.mocked(pluginsClient.list).mockReturnValueOnce(
+            new Promise((resolve) => {
+                finish = resolve;
+            }),
+        );
+        const store = usePluginStore();
+        expect(store.loading).toBe(false);
+        const loading = store.refresh();
+        expect(store.loading).toBe(true);
+        finish({ ok: true, data: [meta()] });
+        await loading;
+        expect(store.loading).toBe(false);
+        expect(store.plugins).toHaveLength(1);
+    });
+
+    it("keeps a list failure as a persistent error instead of a toast", async () => {
+        vi.mocked(pluginsClient.list).mockResolvedValueOnce({
+            ok: false,
+            error: "list failed",
+        });
+        const store = usePluginStore();
+        await store.init();
+        expect(store.lastError).toBe("list failed");
+        expect(mocks.pushToast).not.toHaveBeenCalled();
+    });
 });

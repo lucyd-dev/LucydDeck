@@ -166,7 +166,7 @@ onMounted(() => {
             <div>
                 <h1 class="view-header__title">Settings</h1>
                 <p class="view-header__subtitle">
-                    Appearance, firmware, data locations and build information.
+                    Appearance, firmware, data locations, build information and advanced options.
                 </p>
             </div>
         </header>
@@ -438,9 +438,12 @@ onMounted(() => {
                 </div>
                 <div class="settings-row">
                     <div>
-                        <p class="settings-row__label">Logs</p>
+                        <p class="settings-row__label">Activity log</p>
                         <p class="settings-row__value">
                             {{ settings.logsDir || "Resolved at runtime" }}
+                        </p>
+                        <p class="settings-row__hint">
+                            Useful if something goes wrong. Everyday tasks do not need it.
                         </p>
                     </div>
                     <div class="settings-row__actions">

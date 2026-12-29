@@ -665,4 +665,22 @@ describe("profileStore autosave and history", () => {
         store.addKeyToSelection("0");
         expect(store.selectedKeys).toEqual(["0", "2"]);
     });
+
+    it("reports page loading while a page is read from storage", async () => {
+        const store = setupStore();
+        let finish: (value: { ok: true; data: PageConfig }) => void = () => {};
+        mocks.loadPage.mockReturnValueOnce(
+            new Promise((resolve) => {
+                finish = resolve;
+            }),
+        );
+        const loading = store.selectPage("1");
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(store.pageLoading).toBe(true);
+        finish({ ok: true, data: { buttons: {} } });
+        await loading;
+        expect(store.pageLoading).toBe(false);
+        expect(store.currentPageId).toBe("1");
+    });
 });

@@ -19,9 +19,10 @@ export function useSectionQuery(routeName: ViewName, allowed: readonly string[],
             if (!allowed.includes(value)) {
                 return;
             }
+            const target = sectionTarget(routeName, value);
             void router.push({
-                ...sectionTarget(routeName, value),
-                query: { ...route.query, ...sectionTarget(routeName, value).query },
+                ...target,
+                query: { ...route.query, section: target.query.section },
             });
         },
     });

@@ -337,7 +337,7 @@ function onDragEnd(): void {
     <div class="inspector-panel">
         <div v-if="profile.externalChange" class="panel-banner" role="status">
             <AlertTriangle :size="13" />
-            <span class="panel-banner__text">This page changed on disk.</span>
+            <span class="panel-banner__text">This page was changed outside the app.</span>
             <button
                 class="panel-banner__action"
                 type="button"
@@ -350,7 +350,7 @@ function onDragEnd(): void {
                 type="button"
                 @click="profile.keepLocalPage()"
             >
-                Keep local
+                Keep my changes
             </button>
         </div>
 
@@ -366,7 +366,7 @@ function onDragEnd(): void {
                     </div>
                     <p class="bulk__meta">
                         {{ bulkStepCount }} {{ bulkStepCount === 1 ? "step" : "steps" }} ·
-                        Shift-click keys to extend the selection
+                        Shift-click or Shift-arrow to select more keys
                     </p>
                     <div class="key-head__appearance">
                         <div

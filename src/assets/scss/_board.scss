@@ -35,12 +35,10 @@
 
 .board-canvas {
     display: grid;
-    flex: 1;
     grid-template-columns: repeat(var(--board-cols, 5), minmax(0, 1fr));
     grid-template-rows: repeat(var(--board-rows, 3), minmax(0, 1fr));
     gap: var(--space-md);
     width: 100%;
-    min-height: 0;
     // Keep the 5:3 deck proportions and cap by the available height so keys
     // never outgrow a short window, even with the editor toolbar above.
     max-width: min(100%, calc((100dvh - 156px) * 5 / 3));
