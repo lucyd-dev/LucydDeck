@@ -15,7 +15,7 @@ Years ago, I wanted a macro pad like Elgato Stream Deck or Loupedeck but couldn'
 
 ## 🚀 Getting Started
 
-To get your LucydDeck up and running, you will need the supported hardware and a local development environment to flash the firmware and run the desktop application. In the future you can flash the firmware directly through the app and only need it for development.
+To get your LucydDeck up and running, you need the supported hardware and a local development environment to flash the firmware and run the desktop application. After the first flash of a firmware release with in-app updates, the app updates stable firmware itself; building from source remains the development path.
 
 ### Supported Hardware
 
@@ -73,20 +73,20 @@ Only stable releases newer than the deck's firmware version are offered. The lau
 
 The first release with in-app updates has to be flashed once with PlatformIO; the firmware wiki covers the [release process](https://github.com/lucyd-dev/LucydDeck-firmware/wiki/Releasing) and the [manifest reference](https://github.com/lucyd-dev/LucydDeck-firmware/wiki/Firmware-Manifest). From that release onward the app owns updates. Developers can still flash a local `.bin` from **Settings → Firmware → Advanced**, and can test the update path against a fake release; see [docs/wsl-usb.md](docs/wsl-usb.md).
 
-## ✨Features (v1.0.0 Roadmap)
+## ✨ Features
 
 ### Desktop App (Vue + Electron)
 
-- **Intuitive UI:** Drag-and-drop style customization.
-- **Page Management:** Organize buttons across multiple virtual pages.
-- **Plugin overview:** Manage your plugins for more functionality. Start with [Build your first plugin](docs/plugin-development.md); the full reference is [docs/plugin-api.md](docs/plugin-api.md).
-- **Device Management:** Deck firmware versions, in-app updates from the latest stable release, and a local image path for development.
+- **Key editor:** Edit each key's label, background colour and icon, and reorder its action steps by dragging. Undo and redo cover page edits.
+- **Page Management:** Organize keys across multiple pages in each profile.
+- **Plugins:** Install, configure and test host-side plugins in the Plugins view. Start with [Build your first plugin](docs/plugin-development.md); the full reference is [docs/plugin-api.md](docs/plugin-api.md).
+- **Device Management:** Compare profiles, pages and icons with the deck, review and sync pending changes, and delete local and deck copies together. Firmware versions, in-app updates from the latest stable release and a local firmware image for development live in Settings.
 
 ### Firmware & Hardware
 
-- **Core:** Built on the ESP32-S3 with PSRAM for smooth UI performance
+- **Core:** Built on the ESP32-S3 with PSRAM for smooth UI performance.
 - **Storage:** SD card support for storing icons, layouts, and configurations.
-- **Connectivity:** High-speed USB communication (WiFi support planned).
+- **Connectivity:** USB HID communication. WiFi is not implemented yet; see [Future Ideas](#future-ideas).
 - **Input:** Supports standard keyboard macros, media keys, mouse functions, and complex command sequences. Custom commands available with plugins.
 
 ## 📦Dependencies
@@ -98,7 +98,10 @@ LucydDeck is built upon these incredible open-source libraries and frameworks:
 - [Electron](https://www.electronjs.org/) - Cross-platform desktop framework.
 - [Vue.js](https://vuejs.org/) - Progressive JavaScript framework for the UI.
 - [Vite](https://vitejs.dev/) - Next-generation frontend tooling for fast builds.
-- [crc](https://www.npmjs.com/package/crc) - For calculating cyclic redundancy checks during data transfer.
+- [node-hid](https://github.com/node-hid/node-hid) - USB HID communication with the deck.
+- [serialport](https://serialport.io/) - Serial access to the ESP32 bootloader during firmware updates.
+- [sharp](https://sharp.pixelplumbing.com/) - Icon image processing.
+- [esptool-js](https://github.com/espressif/esptool-js) - ESP32 firmware flashing.
 
 ### Firmware
 
@@ -108,6 +111,8 @@ LucydDeck is built upon these incredible open-source libraries and frameworks:
 - [CRC32](https://github.com/bakercp/CRC32) - Hardware-side Cyclic Redundancy Check.
 
 ## 🚀Future Ideas
+
+These are ideas, not implemented features:
 
 - write plugins for basic apps like spotify, discord, obs etc.
 - communication over WiFi
@@ -127,6 +132,6 @@ for commit conventions and development setup, then open a Pull Request.
 
 ## 📄 License
 
-This project is licensed under the MIT License - see the [LICENSE.md](LICENSE.md) file for details.
+This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
 
 **`Made with 💜 by Lucyd | 2026`**
