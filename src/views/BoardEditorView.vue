@@ -21,6 +21,7 @@ import EmptyState from "@/components/ui/EmptyState.vue";
 import Field from "@/components/ui/Field.vue";
 import Input from "@/components/ui/Input.vue";
 import LoadingState from "@/components/ui/LoadingState.vue";
+import { pasteOverwriteConfirm } from "@/editor/editorDialogs";
 import {
     resolveEditorShortcut,
     shortcutLabel,
@@ -134,13 +135,7 @@ async function pasteFromEditor(): Promise<void> {
     }
     const conflicts = profile.editor.selection.pasteConflicts;
     if (conflicts.length > 0) {
-        const names = conflicts.map((key) => `Key ${Number(key) + 1}`).join(", ");
-        const confirmed = await confirm.ask({
-            title: "Replace keys with pasted content?",
-            message: `Pasting will replace the content on ${names}.`,
-            confirmLabel: "Replace",
-            cancelLabel: "Cancel",
-        });
+        const confirmed = await confirm.ask(pasteOverwriteConfirm({ conflicts }));
         if (!confirmed) {
             return;
         }

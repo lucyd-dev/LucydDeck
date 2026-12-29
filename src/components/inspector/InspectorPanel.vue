@@ -18,8 +18,7 @@ import {
     loadPluginRegistrations,
     pluginRegistrationsToTypes,
 } from "@/actions/registry";
-import { describeStep, parseStep } from "@/editor/actionSteps";
-import type { StepDescription } from "@/editor/actionSteps";
+import { inspectorView } from "@/editor/inspectorProjection";
 import Button from "@/components/ui/Button.vue";
 import SaveIndicator from "@/components/editor/SaveIndicator.vue";
 import { useAppStore } from "@/stores/appStore";
@@ -59,75 +58,38 @@ const previewDataUrl = ref<string | null>(null);
 const previewResolved = ref(false);
 const listScroll = ref<HTMLElement | null>(null);
 
-const steps = computed(() => profile.editor.selected.button?.click ?? []);
-const describedSteps = computed<StepDescription[]>(() => steps.value.map(describeStep));
-
-/** Advisory lines for `CMD:` steps no enabled plugin can serve. */
-const stepAdvisories = computed<Array<string | null>>(() =>
-    steps.value.map((raw) => {
-        const step = parseStep(raw);
-        if (step === null || step.namespace !== "CMD") {
-            return null;
-        }
-        const separator = step.args.indexOf(":");
-        if (separator <= 0) {
-            return null;
-        }
-        return pluginState.commandProblem(
-            step.args.slice(0, separator),
-            step.args.slice(separator + 1),
-        );
-    }),
-);
+const steps = computed(() => profile.editor.selected.steps);
 const currentImageName = computed(() => profile.editor.selected.button?.imageName ?? "");
-const missingIcon = computed(
-    () => currentImageName.value !== "" && previewResolved.value && previewDataUrl.value === null,
-);
+const actionRows = computed(() => view.value.actions?.rows ?? []);
 
 const fallbackBackground = (): string => readCssToken("--color-bg-elevated", "#1c2129");
 
-const backgroundColor = computed(() => {
+const view = computed(() => {
     // Re-read after a theme switch so the native picker and swatch agree.
     void settings.theme;
     void settings.accent;
-    return profile.editor.selected.button?.backgroundColor ?? fallbackBackground();
+    return inspectorView({
+        hasProfile: profile.session.hasProfile,
+        hasPage: profile.session.hasPage,
+        page: profile.editor.page,
+        selection: {
+            keys: profile.editor.selection.keys,
+            key: profile.editor.selection.key,
+            count: profile.editor.selection.count,
+            isMulti: profile.editor.selection.isMulti,
+        },
+        selected: {
+            button: profile.editor.selected.button,
+            steps: profile.editor.selected.steps,
+        },
+        externalChange: profile.editor.save.externalChange !== null,
+        appendAfter: appendAfter.value,
+        fallbackBackground: fallbackBackground(),
+        preview: { resolved: previewResolved.value, dataUrl: previewDataUrl.value },
+        plugins: pluginState.plugins,
+        version: settings.version,
+    });
 });
-
-const bulkColor = computed(() => {
-    void settings.theme;
-    void settings.accent;
-    const first = profile.editor.selection.keys[0];
-    if (first === undefined) {
-        return fallbackBackground();
-    }
-    return profile.editor.page.buttons[first]?.backgroundColor ?? fallbackBackground();
-});
-
-const bulkHasColor = computed(() =>
-    profile.editor.selection.keys.some(
-        (key) => profile.editor.page.buttons[key]?.backgroundColor !== undefined,
-    ),
-);
-
-const bulkStepCount = computed(() =>
-    profile.editor.selection.keys.reduce(
-        (total, key) => total + (profile.editor.page.buttons[key]?.click.length ?? 0),
-        0,
-    ),
-);
-
-const submitLabel = computed(() => {
-    if (appendAfter.value || steps.value.length > 1) {
-        return "Add step";
-    }
-    return steps.value.length === 1 ? "Replace" : "Add";
-});
-
-const appendLabel = computed(() =>
-    appendAfter.value && steps.value.length === 1 ? (describedSteps.value[0]?.label ?? "") : null,
-);
-
-const displayVersion = computed(() => (settings.version === "" ? "dev" : `v${settings.version}`));
 
 watch(
     () =>
@@ -342,69 +304,61 @@ function onDragEnd(): void {
 
 <template>
     <div class="inspector-panel">
-        <div v-if="profile.editor.save.externalChange" class="panel-banner" role="status">
+        <div v-if="view.externalBanner" class="panel-banner" role="status">
             <AlertTriangle :size="13" />
-            <span class="panel-banner__text">This page was changed outside the app.</span>
+            <span class="panel-banner__text">{{ view.externalBanner.text }}</span>
             <button
                 class="panel-banner__action"
                 type="button"
                 @click="profile.intents.reloadExternalPage()"
             >
-                Reload
+                {{ view.externalBanner.reloadLabel }}
             </button>
             <button
                 class="panel-banner__action panel-banner__action--primary"
                 type="button"
                 @click="profile.intents.keepLocalPage()"
             >
-                Keep my changes
+                {{ view.externalBanner.keepLabel }}
             </button>
         </div>
 
-        <div
-            v-if="profile.session.hasPage && profile.editor.selection.isMulti"
-            class="inspector-panel__body"
-        >
+        <div v-if="view.bulk" class="inspector-panel__body">
             <header class="key-head key-head--bulk">
                 <div class="key-head__body">
                     <div class="key-head__title-row">
-                        <h3 class="bulk__title">
-                            {{ profile.editor.selection.count }} keys selected
-                        </h3>
+                        <h3 class="bulk__title">{{ view.bulk.title }}</h3>
                         <Button variant="danger" size="sm" @click="clearKeys">
                             <Trash2 :size="12" />
-                            <span>Clear</span>
+                            <span>{{ view.bulk.clearLabel }}</span>
                         </Button>
                     </div>
-                    <p class="bulk__meta">
-                        {{ bulkStepCount }} {{ bulkStepCount === 1 ? "step" : "steps" }} ·
-                        Shift-click or Shift-arrow to select more keys
-                    </p>
+                    <p class="bulk__meta">{{ view.bulk.meta }}</p>
                     <div class="key-head__appearance">
                         <div
                             class="appearance-control appearance-control--color"
-                            title="Background color for all selected keys"
+                            :title="view.bulk.colorTitle"
                         >
                             <label class="appearance-control__pick">
                                 <span
                                     class="appearance-control__swatch"
-                                    :style="{ backgroundColor: bulkColor }"
+                                    :style="{ backgroundColor: view.bulk.color }"
                                 ></span>
-                                <span>Color</span>
+                                <span>{{ view.bulk.colorLabel }}</span>
                                 <input
                                     class="appearance-control__input"
                                     type="color"
-                                    :value="bulkColor"
-                                    aria-label="Background color for selected keys"
+                                    :value="view.bulk.color"
+                                    :aria-label="view.bulk.colorAriaLabel"
                                     @input="onBulkColorInput"
                                 />
                             </label>
                             <button
                                 class="appearance-reset"
                                 type="button"
-                                title="Clear background color for selected keys"
-                                aria-label="Clear background color for selected keys"
-                                :disabled="!bulkHasColor"
+                                :title="view.bulk.resetTitle"
+                                :aria-label="view.bulk.resetAriaLabel"
+                                :disabled="!view.bulk.hasColor"
                                 @click="profile.intents.setBackgroundColor('')"
                             >
                                 <X :size="11" />
@@ -422,27 +376,21 @@ function onDragEnd(): void {
                                     :aria-expanded="open"
                                     aria-haspopup="menu"
                                     :aria-controls="menuId"
-                                    title="Choose an icon for all selected keys"
+                                    :title="view.bulk.iconTitle"
                                     @click="toggle"
                                 >
                                     <ImageIcon :size="14" />
-                                    <span>Icon</span>
+                                    <span>{{ view.bulk.iconLabel }}</span>
                                 </button>
                             </template>
                         </IconQuickMenu>
                     </div>
-                    <p class="bulk__hint">
-                        Colour and icon changes apply to every selected key. Undo restores the whole
-                        apply.
-                    </p>
+                    <p class="bulk__hint">{{ view.bulk.hint }}</p>
                 </div>
             </header>
         </div>
 
-        <div
-            v-else-if="profile.session.hasPage && profile.editor.selection.key !== null"
-            class="inspector-panel__body"
-        >
+        <div v-else-if="view.key" class="inspector-panel__body">
             <header class="key-head">
                 <IconQuickMenu
                     :selected="currentImageName"
@@ -452,24 +400,24 @@ function onDragEnd(): void {
                     <template #trigger="{ toggle, open, menuId }">
                         <button
                             class="key-head__preview"
-                            :style="{ '--key-bg': backgroundColor }"
+                            :style="{ '--key-bg': view.key.backgroundColor }"
                             type="button"
                             :aria-expanded="open"
                             aria-haspopup="menu"
                             :aria-controls="menuId"
-                            title="Change icon"
+                            :title="view.key.previewTitle"
                             @click="toggle"
                         >
                             <img
-                                v-if="previewDataUrl"
+                                v-if="view.key.previewDataUrl"
                                 class="key-head__preview-image"
-                                :src="previewDataUrl"
+                                :src="view.key.previewDataUrl"
                                 alt=""
                             />
                             <span
-                                v-else-if="missingIcon"
+                                v-else-if="view.key.missingIcon"
                                 class="key-head__preview-missing"
-                                title="Icon not found"
+                                :title="view.key.missingIconTitle"
                             >
                                 <AlertTriangle :size="18" />
                             </span>
@@ -483,48 +431,48 @@ function onDragEnd(): void {
                         <input
                             class="key-head__title"
                             type="text"
-                            :value="profile.editor.selected.button?.label ?? ''"
-                            placeholder="Unnamed key"
-                            aria-label="Key label"
+                            :value="view.key.label"
+                            :placeholder="view.key.labelPlaceholder"
+                            :aria-label="view.key.labelAriaLabel"
                             @input="onLabelInput"
                         />
                         <Button
                             class="key-head__clear"
                             variant="danger"
                             size="sm"
-                            title="Clear key"
+                            :title="view.key.clearTitle"
                             @click="clearKeys"
                         >
                             <Trash2 :size="12" />
-                            <span>Clear</span>
+                            <span>{{ view.key.clearLabel }}</span>
                         </Button>
                     </div>
 
                     <div class="key-head__appearance">
                         <div
                             class="appearance-control appearance-control--color"
-                            title="Background color"
+                            :title="view.key.colorTitle"
                         >
                             <label class="appearance-control__pick">
                                 <span
                                     class="appearance-control__swatch"
-                                    :style="{ backgroundColor }"
+                                    :style="{ backgroundColor: view.key.backgroundColor }"
                                 ></span>
-                                <span>Color</span>
+                                <span>{{ view.key.colorLabel }}</span>
                                 <input
                                     class="appearance-control__input"
                                     type="color"
-                                    :value="backgroundColor"
-                                    aria-label="Background color"
+                                    :value="view.key.backgroundColor"
+                                    :aria-label="view.key.colorAriaLabel"
                                     @input="onColorInput"
                                 />
                             </label>
                             <button
                                 class="appearance-reset"
                                 type="button"
-                                title="Clear background color"
-                                aria-label="Clear background color"
-                                :disabled="!profile.editor.selected.button?.backgroundColor"
+                                :title="view.key.resetTitle"
+                                :aria-label="view.key.resetAriaLabel"
+                                :disabled="!view.key.hasColor"
                                 @click="profile.intents.setBackgroundColor('')"
                             >
                                 <X :size="11" />
@@ -542,23 +490,23 @@ function onDragEnd(): void {
                                     :aria-expanded="open"
                                     aria-haspopup="menu"
                                     :aria-controls="menuId"
-                                    title="Choose icon"
+                                    :title="view.key.iconTitle"
                                     @click="toggle"
                                 >
                                     <img
-                                        v-if="previewDataUrl"
+                                        v-if="view.key.previewDataUrl"
                                         class="appearance-control__icon"
-                                        :src="previewDataUrl"
+                                        :src="view.key.previewDataUrl"
                                         alt=""
                                     />
                                     <span
-                                        v-else-if="missingIcon"
+                                        v-else-if="view.key.missingIcon"
                                         class="appearance-control__warning"
                                     >
                                         <AlertTriangle :size="13" />
                                     </span>
                                     <ImageIcon v-else :size="14" />
-                                    <span>Icon</span>
+                                    <span>{{ view.key.iconLabel }}</span>
                                 </button>
                             </template>
                         </IconQuickMenu>
@@ -568,23 +516,23 @@ function onDragEnd(): void {
 
             <section class="action-section" aria-label="Action sequence">
                 <div class="action-section__bar">
-                    <span>{{ steps.length > 1 ? "Sequence" : "Action" }}</span>
-                    <span v-if="steps.length > 1" class="action-section__meta">
-                        {{ steps.length }} steps
+                    <span>{{ view.actions?.sectionTitle }}</span>
+                    <span v-if="view.actions?.sectionMeta" class="action-section__meta">
+                        {{ view.actions.sectionMeta }}
                     </span>
                 </div>
 
                 <div ref="listScroll" class="action-section__scroll">
-                    <p v-if="steps.length === 0" class="action-empty">
-                        No action assigned yet. Pick one below.
+                    <p v-if="actionRows.length === 0" class="action-empty">
+                        {{ view.actions?.emptyText }}
                     </p>
 
-                    <template v-else-if="steps.length === 1">
+                    <template v-else-if="actionRows.length === 1">
                         <article
                             class="step-card"
                             :class="{
                                 'step-card--open': openStep === 0,
-                                'step-card--invalid': describedSteps[0]?.invalid !== undefined,
+                                'step-card--invalid': actionRows[0]?.invalid !== null,
                             }"
                         >
                             <div class="step-card__row">
@@ -596,12 +544,12 @@ function onDragEnd(): void {
                                 >
                                     <span
                                         class="cat-icon"
-                                        :class="`cat-icon--${describedSteps[0]?.category ?? 'commands'}`"
+                                        :class="`cat-icon--${actionRows[0]?.category ?? 'commands'}`"
                                     >
                                         <component
                                             :is="
                                                 CATEGORY_ICONS[
-                                                    describedSteps[0]?.category ?? 'commands'
+                                                    actionRows[0]?.category ?? 'commands'
                                                 ]
                                             "
                                             :size="18"
@@ -609,13 +557,10 @@ function onDragEnd(): void {
                                     </span>
                                     <span class="step-card__body">
                                         <span class="step-card__label">
-                                            {{ describedSteps[0]?.label }}
+                                            {{ actionRows[0]?.label }}
                                         </span>
                                         <span class="step-card__detail">
-                                            {{
-                                                describedSteps[0]?.invalid ??
-                                                describedSteps[0]?.detail
-                                            }}
+                                            {{ actionRows[0]?.displayDetail }}
                                         </span>
                                     </span>
                                 </button>
@@ -623,20 +568,20 @@ function onDragEnd(): void {
                                     <button
                                         class="row-control row-control--danger"
                                         type="button"
-                                        title="Remove action"
+                                        :title="view.actions?.removeActionTitle"
                                         @click="removeStep(0)"
                                     >
                                         <Trash2 :size="12" />
                                     </button>
                                 </span>
                             </div>
-                            <p v-if="stepAdvisories[0]" class="step-advisory">
+                            <p v-if="actionRows[0]?.advisory" class="step-advisory">
                                 <AlertTriangle :size="12" />
-                                <span>{{ stepAdvisories[0] }}</span>
+                                <span>{{ actionRows[0].advisory }}</span>
                             </p>
                             <ActionStepEditor
                                 v-if="openStep === 0"
-                                :raw="steps[0] ?? ''"
+                                :raw="actionRows[0]?.raw ?? ''"
                                 :types="types"
                                 @update="updateStep(0, $event)"
                             />
@@ -649,64 +594,50 @@ function onDragEnd(): void {
                             @click="startAppend"
                         >
                             <Plus :size="12" />
-                            <span>Add step after this</span>
+                            <span>{{ view.actions?.addStepAfterLabel }}</span>
                         </button>
                     </template>
 
                     <ol v-else class="sequence-list">
                         <li
-                            v-for="(raw, index) in steps"
-                            :key="index"
+                            v-for="row in actionRows"
+                            :key="row.index"
                             class="sequence-item"
                             :class="{
-                                'sequence-item--open': openStep === index,
-                                'sequence-item--invalid':
-                                    describedSteps[index]?.invalid !== undefined,
+                                'sequence-item--open': openStep === row.index,
+                                'sequence-item--invalid': row.invalid !== null,
                                 'sequence-item--drag-over':
-                                    overIndex === index && dragIndex !== null,
+                                    overIndex === row.index && dragIndex !== null,
                             }"
-                            @dragover="onDragOver(index, $event)"
-                            @drop="onDrop(index)"
+                            @dragover="onDragOver(row.index, $event)"
+                            @drop="onDrop(row.index)"
                             @dragend="onDragEnd"
                         >
                             <div class="sequence-item__row">
                                 <span
                                     class="sequence-item__handle"
                                     draggable="true"
-                                    title="Drag to reorder"
-                                    @dragstart="onDragStart(index, $event)"
+                                    :title="view.actions?.dragTitle"
+                                    @dragstart="onDragStart(row.index, $event)"
                                 >
                                     <GripVertical :size="13" />
                                 </span>
                                 <button
                                     class="sequence-item__main"
                                     type="button"
-                                    :aria-expanded="openStep === index"
-                                    @click="toggleStep(index)"
+                                    :aria-expanded="openStep === row.index"
+                                    @click="toggleStep(row.index)"
                                 >
-                                    <span class="sequence-item__num">{{ index + 1 }}</span>
-                                    <span
-                                        class="cat-icon"
-                                        :class="`cat-icon--${describedSteps[index]?.category ?? 'commands'}`"
-                                    >
-                                        <component
-                                            :is="
-                                                CATEGORY_ICONS[
-                                                    describedSteps[index]?.category ?? 'commands'
-                                                ]
-                                            "
-                                            :size="14"
-                                        />
+                                    <span class="sequence-item__num">{{ row.index + 1 }}</span>
+                                    <span class="cat-icon" :class="`cat-icon--${row.category}`">
+                                        <component :is="CATEGORY_ICONS[row.category]" :size="14" />
                                     </span>
                                     <span class="sequence-item__text">
                                         <span class="sequence-item__label">
-                                            {{ describedSteps[index]?.label }}
+                                            {{ row.label }}
                                         </span>
                                         <span class="sequence-item__detail">
-                                            {{
-                                                describedSteps[index]?.invalid ??
-                                                describedSteps[index]?.detail
-                                            }}
+                                            {{ row.displayDetail }}
                                         </span>
                                     </span>
                                 </button>
@@ -714,40 +645,40 @@ function onDragEnd(): void {
                                     <button
                                         class="row-control"
                                         type="button"
-                                        title="Move up"
-                                        :disabled="index === 0"
-                                        @click="moveStep(index, -1)"
+                                        :title="view.actions?.moveUpTitle"
+                                        :disabled="row.index === 0"
+                                        @click="moveStep(row.index, -1)"
                                     >
                                         <ArrowUp :size="12" />
                                     </button>
                                     <button
                                         class="row-control"
                                         type="button"
-                                        title="Move down"
-                                        :disabled="index === steps.length - 1"
-                                        @click="moveStep(index, 1)"
+                                        :title="view.actions?.moveDownTitle"
+                                        :disabled="row.index === actionRows.length - 1"
+                                        @click="moveStep(row.index, 1)"
                                     >
                                         <ArrowDown :size="12" />
                                     </button>
                                     <button
                                         class="row-control row-control--danger"
                                         type="button"
-                                        title="Remove step"
-                                        @click="removeStep(index)"
+                                        :title="view.actions?.removeStepTitle"
+                                        @click="removeStep(row.index)"
                                     >
                                         <Trash2 :size="12" />
                                     </button>
                                 </span>
                             </div>
-                            <p v-if="stepAdvisories[index]" class="step-advisory">
+                            <p v-if="row.advisory" class="step-advisory">
                                 <AlertTriangle :size="12" />
-                                <span>{{ stepAdvisories[index] }}</span>
+                                <span>{{ row.advisory }}</span>
                             </p>
                             <ActionStepEditor
-                                v-if="openStep === index"
-                                :raw="raw"
+                                v-if="openStep === row.index"
+                                :raw="row.raw"
                                 :types="types"
-                                @update="updateStep(index, $event)"
+                                @update="updateStep(row.index, $event)"
                             />
                         </li>
                     </ol>
@@ -758,8 +689,8 @@ function onDragEnd(): void {
                 v-model:open="dockOpen"
                 :types="types"
                 :registrations="pluginRegistrations"
-                :submit-label="submitLabel"
-                :append-after="appendLabel"
+                :submit-label="view.actions?.submitLabel ?? ''"
+                :append-after="view.actions?.appendLabel ?? null"
                 :reset-key="profile.editor.selection.key"
                 @add="addStep"
                 @cancel-append="cancelAppend"
@@ -768,15 +699,13 @@ function onDragEnd(): void {
 
         <div v-else class="inspector-panel__empty">
             <LayoutGrid :size="22" />
-            <p v-if="!profile.session.hasProfile">Select a profile to start editing.</p>
-            <p v-else-if="!profile.session.hasPage">This profile has no pages yet.</p>
-            <p v-else>Select a key on the deck to edit its label, appearance and actions.</p>
+            <p>{{ view.empty?.text }}</p>
         </div>
 
         <footer class="panel-foot">
             <span class="panel-foot__version">
                 <Zap :size="11" />
-                <span>LucydDeck {{ displayVersion }}</span>
+                <span>LucydDeck {{ view.footer.versionLabel }}</span>
             </span>
             <SaveIndicator
                 v-if="profile.session.hasPage"
