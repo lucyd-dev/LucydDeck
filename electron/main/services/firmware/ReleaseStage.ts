@@ -3,7 +3,6 @@
 // Owns the one eligible pending release; no USB, flasher or return handling.
 // ---------------------------------------------------------------------------
 
-import log from "electron-log/main";
 import { FirmwareErrorCodes } from "@shared/firmware";
 import type { FirmwareErrorInfo, FirmwareReleaseState, FirmwareState } from "@shared/firmware";
 import type { DeviceInfo } from "@shared/ipc";
@@ -16,7 +15,9 @@ import type {
 import { isAbortError } from "../ReleaseSource";
 import type { FirmwareReleaseSource } from "../ReleaseSource";
 import { deckInfoOf } from "./DeckInfoReader";
-import { FirmwareFlashError, mapReleaseError } from "./errors";
+import { mapReleaseError } from "./errors";
+import { silentFirmwareLogger } from "./logger";
+import type { FirmwareLogger } from "./logger";
 import type { ImageStage } from "./ImageStage";
 import type { DeckInfo, LoadedImage } from "./types";
 
@@ -60,17 +61,20 @@ export interface PrepareUpdateInput {
 export interface ReleaseStageOptions {
     releaseSource: FirmwareReleaseSource;
     imageStage: Pick<ImageStage, "loadStaged">;
+    log?: FirmwareLogger;
 }
 
 export class ReleaseStage {
     private readonly releaseSource: FirmwareReleaseSource;
     private readonly imageStage: Pick<ImageStage, "loadStaged">;
+    private readonly log: FirmwareLogger;
     /** The release a successful check made available to flash. */
     private pending: PendingRelease | null = null;
 
     constructor(options: ReleaseStageOptions) {
         this.releaseSource = options.releaseSource;
         this.imageStage = options.imageStage;
+        this.log = options.log ?? silentFirmwareLogger;
     }
 
     hasPending(): boolean {
@@ -119,7 +123,7 @@ export class ReleaseStage {
             if (isAbortError(error)) {
                 return { kind: "cancelled" };
             }
-            log.warn(`[firmware] update check failed: ${String(error)}`);
+            this.log.warn(`[firmware] update check failed: ${String(error)}`);
             if (input.silent) {
                 // A launch check leaves the last known release alone, including
                 // a previous "update available" hint and its pending release.
@@ -181,20 +185,16 @@ export class ReleaseStage {
             if (isAbortError(error)) {
                 return { kind: "cancelled-download" };
             }
-            log.error(`[firmware] update failed: ${String(error)}`);
-            if (error instanceof FirmwareFlashError) {
-                return {
-                    kind: "error",
-                    error: { code: error.code, message: error.message },
-                };
-            }
+            this.log.error(`[firmware] update failed: ${String(error)}`);
             return { kind: "error", error: mapReleaseError(error) };
         } finally {
             if (staged !== null) {
                 try {
                     this.releaseSource.remove(staged);
                 } catch (error) {
-                    log.warn(`[firmware] could not remove the staged update: ${String(error)}`);
+                    this.log.warn(
+                        `[firmware] could not remove the staged update: ${String(error)}`,
+                    );
                 }
             }
         }

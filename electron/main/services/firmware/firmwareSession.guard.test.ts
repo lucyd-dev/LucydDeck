@@ -14,14 +14,19 @@ describe("firmware session wiring guards", () => {
             false,
         );
         const session = read("electron/main/services/firmware/FirmwareSession.ts");
-        expect(session).toContain("export interface FirmwareSession");
-        expect(session).toContain("state(): Promise<FirmwareState>");
-        expect(session).toContain("check(request?: FirmwareCheckRequest)");
-        expect(session).toContain('start(request: { kind: "release" })');
-        expect(session).toContain("cancel(): Promise<FirmwareState>");
-        expect(session).toContain("retry(): Promise<FirmwareState>");
-        expect(session).not.toContain("isBusy()");
-        expect(session).not.toContain("isActive()");
+        const start = session.indexOf("export interface FirmwareSession");
+        const end = session.indexOf("export interface FirmwareSessionOptions");
+        expect(start).toBeGreaterThanOrEqual(0);
+        expect(end).toBeGreaterThan(start);
+        const iface = session.slice(start, end);
+        expect(iface).toMatch(/state\(\): Promise<FirmwareState>/);
+        expect(iface).toMatch(/check\(request\?: FirmwareCheckRequest\)/);
+        expect(iface.match(/start\(/g)).toHaveLength(2);
+        expect(iface).toMatch(/cancel\(\): Promise<FirmwareState>/);
+        expect(iface).toMatch(/retry\(\): Promise<FirmwareState>/);
+        expect(iface).not.toMatch(
+            /\b(isBusy|isActive|refreshDeckInfo|checkForUpdate|selectLocal|flashLocal|update)\b/,
+        );
     });
 
     it("drives the quit guard from transitions, not a phase string", () => {
@@ -36,6 +41,21 @@ describe("firmware session wiring guards", () => {
         const guard = read("electron/main/services/flash/QuitGuard.ts");
         expect(guard).toContain("applyStatusChange");
         expect(guard).not.toContain("phase");
+    });
+
+    it("keeps stage modules free of Electron and electron-log imports", () => {
+        for (const file of [
+            "ImageStage.ts",
+            "ReleaseStage.ts",
+            "FlashSession.ts",
+            "ReturnStage.ts",
+            "DeckInfoReader.ts",
+            "logger.ts",
+        ]) {
+            const source = read(`electron/main/services/firmware/${file}`);
+            expect(source, file).not.toContain("electron-log");
+            expect(source, file).not.toContain('from "electron"');
+        }
     });
 
     it("maps the six IPC channels to the five session methods", () => {

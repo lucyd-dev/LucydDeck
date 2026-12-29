@@ -4,7 +4,6 @@
 // image-file, return or deck-lock handling.
 // ---------------------------------------------------------------------------
 
-import log from "electron-log/main";
 import { FirmwareErrorCodes } from "@shared/firmware";
 import type { FirmwareErrorInfo } from "@shared/firmware";
 import { DeviceResponse, ErrorCode, HostCommand } from "@shared/protocol";
@@ -14,6 +13,8 @@ import { portMatchesFingerprint } from "../flash/PortFingerprint";
 import type { DeckUsbFingerprint, SerialPortInfoLike } from "../flash/PortFingerprint";
 import type { RomPortLocator } from "../flash/RomPortLocator";
 import { mapFlasherError } from "./errors";
+import { silentFirmwareLogger } from "./logger";
+import type { FirmwareLogger } from "./logger";
 import type {
     CancelScope,
     FirmwareTransferClient,
@@ -47,6 +48,7 @@ export interface FlashSessionOptions {
     platform?: NodeJS.Platform;
     sleep: (ms: number) => Promise<void>;
     now: () => number;
+    log?: FirmwareLogger;
 }
 
 export interface FlashRunInput {
@@ -78,6 +80,7 @@ export class FlashSession {
     private readonly platform: NodeJS.Platform;
     private readonly sleep: (ms: number) => Promise<void>;
     private readonly now: () => number;
+    private readonly log: FirmwareLogger;
 
     /** The write to repeat on Retry, kept only while its error is retryable. */
     private retained: RetainedWrite | null = null;
@@ -91,6 +94,7 @@ export class FlashSession {
         this.platform = options.platform ?? process.platform;
         this.sleep = options.sleep;
         this.now = options.now;
+        this.log = options.log ?? silentFirmwareLogger;
     }
 
     hasRetained(): boolean {
@@ -126,7 +130,7 @@ export class FlashSession {
         try {
             fingerprint = await this.locator.fingerprintFor(hid);
         } catch (error) {
-            log.error(`[firmware] could not record the deck's USB ports: ${String(error)}`);
+            this.log.error(`[firmware] could not record the deck's USB ports: ${String(error)}`);
             return {
                 kind: "error",
                 error: { code: FirmwareErrorCodes.Handoff, message: USB_PORT_UNKNOWN_MESSAGE },
@@ -137,6 +141,9 @@ export class FlashSession {
         const transferError = await this.cancelOpenTransfer();
         if (transferError !== null) {
             return { kind: "error", error: transferError };
+        }
+        if (cancel.cancelled) {
+            return { kind: "cancelled", handedOff: false };
         }
         const handoffError = await this.handoff(observer);
         if (handoffError !== null) {
@@ -186,9 +193,10 @@ export class FlashSession {
         try {
             present = await this.locator.find(retained.fingerprint);
         } catch (error) {
-            log.warn(`[firmware] could not re-check the bootloader port: ${String(error)}`);
+            this.log.warn(`[firmware] could not re-check the bootloader port: ${String(error)}`);
         }
         if (input.cancel.cancelled) {
+            this.retained = null;
             return { kind: "cancelled" };
         }
         if (
@@ -224,7 +232,7 @@ export class FlashSession {
             await this.transfer.cancelOpen();
             return null;
         } catch (error) {
-            log.error(`[firmware] could not cancel the open transfer: ${String(error)}`);
+            this.log.error(`[firmware] could not cancel the open transfer: ${String(error)}`);
             return {
                 code: FirmwareErrorCodes.Handoff,
                 message: TRANSFER_CANCEL_FAILED_MESSAGE,
@@ -249,11 +257,11 @@ export class FlashSession {
                 };
             }
             if (this.usb.connected) {
-                log.error(`[firmware] handoff failed: ${String(error)}`);
+                this.log.error(`[firmware] handoff failed: ${String(error)}`);
                 return { code: FirmwareErrorCodes.Handoff, message: HANDOFF_FAILED_MESSAGE };
             }
             // The interface went away before the ack arrived; the restart began.
-            log.warn(`[firmware] handoff ack lost as the deck restarted: ${String(error)}`);
+            this.log.warn(`[firmware] handoff ack lost as the deck restarted: ${String(error)}`);
         }
         // Close our HID handle now: the deck is restarting either way, and a
         // closed handle makes the interface drop unambiguous.
@@ -263,7 +271,7 @@ export class FlashSession {
 
     /**
      * Wait for the app's HID interface to leave the bus. Only then can a serial
-     * port carrying the same serial number be the ROM loader rather than the
+     * port carrying the same serial number be the bootloader rather than the
      * running app's own CDC interface.
      */
     private async waitForHidDrop(): Promise<"dropped" | "timeout" | "unknown"> {
@@ -274,7 +282,7 @@ export class FlashSession {
             try {
                 present = await this.usb.hidPresent();
             } catch (error) {
-                log.warn(`[firmware] could not check the HID interface: ${String(error)}`);
+                this.log.warn(`[firmware] could not check the HID interface: ${String(error)}`);
                 present = null;
             }
             if (present === false) {
@@ -285,7 +293,9 @@ export class FlashSession {
             }
             await this.sleep(100);
         }
-        log.warn("[firmware] the deck's HID interface did not drop before the loader search");
+        this.log.warn(
+            "[firmware] the deck's HID interface did not drop before the bootloader port search",
+        );
         return unknown ? "unknown" : "timeout";
     }
 
@@ -302,7 +312,7 @@ export class FlashSession {
                 cancel.waitForCancel().then(() => null),
             ]);
         } catch (error) {
-            log.error(`[firmware] could not look for the bootloader port: ${String(error)}`);
+            this.log.error(`[firmware] could not look for the bootloader port: ${String(error)}`);
             port = null;
         }
         return port;
@@ -327,7 +337,7 @@ export class FlashSession {
                 },
             });
         } catch (error) {
-            log.error(`[firmware] write failed: ${String(error)}`);
+            this.log.error(`[firmware] write failed: ${String(error)}`);
             const [code, message] = mapFlasherError(error, this.platform);
             return { kind: "error", error: { code, message, retryable: true } };
         }

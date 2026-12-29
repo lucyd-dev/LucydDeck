@@ -27,6 +27,21 @@ export interface FirmwarePresentationInput {
     starting: boolean;
 }
 
+export interface FirmwareStatusContext {
+    starting?: boolean;
+    connected?: boolean;
+    syncing?: boolean;
+    transferring?: boolean;
+}
+
+export interface FirmwareStatusBlockedCopy {
+    update?: string;
+    localFlash?: string;
+    busyToast?: string;
+    deckWrite: string;
+    sync: string;
+}
+
 export interface FirmwareStatus {
     busy: boolean;
     active: boolean;
@@ -36,6 +51,7 @@ export interface FirmwareStatus {
     canRetry: boolean;
     canCancel: boolean;
     stageLabel: string;
+    blocked: FirmwareStatusBlockedCopy;
 }
 
 export interface FirmwareStatusChange {
@@ -48,10 +64,13 @@ export interface FirmwareStatusChange {
 }
 
 /** The one status projection shared by Settings, the renderer and the quit guard. */
-export function firmwareStatus(state: FirmwareState, starting = false): FirmwareStatus {
+export function firmwareStatus(
+    state: FirmwareState,
+    context: FirmwareStatusContext = {},
+): FirmwareStatus {
     const busy = isFirmwareBusy(state.phase);
     const active = isFirmwareActive(state);
-    const installing = starting || state.phase === "downloading" || busy;
+    const installing = (context.starting ?? false) || state.phase === "downloading" || busy;
     const checking = state.release.status === "checking";
     const updateAvailable = state.release.status === "available";
     const stageLabel = checking
@@ -59,6 +78,9 @@ export function firmwareStatus(state: FirmwareState, starting = false): Firmware
         : state.phase in FLASH_STAGE_COPY
           ? FLASH_STAGE_COPY[state.phase as FlashPhase]
           : "";
+    const connected = context.connected ?? true;
+    const syncing = context.syncing ?? false;
+    const transferring = context.transferring ?? false;
     return {
         busy,
         active,
@@ -72,6 +94,25 @@ export function firmwareStatus(state: FirmwareState, starting = false): Firmware
             state.phase === "handoff" ||
             state.phase === "locating",
         stageLabel,
+        blocked: {
+            update: firmwareUpdateBlockedReason({
+                installing,
+                connected,
+                syncing,
+                transferring,
+            }),
+            localFlash: localFlashBlockedReason({
+                active,
+                installing,
+                checking,
+                connected,
+                syncing,
+                transferring,
+            }),
+            busyToast: firmwareBusyToast({ syncing, transferring }),
+            deckWrite: FIRMWARE_DECK_WRITE_BLOCKED,
+            sync: FIRMWARE_SYNC_BLOCKED_HINT,
+        },
     };
 }
 
@@ -315,25 +356,18 @@ export function localFlashConfirmation(image: FirmwareImageInfo): FirmwareConfir
 
 export function presentFirmware(input: FirmwarePresentationInput): FirmwarePresentation {
     const state = input.state;
-    const status = firmwareStatus(state, input.starting);
+    const status = firmwareStatus(state, {
+        starting: input.starting,
+        connected: input.connected,
+        syncing: input.syncing,
+        transferring: input.transferring,
+    });
     const { busy, active, installing, checking, updateAvailable, canRetry, canCancel, stageLabel } =
         status;
     const percent = input.progress?.percent ?? 0;
     const latest = state.release.latest;
-    const updateBlocked = firmwareUpdateBlockedReason({
-        installing,
-        connected: input.connected,
-        syncing: input.syncing,
-        transferring: input.transferring,
-    });
-    const flashBlocked = localFlashBlockedReason({
-        active,
-        installing,
-        checking,
-        connected: input.connected,
-        syncing: input.syncing,
-        transferring: input.transferring,
-    });
+    const updateBlocked = status.blocked.update;
+    const flashBlocked = status.blocked.localFlash;
     const progressVisible =
         busy || state.phase === "downloading" || state.phase === "done" || state.error !== null;
     const stageKind: "done" | "error" | "busy" =

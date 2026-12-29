@@ -113,7 +113,7 @@ export class ReturnStage {
             try {
                 await this.usb.connect();
             } catch {
-                // The ROM loader is still on the cable; try again shortly.
+                // The bootloader is still on the cable; try again shortly.
             }
             if (this.usb.connected) {
                 return true;

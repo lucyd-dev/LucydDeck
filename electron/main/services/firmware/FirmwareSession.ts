@@ -8,7 +8,6 @@
 // poll/version verify). Adapters stay outside so tests use narrow fakes.
 // ---------------------------------------------------------------------------
 
-import log from "electron-log/main";
 import { FirmwareErrorCodes, idleFirmwareState, isFirmwareActive } from "@shared/firmware";
 import type {
     FirmwareCheckRequest,
@@ -27,6 +26,8 @@ import { delay } from "../flash/delay";
 import type { DeviceLock } from "../DeviceLock";
 import { deviceBusyMessage } from "../DeviceLock";
 import { createCancelScope } from "./CancelScope";
+import { electronFirmwareLogger } from "./electronLogger";
+import type { FirmwareLogger } from "./logger";
 import { createDeckInfoReader } from "./DeckInfoReader";
 import type { DeckInfoReader } from "./DeckInfoReader";
 import { FirmwareFlashError, mapReleaseError } from "./errors";
@@ -95,6 +96,8 @@ export interface FirmwareSessionOptions {
     lock?: DeviceLock;
     /** Cancels a transfer the deck still holds before the bootloader handoff. */
     transfer?: Pick<FirmwareTransferClient, "cancelOpen">;
+    /** Logger port; defaults to electron-log in production. */
+    log?: FirmwareLogger;
 }
 
 /**
@@ -142,6 +145,7 @@ export class FirmwareSessionController implements FirmwareSession {
     private readonly flash: FlashSession;
     private readonly returns: ReturnStage;
     private readonly deckReader: DeckInfoReader;
+    private readonly log: FirmwareLogger;
 
     private current: FirmwareState = idleFirmwareState();
     private notified: FirmwareState = idleFirmwareState();
@@ -151,6 +155,8 @@ export class FirmwareSessionController implements FirmwareSession {
         const sleep = options.sleep ?? delay;
         const now = options.now ?? Date.now;
         const connectPollMs = options.connectPollMs ?? 250;
+        const log = options.log ?? electronFirmwareLogger;
+        this.log = log;
         this.usb = options.usb;
         this.lock = options.lock;
         this.onState = options.onState ?? (() => undefined);
@@ -160,15 +166,18 @@ export class FirmwareSessionController implements FirmwareSession {
             device: options.device,
             sleep,
             connectPollMs,
+            log,
         });
         this.image = new ImageStage({
             pickImage: options.pickImage,
             ...(options.readFile === undefined ? {} : { readFile: options.readFile }),
             ...(options.statFile === undefined ? {} : { statFile: options.statFile }),
+            log,
         });
         this.release = new ReleaseStage({
             releaseSource: options.releaseSource,
             imageStage: this.image,
+            log,
         });
         this.flash = new FlashSession({
             usb: options.usb,
@@ -179,6 +188,7 @@ export class FirmwareSessionController implements FirmwareSession {
             ...(options.platform === undefined ? {} : { platform: options.platform }),
             sleep,
             now,
+            log,
         });
         this.returns = new ReturnStage({
             usb: options.usb,
@@ -349,14 +359,7 @@ export class FirmwareSessionController implements FirmwareSession {
             return this.snapshot();
         }
         this.operation?.cancel.cancel();
-        this.current = {
-            ...this.current,
-            phase: "idle",
-            image: null,
-            error: null,
-        };
-        this.emitState();
-        return this.snapshot();
+        return this.resetToIdle();
     }
 
     /**
@@ -431,12 +434,7 @@ export class FirmwareSessionController implements FirmwareSession {
                 onDownloading: () => this.enter("downloading", 0, { error: null }),
             });
         } catch (error) {
-            log.error(`[firmware] update failed: ${String(error)}`);
-            if (error instanceof FirmwareFlashError) {
-                return this.setError(error.code, error.message);
-            }
-            const failure = mapReleaseError(error);
-            return this.setError(failure.code, failure.message);
+            return this.handleUnexpectedFlashError(error, false);
         }
         if (outcome.kind === "error") {
             return this.setError(
@@ -546,13 +544,13 @@ export class FirmwareSessionController implements FirmwareSession {
         local: boolean,
     ): Promise<FirmwareState> {
         if (local) {
-            log.error(`[firmware] local flash failed: ${String(error)}`);
+            this.log.error(`[firmware] local flash failed: ${String(error)}`);
             return this.setError(
                 FirmwareErrorCodes.Failed,
                 "The flash could not be prepared. Try again.",
             );
         }
-        log.error(`[firmware] update failed: ${String(error)}`);
+        this.log.error(`[firmware] update failed: ${String(error)}`);
         if (error instanceof FirmwareFlashError) {
             return this.setError(error.code, error.message);
         }
@@ -606,6 +604,10 @@ export class FirmwareSessionController implements FirmwareSession {
                 "Update cancelled. The deck is in bootloader mode; unplug it and plug it back in to restart it.",
             );
         }
+        return this.resetToIdle();
+    }
+
+    private resetToIdle(): FirmwareState {
         this.current = {
             ...this.current,
             phase: "idle",

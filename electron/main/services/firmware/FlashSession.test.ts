@@ -14,15 +14,6 @@ import type {
     LoadedImage,
 } from "./types";
 
-vi.mock("electron-log/main", () => ({
-    default: {
-        info: vi.fn(),
-        warn: vi.fn(),
-        error: vi.fn(),
-        debug: vi.fn(),
-    },
-}));
-
 const PORT: SerialPortInfoLike = {
     path: "/dev/ttyACM1",
     serialNumber: "80:65:99:A5:03:8C",
@@ -174,12 +165,14 @@ class FakeFlasher implements FirmwareFlasher {
 class FakeTransfer implements FirmwareTransferClient {
     calls = 0;
     fail: Error | null = null;
+    onCancel: (() => void) | null = null;
 
     constructor(private readonly order: string[] = []) {}
 
     async cancelOpen(): Promise<void> {
         this.calls++;
         this.order.push("cancel-transfer");
+        this.onCancel?.();
         if (this.fail !== null) {
             throw this.fail;
         }
@@ -476,7 +469,7 @@ describe("FlashSession handoff and write", () => {
         });
     });
 
-    it("stops when the loader port does not appear or listing fails", async () => {
+    it("stops when the bootloader port does not appear or listing fails", async () => {
         const missing = make();
         missing.locator.port = null;
         await expect(missing.session.run(runInput(createCancelScope()))).resolves.toMatchObject({
@@ -523,7 +516,20 @@ describe("FlashSession cancellation", () => {
         expect(flasher.calls).toHaveLength(0);
     });
 
-    it("cancels the loader search without writing", async () => {
+    it("cancels during open-transfer cancellation before the handoff", async () => {
+        const { session, usb, flasher, transfer } = make();
+        const cancel = createCancelScope();
+        transfer.onCancel = () => cancel.cancel();
+
+        await expect(session.run(runInput(cancel))).resolves.toEqual({
+            kind: "cancelled",
+            handedOff: false,
+        });
+        expect(usb.calls).toHaveLength(0);
+        expect(flasher.calls).toHaveLength(0);
+    });
+
+    it("cancels the bootloader port search without writing", async () => {
         const { session, flasher, locator } = make();
         locator.defer = true;
         const cancel = createCancelScope();
@@ -571,7 +577,7 @@ describe("FlashSession write errors and retained Retry", () => {
         },
     );
 
-    it("retries the retained write on the same ROM port without a second handoff", async () => {
+    it("retries the retained write on the same bootloader port without a second handoff", async () => {
         const { session, usb, flasher, locator } = make();
         flasher.failOnce = new Error("Resource busy");
         const failed = await session.run(
@@ -643,6 +649,7 @@ describe("FlashSession write errors and retained Retry", () => {
             kind: "cancelled",
         });
         expect(flasher.calls).toHaveLength(1);
+        expect(session.hasRetained()).toBe(false);
     });
 
     it("returns no-retained when Retry has nothing to write", async () => {

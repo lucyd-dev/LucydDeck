@@ -1,5 +1,6 @@
-import log from "electron-log/main";
 import type { DeviceInfo } from "@shared/ipc";
+import { silentFirmwareLogger } from "./logger";
+import type { FirmwareLogger } from "./logger";
 import type { DeckInfo, FirmwareDeviceClient } from "./types";
 
 export interface DeckInfoReader {
@@ -11,9 +12,11 @@ export interface DeckInfoReaderOptions {
     device: FirmwareDeviceClient;
     sleep: (ms: number) => Promise<void>;
     connectPollMs: number;
+    log?: FirmwareLogger;
 }
 
 export function createDeckInfoReader(options: DeckInfoReaderOptions): DeckInfoReader {
+    const log = options.log ?? silentFirmwareLogger;
     return {
         async read(): Promise<DeviceInfo | null> {
             for (let attempt = 0; attempt < 3; attempt++) {

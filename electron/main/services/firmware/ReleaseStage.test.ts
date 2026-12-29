@@ -8,15 +8,6 @@ import type { FirmwareReleaseSource, LatestRelease } from "../ReleaseSource";
 import { FirmwareFlashError } from "./errors";
 import { ReleaseStage } from "./ReleaseStage";
 
-vi.mock("electron-log/main", () => ({
-    default: {
-        info: vi.fn(),
-        warn: vi.fn(),
-        error: vi.fn(),
-        debug: vi.fn(),
-    },
-}));
-
 const BOARD = "WAVESHARE_ESP32_S3_TOUCH_LCD_4_3";
 const STAGED = "/tmp/lucyddeck-staged/LucydDeck-firmware-v0.4.0.bin";
 const RELEASE_URL = "https://github.com/lucyd-dev/LucydDeck-firmware/releases/tag/v0.4.0";

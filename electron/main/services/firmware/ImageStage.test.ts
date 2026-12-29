@@ -3,15 +3,6 @@ import { APP_SLOT_ADDRESS, APP_SLOT_SIZE, FirmwareErrorCodes } from "@shared/fir
 import type { FirmwareBoardEntry } from "@shared/firmwareRelease";
 import { ImageStage } from "./ImageStage";
 
-vi.mock("electron-log/main", () => ({
-    default: {
-        info: vi.fn(),
-        warn: vi.fn(),
-        error: vi.fn(),
-        debug: vi.fn(),
-    },
-}));
-
 const FILE = "/tmp/LucydDeck-firmware-v0.4.0.bin";
 const ENTRY: FirmwareBoardEntry = {
     asset: "LucydDeck-firmware-v0.4.0.bin",

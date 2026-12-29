@@ -3,15 +3,6 @@ import { FirmwareErrorCodes } from "@shared/firmware";
 import type { DeviceInfo } from "@shared/ipc";
 import { ReturnStage } from "./ReturnStage";
 
-vi.mock("electron-log/main", () => ({
-    default: {
-        info: vi.fn(),
-        warn: vi.fn(),
-        error: vi.fn(),
-        debug: vi.fn(),
-    },
-}));
-
 const BOARD = "WAVESHARE_ESP32_S3_TOUCH_LCD_4_3";
 
 function info(overrides: Partial<DeviceInfo> = {}): DeviceInfo {
@@ -80,7 +71,7 @@ describe("ReturnStage", () => {
         usb.connect = async () => {
             usb.connectCalls++;
             if (usb.connectCalls < 3) {
-                throw new Error("ROM loader still on the cable");
+                throw new Error("Bootloader still on the cable");
             }
             usb.connected = true;
         };

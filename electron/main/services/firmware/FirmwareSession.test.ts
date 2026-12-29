@@ -980,7 +980,7 @@ describe("FirmwareSession local image flow", () => {
         await expect(second).resolves.toMatchObject({ phase: "done" });
     });
 
-    it("cancels a handoff and a loader search with the bootloader copy", async () => {
+    it("cancels a handoff and a bootloader port search with the bootloader copy", async () => {
         const handoff = make();
         handoff.usb.deferCommand = true;
         const flashing = handoff.service.start({ kind: "local", path: FILE, confirmed: true });

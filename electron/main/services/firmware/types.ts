@@ -56,8 +56,3 @@ export interface CancelScope {
     /** Resolves once the operation is cancelled; resolves at once if already cancelled. */
     waitForCancel(): Promise<void>;
 }
-
-export interface StageClock {
-    sleep: (ms: number) => Promise<void>;
-    now: () => number;
-}

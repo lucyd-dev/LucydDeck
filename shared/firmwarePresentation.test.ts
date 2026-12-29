@@ -287,11 +287,39 @@ describe("firmware status projection and transitions", () => {
             canCancel: true,
             stageLabel: "Checking for the latest release…",
         });
-        expect(firmwareStatus(state({ phase: "downloading" }), true)).toMatchObject({
+        expect(firmwareStatus(state({ phase: "downloading" }), { starting: true })).toMatchObject({
             busy: false,
             active: true,
             installing: true,
             canCancel: true,
+        });
+    });
+
+    it("projects the shared blocked copy from the same status seam", () => {
+        const status = firmwareStatus(
+            state({ release: { ...state().release, status: "available", latest: RELEASE } }),
+            { connected: false, syncing: true, transferring: true },
+        );
+        expect(status.blocked).toEqual({
+            update: "Connect the deck to update its firmware.",
+            localFlash: "Connect the deck to update its firmware.",
+            busyToast: "Wait for the sync to finish before updating the firmware.",
+            deckWrite: FIRMWARE_DECK_WRITE_BLOCKED,
+            sync: FIRMWARE_SYNC_BLOCKED_HINT,
+        });
+        const running = firmwareStatus(state({ phase: "writing" }), {
+            connected: true,
+            syncing: false,
+            transferring: false,
+        });
+        expect(running.blocked.update).toBe(FIRMWARE_UPDATE_RUNNING_NOTE);
+        expect(running.blocked.localFlash).toBe(FIRMWARE_UPDATE_RUNNING_NOTE);
+        expect(firmwareStatus(state({ phase: "ready" })).blocked).toEqual({
+            update: undefined,
+            localFlash: undefined,
+            busyToast: undefined,
+            deckWrite: FIRMWARE_DECK_WRITE_BLOCKED,
+            sync: FIRMWARE_SYNC_BLOCKED_HINT,
         });
     });
 

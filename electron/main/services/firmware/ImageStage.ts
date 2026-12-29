@@ -5,11 +5,12 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import log from "electron-log/main";
 import { APP_SLOT_ADDRESS, FirmwareErrorCodes, validateFlashSize } from "@shared/firmware";
 import type { FirmwareImageInfo } from "@shared/firmware";
 import type { FirmwareBoardEntry } from "@shared/firmwareRelease";
 import { FirmwareFlashError } from "./errors";
+import { silentFirmwareLogger } from "./logger";
+import type { FirmwareLogger } from "./logger";
 import type { LoadedImage } from "./types";
 
 export interface ImageStageOptions {
@@ -20,17 +21,20 @@ export interface ImageStageOptions {
         isFile: () => boolean;
         isSymbolicLink: () => boolean;
     };
+    log?: FirmwareLogger;
 }
 
 export class ImageStage {
     private readonly pickImage: () => Promise<string | null>;
     private readonly readFile: (file: string) => Uint8Array;
     private readonly statFile: NonNullable<ImageStageOptions["statFile"]>;
+    private readonly log: FirmwareLogger;
 
     constructor(options: ImageStageOptions) {
         this.pickImage = options.pickImage;
         this.readFile = options.readFile ?? ((file) => readFileSyncDefault(file));
         this.statFile = options.statFile ?? ((file) => statFileDefault(file));
+        this.log = options.log ?? silentFirmwareLogger;
     }
 
     /** The native picker can fail without its message being safe to show. */
@@ -38,7 +42,7 @@ export class ImageStage {
         try {
             return await this.pickImage();
         } catch (error) {
-            log.error(`[firmware] the image picker failed: ${String(error)}`);
+            this.log.error(`[firmware] the image picker failed: ${String(error)}`);
             throw new FirmwareFlashError(
                 "The app could not open the file picker. Try again.",
                 FirmwareErrorCodes.ImageRejected,
@@ -54,7 +58,7 @@ export class ImageStage {
             if (error instanceof FirmwareFlashError) {
                 throw error;
             }
-            log.error(`[firmware] could not read ${filePath}: ${String(error)}`);
+            this.log.error(`[firmware] could not read ${filePath}: ${String(error)}`);
             throw new FirmwareFlashError(
                 "The app could not read that image. Choose it again.",
                 FirmwareErrorCodes.ImageRejected,
