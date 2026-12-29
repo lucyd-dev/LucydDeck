@@ -35,12 +35,10 @@ async function remove(name: string): Promise<void> {
 
 function onDragStart(): void {
     dragging.value = true;
-    document.body.classList.add("icon-drag-active");
 }
 
 function onDragEnd(): void {
     dragging.value = false;
-    document.body.classList.remove("icon-drag-active");
 }
 
 onMounted(() => window.addEventListener("dragend", onDragEnd));

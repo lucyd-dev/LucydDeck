@@ -869,11 +869,9 @@ export const useProfileStore = defineStore("profile", () => {
         touch();
     }
 
-    /** Drop selected keys that no longer exist after an undo or redo. */
+    /** Drop selected keys that are no longer valid board positions after an undo or redo. */
     function pruneSelection(): void {
-        const kept = selectedKeys.value.filter(
-            (key) => currentPage.value.buttons[key] !== undefined,
-        );
+        const kept = selectedKeys.value.filter((key) => isValidBoardIndex(key));
         if (kept.length !== selectedKeys.value.length) {
             selectedKeys.value = kept;
         }
@@ -1116,8 +1114,10 @@ export const useProfileStore = defineStore("profile", () => {
             useAppStore().pushToast("error", result.error);
             return;
         }
-        await refreshProfiles();
-        useAppStore().pushToast("success", `Default profile set to "${name}"`);
+        const refreshed = await refreshProfiles();
+        if (refreshed) {
+            useAppStore().pushToast("success", `Default profile set to "${name}"`);
+        }
     }
 
     /** Import a profile directory picked in the main process. */
@@ -1132,13 +1132,15 @@ export const useProfileStore = defineStore("profile", () => {
         }
         const imported = result.data.name;
         const hadDefault = profiles.value.some((item) => item.isDefault);
-        await refreshProfiles();
+        let refreshed = await refreshProfiles();
         if (!hadDefault) {
             await storageClient.setDefaultProfile(imported);
-            await refreshProfiles();
+            refreshed = (await refreshProfiles()) && refreshed;
         }
         await selectProfile(imported);
-        useAppStore().pushToast("success", `Imported profile "${imported}"`);
+        if (refreshed) {
+            useAppStore().pushToast("success", `Imported profile "${imported}"`);
+        }
     }
 
     /** Export a profile directory via the main-process save dialog. */

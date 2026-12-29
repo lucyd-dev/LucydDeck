@@ -107,7 +107,7 @@ describe("settingsStore theme and accent", () => {
         expect(mocks.set).toHaveBeenCalledWith({ theme: "dark" });
     });
 
-    it("restores the previous theme when saving the preference fails", async () => {
+    it("restores the previous accent when saving the preference fails", async () => {
         const store = useSettingsStore();
         await store.init();
         expect(root.dataset.theme).toBe("dark");

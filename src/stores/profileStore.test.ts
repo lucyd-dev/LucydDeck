@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
     createProfile: vi.fn(),
     renameProfile: vi.fn(),
     setDefaultProfile: vi.fn(),
+    importProfile: vi.fn(),
 }));
 
 vi.mock("@/ipc/client", () => ({ storageClient: mocks }));
@@ -59,6 +60,7 @@ describe("profileStore autosave and history", () => {
         mocks.createProfile.mockReset().mockResolvedValue({ ok: true, data: { name: "new" } });
         mocks.renameProfile.mockReset().mockResolvedValue({ ok: true, data: { name: "renamed" } });
         mocks.setDefaultProfile.mockReset().mockResolvedValue({ ok: true, data: undefined });
+        mocks.importProfile.mockReset().mockResolvedValue({ ok: true, data: null });
     });
 
     afterEach(() => {
@@ -893,7 +895,7 @@ describe("profileStore autosave and history", () => {
         expect(store.currentPage.buttons["1"]?.label).toBe("Target");
     });
 
-    it("reports a partial duplicate and prunes the selection after undo", () => {
+    it("reports a partial duplicate and keeps valid selected keys after undo", () => {
         const store = setupStore();
         const buttons: PageConfig["buttons"] = {};
         for (let index = 0; index < 13; index++) {
@@ -916,7 +918,15 @@ describe("profileStore autosave and history", () => {
         store.undo();
         expect(store.currentPage.buttons["13"]).toBeUndefined();
         expect(store.currentPage.buttons["14"]).toBeUndefined();
-        expect(store.selectedKeys).toEqual([]);
+        expect(store.selectedKeys).toEqual(["13", "14"]);
+    });
+
+    it("removes only invalid key positions from the selection after undo", () => {
+        const store = setupStore();
+        store.setLabel("Changed");
+        store.selectedKeys = ["0", "99"];
+        store.undo();
+        expect(store.selectedKeys).toEqual(["0"]);
     });
 
     it("keeps the loaded board when a later profile refresh fails", async () => {
@@ -1014,5 +1024,30 @@ describe("profileStore autosave and history", () => {
         expect(store.currentPageId).toBe("0");
         expect(store.currentPage.buttons["0"]?.label).toBe("In memory");
         expect(store.saveState).toBe("blocked");
+    });
+
+    it("suppresses success toasts for default and import when the refresh fails", async () => {
+        const store = setupStore();
+        store.profiles = [{ name: "main", isDefault: true }];
+        mocks.setDefaultProfile.mockResolvedValue({ ok: true, data: undefined });
+        mocks.listProfiles.mockResolvedValueOnce({ ok: false, error: "list down" });
+        await store.setDefaultProfile("main");
+        expect(useAppStore().toasts).not.toContainEqual(
+            expect.objectContaining({ level: "success" }),
+        );
+        expect(useAppStore().toasts).toContainEqual(
+            expect.objectContaining({ level: "error", message: "list down" }),
+        );
+
+        useAppStore().toasts.splice(0);
+        mocks.importProfile.mockResolvedValue({ ok: true, data: { name: "Imported" } });
+        mocks.listProfiles.mockResolvedValueOnce({ ok: false, error: "still down" });
+        await store.importProfile();
+        expect(useAppStore().toasts).not.toContainEqual(
+            expect.objectContaining({ level: "success" }),
+        );
+        expect(useAppStore().toasts).toContainEqual(
+            expect.objectContaining({ level: "error", message: "still down" }),
+        );
     });
 });

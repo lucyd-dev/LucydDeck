@@ -36,7 +36,26 @@ async function load(): Promise<void> {
     dataUrl.value = await icons.ensurePreview(props.name);
 }
 
+function releaseDragState(): void {
+    document.body.classList.remove("icon-drag-active");
+}
+
+function onDragStart(event: DragEvent): void {
+    if (event.dataTransfer === null) {
+        return;
+    }
+    event.dataTransfer.effectAllowed = "copy";
+    event.dataTransfer.setData(ICON_DRAG_TYPE, props.name);
+    event.dataTransfer.setData("text/plain", props.name);
+    document.body.classList.add("icon-drag-active");
+}
+
+function onDragEnd(): void {
+    releaseDragState();
+}
+
 onMounted(() => {
+    window.addEventListener("dragend", releaseDragState);
     if (dataUrl.value !== null) {
         return;
     }
@@ -53,18 +72,11 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+    window.removeEventListener("dragend", releaseDragState);
+    releaseDragState();
     observer?.disconnect();
     observer = null;
 });
-
-function onDragStart(event: DragEvent): void {
-    if (event.dataTransfer === null) {
-        return;
-    }
-    event.dataTransfer.effectAllowed = "copy";
-    event.dataTransfer.setData(ICON_DRAG_TYPE, props.name);
-    event.dataTransfer.setData("text/plain", props.name);
-}
 </script>
 
 <template>
@@ -77,6 +89,7 @@ function onDragStart(event: DragEvent): void {
             :aria-pressed="props.selected"
             @click="emit('select', props.name)"
             @dragstart="onDragStart"
+            @dragend="onDragEnd"
             @contextmenu.prevent="canRemove && emit('remove', props.name)"
         >
             <img v-if="dataUrl" class="icon-tile__image" :src="dataUrl" :alt="props.name" />

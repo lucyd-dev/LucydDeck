@@ -18,11 +18,6 @@ export const TOP_LEVEL_VIEWS: readonly TopLevelView[] = [
     { name: "settings", label: "Settings", to: "/settings" },
 ];
 
-/** True when the route's view name matches one top-level destination. */
-export function isViewActive(routeName: unknown, viewName: ViewName): boolean {
-    return routeName === viewName;
-}
-
 /** Read a section id from an untrusted query value, falling back when invalid. */
 export function parseSection(value: unknown, allowed: readonly string[], fallback: string): string {
     const text = Array.isArray(value) ? value[0] : value;

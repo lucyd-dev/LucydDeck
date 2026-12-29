@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { sectionTarget } from "./navigation";
-import { TOP_LEVEL_VIEWS, isViewActive, parseSection } from "./navigation";
+import { TOP_LEVEL_VIEWS, parseSection } from "./navigation";
 
 describe("top-level navigation", () => {
     it("names every view and keeps a direct route for it", () => {
@@ -10,12 +10,6 @@ describe("top-level navigation", () => {
             { name: "device", label: "Device", to: "/device" },
             { name: "settings", label: "Settings", to: "/settings" },
         ]);
-    });
-
-    it("marks exactly the matching view active", () => {
-        expect(isViewActive("deck", "deck")).toBe(true);
-        expect(isViewActive("device", "deck")).toBe(false);
-        expect(isViewActive(undefined, "settings")).toBe(false);
     });
 });
 
