@@ -221,4 +221,56 @@ describe("pluginStore", () => {
         expect(store.lastError).toBe("list failed");
         expect(mocks.pushToast).not.toHaveBeenCalled();
     });
+
+    it("keeps a failed refresh error visible after an otherwise successful action", async () => {
+        vi.mocked(pluginsClient.setConfig).mockResolvedValue({
+            ok: true,
+            data: { handle: "hello", fields: [], values: {} },
+        });
+        const store = usePluginStore();
+        await store.init();
+        mocks.pushToast.mockClear();
+
+        vi.mocked(pluginsClient.list).mockResolvedValueOnce({
+            ok: false,
+            error: "list failed after save",
+        });
+        const saved = await store.setConfig("hello", {});
+        expect(saved).not.toBeNull();
+        expect(store.lastError).toBe("list failed after save");
+        expect(mocks.pushToast).not.toHaveBeenCalledWith(
+            "success",
+            expect.stringContaining("Saved config"),
+        );
+    });
+
+    it("keeps loading until parallel refreshes finish and lets the latest win", async () => {
+        let finishFirst: (value: { ok: true; data: PluginMeta[] }) => void = () => {};
+        let finishSecond: (value: { ok: true; data: PluginMeta[] }) => void = () => {};
+        vi.mocked(pluginsClient.list)
+            .mockReturnValueOnce(
+                new Promise((resolve) => {
+                    finishFirst = resolve;
+                }),
+            )
+            .mockReturnValueOnce(
+                new Promise((resolve) => {
+                    finishSecond = resolve;
+                }),
+            );
+        const store = usePluginStore();
+        const first = store.refresh();
+        const second = store.refresh();
+        expect(store.loading).toBe(true);
+
+        finishSecond({ ok: true, data: [meta({ name: "Second" })] });
+        await second;
+        expect(store.loading).toBe(true);
+        expect(store.plugins[0]?.name).toBe("Second");
+
+        finishFirst({ ok: true, data: [meta({ name: "First" })] });
+        await first;
+        expect(store.loading).toBe(false);
+        expect(store.plugins[0]?.name).toBe("Second");
+    });
 });

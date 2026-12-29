@@ -96,7 +96,7 @@ function submit(): void {
     <Dialog :title="`Configure ${title}`" size="md" @close="emit('close')">
         <form class="plugin-config" @submit.prevent="submit">
             <p v-if="snapshot.fields.length === 0" class="plugin-config__empty">
-                This plugin has no settings.
+                This plugin has no configuration.
             </p>
             <template v-for="field in snapshot.fields" :key="field.key">
                 <div v-if="field.kind === 'boolean'" class="plugin-config__boolean">

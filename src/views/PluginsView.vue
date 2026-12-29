@@ -412,7 +412,7 @@ function closeInspect(): void {
                     <AlertTriangle :size="14" />
                     <span>
                         Version {{ inspectResult.installedVersion ?? "unknown" }} is already
-                        installed. Replacing keeps its settings and whether it is enabled.
+                        installed. Replacing keeps its configuration and whether it is enabled.
                     </span>
                 </p>
 
@@ -496,7 +496,7 @@ function closeInspect(): void {
             @close="closeRemove"
         >
             <p class="remove-message">
-                This plugin and its settings will be removed. This cannot be undone.
+                This plugin and its configuration will be removed. This cannot be undone.
             </p>
             <ul v-if="removeNotes.length > 0" class="remove-notes">
                 <li v-for="note in removeNotes" :key="note">{{ note }}</li>
