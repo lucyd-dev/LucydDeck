@@ -1,10 +1,10 @@
 // ---------------------------------------------------------------------------
-// Delta-sync contracts shared by the main-process `SyncService` and the
+// Delta-sync contracts shared by the main-process planner and executor and the
 // renderer. Pure types + helpers (no node/electron imports).
 //
-// `DiffPlan` is the reconciler output: local profile/page/icon files compared
-// against `CMD_GET_PROFILES_LIST` / `CMD_GET_IMAGES_LIST` by CRC-32. A plan
-// carries both directions: files to upload and device files to remove.
+// `DiffPlan` is the pure planner's output: the library snapshot compared
+// against the normalized deck inventory by CRC-32. A plan carries both
+// directions: files to upload and device files to remove.
 // ---------------------------------------------------------------------------
 
 export interface SyncPageRef {

@@ -1,16 +1,33 @@
-import log from "electron-log/main";
-import { isEntityName, sanitizeEntityName } from "@shared/names";
-import type { LibraryScan } from "@shared/deckSnapshot";
-import type { DeckInventory } from "@shared/inventory";
-import { type DiffPlan, type ProfileRename, emptyDiffPlan } from "@shared/sync";
-import type { Crc32 } from "@shared/types";
-import { SyncError, SyncErrorCodes } from "./SyncError";
+import { isEntityName } from "./names";
+import type { LibraryScan } from "./deckSnapshot";
+import type { DeckInventory } from "./inventory";
+import { type DiffPlan, type ProfileRename, emptyDiffPlan } from "./sync";
+import type { Crc32 } from "./types";
+export const SyncPlanErrorCodes = {
+    InvalidPage: "SYNC_INVALID_PAGE",
+} as const;
 
-export { SyncError, SyncErrorCodes } from "./SyncError";
+/** A pure planning failure: the library cannot be turned into a safe plan. */
+export class SyncPlanError extends Error {
+    readonly code: string;
 
-export interface PlanSyncOptions {
-    /** Profile the user wants active after sync. */
+    constructor(message: string, code: string) {
+        super(message);
+        this.name = "SyncPlanError";
+        this.code = code;
+    }
+}
+
+export interface SyncPolicy {
+    /** `handle:command` values the enabled plugins register. */
+    pluginCommands: readonly string[];
+    /** Profile the user wants active after sync (optional). */
     activeProfile?: string;
+    /**
+     * Whether device-only removals belong in the plan. Only an explicit sync
+     * plans removals (`"include"`); a future background pass uses `"skip"`.
+     */
+    removals: "include" | "skip";
 }
 
 /** One local profile as the planner sees it: canonical page CRCs. */
@@ -114,9 +131,9 @@ function scanToLocalProfiles(scan: LibraryScan): LocalProfileScan[] {
         const pages = new Map<string, Crc32>();
         for (const page of profile.pages) {
             if (page.hash === undefined) {
-                throw new SyncError(
+                throw new SyncPlanError(
                     `Page ${profile.name}/${page.id}.json could not be read`,
-                    SyncErrorCodes.InvalidPage,
+                    SyncPlanErrorCodes.InvalidPage,
                 );
             }
             pages.set(page.id, page.hash);
@@ -142,11 +159,10 @@ function deviceToScans(device: DeckInventory): DeviceProfileScan[] {
 export function planSync(
     scan: LibraryScan,
     deviceInventory: DeckInventory,
-    pluginCommands: readonly string[],
-    options: PlanSyncOptions = {},
+    policy: SyncPolicy,
 ): DiffPlan {
     if (scan.pageErrors.length > 0) {
-        throw new SyncError(scan.pageErrors[0].message, SyncErrorCodes.InvalidPage);
+        throw new SyncPlanError(scan.pageErrors[0].message, SyncPlanErrorCodes.InvalidPage);
     }
 
     const local: LocalScan = {
@@ -157,7 +173,7 @@ export function planSync(
     const device = deviceToScans(deviceInventory);
 
     const plan = emptyDiffPlan();
-    const enabledPluginCommands = new Set(pluginCommands);
+    const enabledPluginCommands = new Set(policy.pluginCommands);
     for (const command of local.pluginCommands) {
         if (!enabledPluginCommands.has(command)) {
             plan.missingPluginCommands.push(command);
@@ -171,10 +187,8 @@ export function planSync(
     const rename = assessment.rename;
     if (rename !== null) {
         plan.profileRenames.push(rename);
-        log.info(`[sync] profile rename detected: "${rename.from}" -> "${rename.to}"`);
     } else if (assessment.fallbackReason !== null) {
         plan.profileRenameFallback = assessment.fallbackReason;
-        log.warn(`[sync] ${assessment.fallbackReason}`);
     }
 
     for (const profile of local.profiles) {
@@ -196,9 +210,11 @@ export function planSync(
                 plan.pagesToUpload.push({ profile: profile.name, id });
             }
         }
-        for (const id of devicePages.keys()) {
-            if (!profile.pages.has(id)) {
-                plan.pagesToDelete.push({ profile: profile.name, id });
+        if (policy.removals === "include") {
+            for (const id of devicePages.keys()) {
+                if (!profile.pages.has(id)) {
+                    plan.pagesToDelete.push({ profile: profile.name, id });
+                }
             }
         }
     }
@@ -219,14 +235,6 @@ export function planSync(
             // A legacy name is only writable when the deck already has that
             // file (the firmware's overwrite exception). A new one would be
             // rejected, so leave it out instead of aborting the whole sync.
-            const sanitized = sanitizeEntityName(icon.name);
-            log.warn(
-                `[sync] icon "${icon.name}" cannot be created on the deck: not an entity name` +
-                    (sanitized === ""
-                        ? ""
-                        : ` (would sanitize to "${sanitized}"); rename the file to send it`) +
-                    "; skipping",
-            );
             continue;
         }
         const deviceHash = deviceIcons.get(icon.name);
@@ -240,9 +248,11 @@ export function planSync(
         }
     }
 
-    for (const name of deviceIcons.keys()) {
-        if (!localIconNames.has(name)) {
-            plan.iconsToDelete.push({ name });
+    if (policy.removals === "include") {
+        for (const name of deviceIcons.keys()) {
+            if (!localIconNames.has(name)) {
+                plan.iconsToDelete.push({ name });
+            }
         }
     }
 
@@ -259,20 +269,13 @@ export function planSync(
         (profile) =>
             !localNames.has(profile.name) && (rename === null || rename.from !== profile.name),
     );
-    if (local.profiles.length === 0) {
-        if (profilesToPrune.length > 0) {
-            log.info(
-                `[sync] the library has no profiles; leaving ${profilesToPrune.length} ` +
-                    "deck profile(s) in place",
-            );
-        }
-    } else {
+    if (policy.removals === "include" && local.profiles.length > 0) {
         for (const profile of profilesToPrune) {
             plan.profilesToDelete.push(profile.name);
         }
     }
 
-    const requested = options.activeProfile;
+    const requested = policy.activeProfile;
     if (
         requested !== undefined &&
         requested !== "" &&

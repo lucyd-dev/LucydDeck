@@ -47,9 +47,12 @@ describe("shared/ipc contract", () => {
 
     it("exposes the icon-preview and sync channels", () => {
         expect(channels.icons.preview).toBe("icons:preview");
-        expect(channels.sync.reconcile).toBe("sync:reconcile");
         expect(channels.sync.execute).toBe("sync:execute");
         expect(channels.deck.snapshot).toBe("deck:snapshot");
+    });
+
+    it("has no separate reconcile channel beside the snapshot plan", () => {
+        expect(listChannels()).not.toContain("sync:reconcile");
     });
 
     it("exposes settings and the device-delete channels", () => {

@@ -635,12 +635,51 @@ describe("StorageService library scan", () => {
         const scan = storage.scanLibrary();
 
         expect(loadArtifact).toHaveBeenCalledTimes(3);
-        expect(iconHash).toHaveBeenCalledTimes(1);
+        expect(iconHash).not.toHaveBeenCalled();
         expect(listPages).not.toHaveBeenCalled();
         expect(scan.pageErrors).toEqual([]);
         expect(scan.iconErrors).toEqual([]);
         expect(scan.referencedIcons).toEqual(["ghost"]);
         expect(scan.pluginCommands).toEqual(["hello:greet"]);
+        function expectedBytes(profile: string, id: string, page: { buttons: Record<string, unknown> }) {
+            const result = createPageArtifact(profile, id, page as never);
+            if (!result.ok) {
+                throw new Error(result.errors.join("; "));
+            }
+            return new TextDecoder().decode(result.artifact.bytes);
+        }
+
+        expect(scan.pageArtifacts).toHaveLength(3);
+        expect(
+            scan.pageArtifacts.map((artifact) => ({
+                identity: artifact.identity.identity,
+                crc32: artifact.crc32,
+                bytes: new TextDecoder().decode(artifact.bytes),
+            })),
+        ).toEqual([
+            {
+                identity: "main/0",
+                crc32: artifactHash("main", "0", mainPage),
+                bytes: expectedBytes("main", "0", mainPage),
+            },
+            {
+                identity: "main/1",
+                crc32: artifactHash("main", "1", { buttons: {} }),
+                bytes: expectedBytes("main", "1", { buttons: {} }),
+            },
+            {
+                identity: "work/0",
+                crc32: artifactHash("work", "0", { buttons: {} }),
+                bytes: expectedBytes("work", "0", { buttons: {} }),
+            },
+        ]);
+        expect(scan.iconFiles).toEqual([
+            {
+                name: "github",
+                bytes: new Uint8Array(png),
+                hash: crc32Upload(new Uint8Array(png)),
+            },
+        ]);
         expect(scan.inventory).toEqual({
             profiles: [
                 {

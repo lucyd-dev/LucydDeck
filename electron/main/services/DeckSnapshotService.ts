@@ -6,11 +6,12 @@ import type { DeckSnapshot } from "@shared/deckSnapshot";
 import { buildInventory } from "@shared/inventory";
 import type { DeckInventory } from "@shared/inventory";
 import type { DiffPlan } from "@shared/sync";
+import { SyncPlanError, planSync } from "@shared/syncPlan";
 import { DeviceLockError } from "./DeviceLock";
 import type { DeviceLock } from "./DeviceLock";
-import { SyncError } from "./SyncError";
-import { planSync } from "./SyncPlanner";
 import type { StorageService } from "./StorageService";
+import { uploadsForLibrarySnapshot } from "./LibrarySnapshot";
+import type { SyncUploads } from "./LibrarySnapshot";
 
 /** Minimal deck surface `DeckSnapshotService` reads. */
 export interface SnapshotDeviceClient {
@@ -33,16 +34,45 @@ interface LastDeckRead {
     inventory: DeckInventory;
 }
 
+/** One plan from a snapshot together with the upload payloads that built it. */
+export interface DeckPlanBundle {
+    planId: string;
+    plan: DiffPlan;
+    uploads: SyncUploads;
+}
+
+export const SyncPlanStaleErrorCodes = {
+    Stale: "SYNC_PLAN_STALE",
+} as const;
+
+export const SYNC_PLAN_STALE_MESSAGE =
+    "This sync plan is out of date. Refresh the deck and review it again.";
+
+/** Refused because a newer snapshot replaced the plan the renderer showed. */
+export class SyncPlanStaleError extends Error {
+    readonly code = SyncPlanStaleErrorCodes.Stale;
+
+    constructor(message: string = SYNC_PLAN_STALE_MESSAGE) {
+        super(message);
+        this.name = "SyncPlanStaleError";
+    }
+}
+
+/** Keep the current and immediately previous connected plans for refresh races. */
+const MAX_RETAINED_PLANS = 2;
+
 /**
  * Owns what the app knows about the deck. A connected request reads device
- * info and both lists exactly once plus one library scan; the plan is built
- * from those same results. The last successful deck read stays in process
- * memory so an offline refresh can rebuild rows against the fresh library
- * without making the snapshot syncable. No persistent cache.
+ * info and both lists exactly once plus one library scan; the plan and its
+ * upload payloads are built from those same results. The last successful deck
+ * read stays in process memory so an offline refresh can rebuild rows against
+ * the fresh library without making the snapshot syncable. No persistent cache.
  */
 export class DeckSnapshotService {
     private readonly options: DeckSnapshotServiceOptions;
     private lastDeckRead: LastDeckRead | null = null;
+    private readonly plans = new Map<string, DeckPlanBundle>();
+    private planSequence = 0;
 
     constructor(options: DeckSnapshotServiceOptions) {
         this.options = options;
@@ -54,6 +84,27 @@ export class DeckSnapshotService {
         if (lock !== undefined && lock.busy) {
             throw new DeviceLockError(lock.current() ?? "write");
         }
+    }
+
+    /**
+     * Resolve the execution bundle for a plan the renderer reviewed. A missing
+     * or expired id means the library/deck moved on, so the plan must not run.
+     */
+    planFor(planId: string): DeckPlanBundle | null {
+        return this.plans.get(planId) ?? null;
+    }
+
+    private retainPlan(plan: DiffPlan, uploads: SyncUploads): string {
+        const planId = `plan-${++this.planSequence}`;
+        this.plans.set(planId, { planId, plan, uploads });
+        while (this.plans.size > MAX_RETAINED_PLANS) {
+            const oldest = this.plans.keys().next().value;
+            if (oldest === undefined) {
+                break;
+            }
+            this.plans.delete(oldest);
+        }
+        return planId;
     }
 
     async snapshot(): Promise<DeckSnapshot> {
@@ -78,15 +129,38 @@ export class DeckSnapshotService {
         }
         const inventory = buildInventory(scan.inventory, normalized.inventory);
 
-        let plan: DiffPlan | null = null;
+        let plan: DiffPlan | null;
         let planError: string | null = null;
+        let planId: string | null = null;
         try {
-            plan = planSync(scan, normalized.inventory, this.options.pluginCommands?.() ?? []);
+            plan = planSync(scan, normalized.inventory, {
+                pluginCommands: this.options.pluginCommands?.() ?? [],
+                removals: "include",
+            });
+            for (const rename of plan.profileRenames) {
+                log.info(`[sync] profile rename detected: "${rename.from}" -> "${rename.to}"`);
+            }
+            if (plan.profileRenameFallback !== null) {
+                log.warn(`[sync] ${plan.profileRenameFallback}`);
+            }
+            if (
+                scan.inventory.profiles.length === 0 &&
+                normalized.inventory.profiles.length > 0 &&
+                plan.profilesToDelete.length === 0
+            ) {
+                log.info(
+                    `[sync] the library has no profiles; leaving ${normalized.inventory.profiles.length} ` +
+                        "deck profile(s) in place",
+                );
+            }
+            planId = this.retainPlan(plan, uploadsForLibrarySnapshot(scan));
         } catch (error) {
-            if (!(error instanceof SyncError)) {
+            if (!(error instanceof SyncPlanError)) {
                 throw error;
             }
+            plan = null;
             planError = error.message;
+            this.plans.clear();
             log.warn(`[snapshot] plan unavailable: ${error.message}`);
         }
 
@@ -100,6 +174,7 @@ export class DeckSnapshotService {
             inventory,
             plan,
             planError,
+            planId,
         };
     }
 
@@ -113,6 +188,7 @@ export class DeckSnapshotService {
                 inventory: [],
                 plan: null,
                 planError: "No deck read has succeeded in this session.",
+                planId: null,
             };
         }
         return {
@@ -122,6 +198,7 @@ export class DeckSnapshotService {
             inventory: buildInventory(scan.inventory, this.lastDeckRead.inventory),
             plan: null,
             planError: "The deck is disconnected; reconnect and refresh before syncing.",
+            planId: null,
         };
     }
 }

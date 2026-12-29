@@ -91,7 +91,7 @@ export const PAGE_FILENAME_PATTERN = /^(\d+)\.json$/;
 /**
  * Parse a page filename to its canonical id, or `null` when it is not a
  * `^[0-9]+\.json$` file or the id is outside 0..255. Single source of truth for
- * `StorageService.listPages` and `SyncService`.
+ * `StorageService` listings and library scans.
  */
 export function pageIdFromFilename(filename: string): string | null {
     const match = PAGE_FILENAME_PATTERN.exec(filename);

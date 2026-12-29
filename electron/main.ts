@@ -14,7 +14,7 @@ import { DeviceLock } from "./main/services/DeviceLock";
 import { DeviceService } from "./main/services/DeviceService";
 import { ImagePipelineService } from "./main/services/ImagePipelineService";
 import { DeckSnapshotService } from "./main/services/DeckSnapshotService";
-import { SyncService } from "./main/services/SyncService";
+import { SyncExecutor } from "./main/services/SyncExecutor";
 import { FirmwareService } from "./main/services/FirmwareService";
 import { DeleteService } from "./main/services/DeleteService";
 import { EsptoolFlasher } from "./main/services/flash/EsptoolFlasher";
@@ -313,8 +313,7 @@ app.whenReady().then(async () => {
         target: host,
         notify: (level, message) => broadcastEvent(eventChannels.toast, { level, message }),
     });
-    const sync = new SyncService(storage, device, fileTransfer, {
-        pluginCommands: () => plugins.registeredCommands(),
+    const sync = new SyncExecutor(device, fileTransfer, {
         lock: deviceLock,
     });
     const snapshot = new DeckSnapshotService({

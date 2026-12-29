@@ -5,13 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { channels } from "@shared/ipc";
 import { crc32Upload } from "@shared/crc32";
 import type { PageArtifact } from "@shared/artifact";
-import { emptyDiffPlan } from "@shared/sync";
 import { DeckSnapshotService } from "../services/DeckSnapshotService";
 import { DeleteService } from "../services/DeleteService";
 import { DeviceLock, deviceBusyMessage } from "../services/DeviceLock";
 import { FirmwareService } from "../services/FirmwareService";
 import { StorageService } from "../services/StorageService";
-import { SyncService } from "../services/SyncService";
+import { SyncExecutor } from "../services/SyncExecutor";
 import { registerIpcHandlers } from "./register";
 
 const mocks = vi.hoisted(() => ({
@@ -109,12 +108,7 @@ describe("IPC deck ownership guards", () => {
             disconnect: vi.fn(async () => undefined),
         };
 
-        const sync = new SyncService(
-            storage,
-            device as never,
-            { onEvent: () => () => undefined },
-            { lock },
-        );
+        const sync = new SyncExecutor(device as never, { onEvent: () => () => undefined }, { lock });
         const snapshot = new DeckSnapshotService({
             storage,
             device: device as never,
@@ -158,13 +152,15 @@ describe("IPC deck ownership guards", () => {
     });
 
     it("refuses deck writes and a sync while an update owns the deck", async () => {
+        const snapshot = await invoke(channels.deck.snapshot, undefined);
+        const planId = (snapshot as { ok: true; data: { planId: string } }).data.planId;
         lock.beginUpdate();
 
         const write = await invoke(channels.usb.setActiveProfile, { name: "main" });
         expect(write).toMatchObject({ ok: false, code: "DEVICE_BUSY" });
         expect(device.setActiveProfile).not.toHaveBeenCalled();
 
-        const sync = await invoke(channels.sync.execute, { plan: emptyDiffPlan() });
+        const sync = await invoke(channels.sync.execute, { planId });
         expect(sync).toMatchObject({ ok: false, code: "DEVICE_BUSY" });
 
         lock.endUpdate();
@@ -303,20 +299,9 @@ describe("IPC deck ownership guards", () => {
         },
     );
 
-    /** The reads and connection changes that do not take the write lock. */
-    it.each(holders)(
-        "allows sync:reconcile while $name owns the deck",
-        async ({ hold, release }) => {
-            expect(hold(lock)).toBe(true);
-
-            const allowed = await invoke(channels.sync.reconcile, { activeProfile: "main" });
-
-            expect(allowed).toMatchObject({ ok: true });
-            expect(lock.busy).toBe(true);
-
-            release(lock);
-        },
-    );
+    it("does not register a separate sync:reconcile channel", () => {
+        expect(mocks.handlers.has("sync:reconcile")).toBe(false);
+    });
 
     it("returns one deck snapshot", async () => {
         const result = await invoke(channels.deck.snapshot, undefined);
@@ -333,6 +318,7 @@ describe("IPC deck ownership guards", () => {
                 inventory: expect.any(Array),
                 plan: expect.any(Object),
                 planError: null,
+                planId: expect.any(String),
             },
         });
         expect(device.getDeviceInfo).toHaveBeenCalledTimes(1);
@@ -458,17 +444,49 @@ describe("IPC deck ownership guards", () => {
     });
 
     it("refuses a sync while a direct write owns the deck", async () => {
+        const snapshot = await invoke(channels.deck.snapshot, undefined);
+        const planId = (snapshot as { ok: true; data: { planId: string } }).data.planId;
         expect(lock.beginWrite()).toBe(true);
 
-        const refused = await invoke(channels.sync.execute, { plan: emptyDiffPlan() });
+        const refused = await invoke(channels.sync.execute, { planId });
 
         expect(refused).toMatchObject({ ok: false, code: "DEVICE_BUSY" });
         expect((refused as { error: string }).error).toBe(deviceBusyMessage("write"));
 
         lock.endWrite();
-        const allowed = await invoke(channels.sync.execute, { plan: emptyDiffPlan() });
+        const allowed = await invoke(channels.sync.execute, { planId });
         expect(allowed).toMatchObject({ ok: true });
         expect(lock.busy).toBe(false);
+    });
+
+    it("executes the exact snapshot plan and keeps its upload payloads in main", async () => {
+        storage.savePage("main", "0", { buttons: { "0": { label: "Hi", click: [] } } });
+        const snapshot = await invoke(channels.deck.snapshot, undefined);
+        const data = (snapshot as { ok: true; data: { planId: string; plan: { pagesToUpload: unknown[] } } }).data;
+        expect(data.plan.pagesToUpload).toEqual([{ profile: "main", id: "0" }]);
+
+        const executed = await invoke(channels.sync.execute, { planId: data.planId });
+
+        expect(executed).toMatchObject({
+            ok: true,
+            data: { uploadedPages: [{ profile: "main", id: "0" }] },
+        });
+        expect(device.uploadPage).toHaveBeenCalledTimes(1);
+        expect(device.uploadPage.mock.calls[0][0]).toMatchObject({
+            identity: { profile: "main", pageId: "0" },
+        });
+    });
+
+    it("refuses a stale plan id without touching the deck", async () => {
+        const result = await invoke(channels.sync.execute, { planId: "plan-old" });
+
+        expect(result).toMatchObject({
+            ok: false,
+            code: "SYNC_PLAN_STALE",
+            error: "This sync plan is out of date. Refresh the deck and review it again.",
+        });
+        expect(device.uploadPage).not.toHaveBeenCalled();
+        expect(device.createProfile).not.toHaveBeenCalled();
     });
 
     it("reports a missing Device → Files file as an error and releases the lock", async () => {

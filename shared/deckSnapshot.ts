@@ -70,6 +70,11 @@ export interface DeckSnapshot {
     plan: DiffPlan | null;
     /** Why the plan is `null`; `null` when the plan was built. */
     planError: string | null;
+    /**
+     * Opaque handle to the main-side execution bundle built with this plan.
+     * `null` when there is no plan to execute.
+     */
+    planId: string | null;
 }
 
 export interface DeckNormalizationWarning {

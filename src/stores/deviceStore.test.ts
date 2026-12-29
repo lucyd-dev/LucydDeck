@@ -79,6 +79,7 @@ function makeSnapshot(overrides: Partial<DeckSnapshot> = {}): DeckSnapshot {
         inventory: [],
         plan: emptyDiffPlan(),
         planError: null,
+        planId: "plan-1",
         ...overrides,
     };
 }
@@ -665,7 +666,7 @@ describe("deviceStore sync reading", () => {
             ...emptyDiffPlan(),
             pagesToUpload: [{ profile: "main", id: "0" }],
         };
-        store.snapshot = makeSnapshot({ plan });
+        store.snapshot = makeSnapshot({ plan, planId: "plan-7" });
 
         const order: string[] = [];
         execute.mockImplementation(async () => {
@@ -679,7 +680,7 @@ describe("deviceStore sync reading", () => {
 
         await expect(store.syncNow()).resolves.toBe(true);
 
-        expect(execute).toHaveBeenCalledWith(plan, { allowRemovals: true });
+        expect(execute).toHaveBeenCalledWith("plan-7");
         expect(mocks.snapshot).toHaveBeenCalledTimes(1);
         expect(order).toEqual(["execute", "snapshot"]);
     });
@@ -727,7 +728,7 @@ describe("deviceStore sync reading", () => {
             pagesToDelete: [{ profile: "main", id: "9" }],
             profilesToDelete: ["stale"],
         };
-        store.snapshot = makeSnapshot({ plan });
+        store.snapshot = makeSnapshot({ plan, planId: "plan-9" });
 
         await expect(store.syncNow()).resolves.toBe(true);
 
@@ -737,7 +738,20 @@ describe("deviceStore sync reading", () => {
             danger: true,
         });
         expect(ask.mock.calls[0]?.[0].message).toContain("“stale”");
-        expect(execute).toHaveBeenCalledWith(plan, { allowRemovals: true });
+        expect(execute).toHaveBeenCalledWith("plan-9");
+    });
+
+    it("refuses a plan when the snapshot has no plan id", async () => {
+        const { store } = setup();
+        const usb = useUsbStore();
+        const execute = vi.spyOn(usb, "executePlan");
+        store.snapshot = makeSnapshot({
+            plan: { ...emptyDiffPlan(), pagesToUpload: [{ profile: "main", id: "0" }] },
+            planId: null,
+        });
+
+        await expect(store.syncNow()).resolves.toBe(false);
+        expect(execute).not.toHaveBeenCalled();
     });
 
     it("runs nothing when the profile removal is declined", async () => {

@@ -2,7 +2,7 @@ import { computed, ref } from "vue";
 import { defineStore } from "pinia";
 import { DeviceState } from "@shared/ipc";
 import type { DeviceStatus, SyncProgressPayload } from "@shared/ipc";
-import type { DiffPlan, SyncResult } from "@shared/sync";
+import type { SyncResult } from "@shared/sync";
 import { usbClient, syncClient } from "@/ipc/client";
 import { on } from "@/ipc/events";
 import { eventChannels } from "@/ipc/events";
@@ -69,11 +69,8 @@ export const useUsbStore = defineStore("usb", () => {
         }
     }
 
-    /** Execute a plan, streaming `sync:progress` into `syncProgress`. */
-    async function executePlan(
-        plan: DiffPlan,
-        options: { allowRemovals?: boolean } = {},
-    ): Promise<SyncResult | null> {
+    /** Execute the snapshot's plan bundle, streaming `sync:progress` into `syncProgress`. */
+    async function executePlan(planId: string): Promise<SyncResult | null> {
         if (!connected.value) {
             useAppStore().pushToast("warning", "Device disconnected; sync aborted");
             return null;
@@ -81,7 +78,7 @@ export const useUsbStore = defineStore("usb", () => {
         syncing.value = true;
         syncProgress.value = { phase: "prepare", percent: 0 };
         try {
-            const result = await syncClient.execute(plan, options);
+            const result = await syncClient.execute(planId);
             if (!result.ok) {
                 useAppStore().pushToast("error", result.error);
                 return null;

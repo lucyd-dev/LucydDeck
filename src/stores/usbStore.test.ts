@@ -7,11 +7,12 @@ const mocks = vi.hoisted(() => ({
     listeners: new Map<string, (payload: unknown) => void>(),
     pushToast: vi.fn(),
     setDeviceStatus: vi.fn(),
+    syncExecute: vi.fn(),
 }));
 
 vi.mock("@/ipc/client", () => ({
     usbClient: {},
-    syncClient: {},
+    syncClient: { execute: mocks.syncExecute },
 }));
 
 vi.mock("@/ipc/events", () => ({
@@ -99,4 +100,28 @@ describe("usbStore transfer state", () => {
         expect(usb.status).toEqual(status);
         expect(mocks.setDeviceStatus).toHaveBeenCalledWith(status);
     });
+    it("executes the snapshot plan by id without sending a plan", async () => {
+        mocks.syncExecute.mockResolvedValue({
+            ok: true,
+            data: {
+                createdProfiles: [],
+                renamedProfiles: [],
+                uploadedPages: [],
+                uploadedIcons: [],
+                removedPages: [],
+                removedIcons: [],
+                removedProfiles: [],
+                activeProfile: null,
+            },
+        });
+        const usb = useUsbStore();
+        usb.setStatus({ state: DeviceState.Connected, label: "Connected" });
+
+        const result = await usb.executePlan("plan-42");
+
+        expect(mocks.syncExecute).toHaveBeenCalledWith("plan-42");
+        expect(result).not.toBeNull();
+        expect(usb.syncing).toBe(false);
+    });
+
 });
