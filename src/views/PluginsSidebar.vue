@@ -14,7 +14,7 @@ const count = computed(() => plugins.plugins.length);
                 class="sidebar__nav-item sidebar__nav-item--active"
                 :to="{ name: 'plugins' }"
             >
-                <span>Installed</span>
+                <span>Installed plugins</span>
                 <span class="sidebar__nav-count">{{ count }}</span>
             </RouterLink>
         </nav>

@@ -411,45 +411,6 @@ onMounted(() => {
                     </div>
                 </div>
             </div>
-
-            <div class="card">
-                <div class="card__header">
-                    <h2 class="card__title">Advanced</h2>
-                </div>
-                <p class="settings-section__intro">
-                    Flash a local firmware image built for this deck. It writes only the firmware,
-                    so your profiles, pages, icons and active page stay on the deck.
-                </p>
-
-                <div class="settings-row">
-                    <div>
-                        <p class="settings-row__label">Local image</p>
-                        <p class="settings-row__value">
-                            {{
-                                firmware.state.image === null
-                                    ? "No image selected"
-                                    : `${firmware.state.image.name} (${fileSize(firmware.state.image.size)})`
-                            }}
-                        </p>
-                    </div>
-                    <div class="settings-row__actions">
-                        <Button
-                            size="sm"
-                            :loading="firmware.picking || firmware.starting"
-                            :disabled="
-                                !usb.connected ||
-                                usb.syncing ||
-                                usb.transferring ||
-                                firmware.isActive
-                            "
-                            @click="chooseImage()"
-                        >
-                            <Upload :size="14" />
-                            <span>Flash local image…</span>
-                        </Button>
-                    </div>
-                </div>
-            </div>
         </template>
 
         <template v-else-if="active === 'data'">
@@ -492,7 +453,7 @@ onMounted(() => {
             </div>
         </template>
 
-        <template v-else>
+        <template v-else-if="active === 'about'">
             <div class="card">
                 <div class="card__header">
                     <h2 class="card__title">About LucydDeck</h2>
@@ -532,6 +493,47 @@ onMounted(() => {
                         {{ item.name }} — {{ item.license }}
                     </li>
                 </ul>
+            </div>
+        </template>
+
+        <template v-else>
+            <div class="card">
+                <div class="card__header">
+                    <h2 class="card__title">Local firmware image</h2>
+                </div>
+                <p class="settings-section__intro">
+                    For testing a firmware image built for this deck. It writes only the firmware,
+                    so your profiles, pages, icons and active page stay on the deck.
+                </p>
+
+                <div class="settings-row">
+                    <div>
+                        <p class="settings-row__label">Local image</p>
+                        <p class="settings-row__value">
+                            {{
+                                firmware.state.image === null
+                                    ? "No image selected"
+                                    : `${firmware.state.image.name} (${fileSize(firmware.state.image.size)})`
+                            }}
+                        </p>
+                    </div>
+                    <div class="settings-row__actions">
+                        <Button
+                            size="sm"
+                            :loading="firmware.picking || firmware.starting"
+                            :disabled="
+                                !usb.connected ||
+                                usb.syncing ||
+                                usb.transferring ||
+                                firmware.isActive
+                            "
+                            @click="chooseImage()"
+                        >
+                            <Upload :size="14" />
+                            <span>Flash local image…</span>
+                        </Button>
+                    </div>
+                </div>
             </div>
         </template>
     </section>

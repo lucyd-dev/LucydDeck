@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useSectionQuery } from "@/composables/useSectionQuery";
+import { sectionTarget } from "@/navigation";
 import {
     DEFAULT_SETTINGS_SECTION,
     SETTINGS_SECTION_IDS,
@@ -18,7 +19,7 @@ const section = useSectionQuery("settings", SETTINGS_SECTION_IDS, DEFAULT_SETTIN
                 :key="item.id"
                 class="sidebar__nav-item"
                 :class="{ 'sidebar__nav-item--active': section === item.id }"
-                :to="{ name: 'settings', query: { section: item.id } }"
+                :to="sectionTarget('settings', item.id)"
             >
                 <span> <component :is="item.icon" :size="14" /> {{ item.label }} </span>
             </RouterLink>
