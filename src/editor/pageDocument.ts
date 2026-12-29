@@ -313,6 +313,7 @@ export class PageDocument {
     private readonly retiredProfiles = new Set<string>();
     private readonly retiredPages = new Set<string>();
     private readonly previews = new Map<string, PageConfig>();
+    private readonly previewVersions = new Map<string, number>();
     private readonly listeners = new Set<(event: PageDocumentEvent) => void>();
 
     private pageProfile = "";
@@ -470,6 +471,7 @@ export class PageDocument {
     clearLibrary(): void {
         this.previewSeq++;
         this.previews.clear();
+        this.previewVersions.clear();
         this.thumbIds = [];
         this.thumbProfile = "";
         this.thumbSignature = "";
@@ -478,9 +480,14 @@ export class PageDocument {
         this.emitChange();
     }
 
+    private storePreview(id: string, page: PageConfig): void {
+        this.previews.set(id, clonePageConfig(page));
+        this.previewVersions.set(id, (this.previewVersions.get(id) ?? 0) + 1);
+    }
+
     private rememberPreview(): void {
         if (this.pageId !== null && this.thumbProfile === this.pageProfile) {
-            this.previews.set(this.pageId, clonePageConfig(this.page));
+            this.storePreview(this.pageId, this.page);
         }
     }
 
@@ -499,7 +506,9 @@ export class PageDocument {
         this.breakCoalescing();
         const seq = ++this.loadSeq;
         const key = pageHistoryKey(profile, id);
-        this.retiredPages.delete(key);
+        if (this.retiredProfiles.has(profile) || this.retiredPages.has(key)) {
+            return { ok: false, error: null };
+        }
 
         if (options.fromDisk === true) {
             this.deferredPages.delete(key);
@@ -607,6 +616,7 @@ export class PageDocument {
         if (this.thumbProfile === profile || this.knownPagesProfile === profile) {
             this.previewSeq++;
             this.previews.clear();
+            this.previewVersions.clear();
             this.thumbIds = [];
             this.thumbProfile = "";
             this.thumbSignature = "";
@@ -648,19 +658,17 @@ export class PageDocument {
             this.knownPagesProfile = newProfile;
         }
         if (this.thumbProfile === oldProfile) {
-            const pages = this.knownPages.map((page) => ({ ...page }));
             this.thumbProfile = newProfile;
-            this.thumbSignature = `${newProfile}|${pages.map((page) => page.id).join(",")}`;
-            this.thumbIds = pages.map((page) => page.id);
-            // Reload the previews under the new profile name, as the sidebar
-            // does when the active profile's name changes.
-            this.loadPreviews(newProfile, pages);
+            this.thumbSignature = `${newProfile}|${this.thumbIds.join(",")}`;
         }
         this.emitChange();
     }
 
     private loadPreviews(profile: string, pages: readonly PageMeta[]): void {
         const seq = ++this.previewSeq;
+        const startVersions = new Map(
+            pages.map((page) => [page.id, this.previewVersions.get(page.id) ?? 0]),
+        );
         const entries = new Map<string, PageConfig>();
         const liveId = this.pageProfile === profile && this.pageId !== null ? this.pageId : null;
         if (liveId !== null) {
@@ -681,8 +689,24 @@ export class PageDocument {
             if (seq !== this.previewSeq) {
                 return;
             }
-            this.previews.clear();
+            const next = new Map<string, PageConfig>();
             for (const [id, page] of entries) {
+                next.set(id, page);
+            }
+            for (const page of pages) {
+                const id = page.id;
+                if ((this.previewVersions.get(id) ?? 0) !== startVersions.get(id)) {
+                    const live =
+                        this.pageId === id && this.pageProfile === profile
+                            ? this.page
+                            : this.previews.get(id);
+                    if (live !== undefined) {
+                        next.set(id, clonePageConfig(live));
+                    }
+                }
+            }
+            this.previews.clear();
+            for (const [id, page] of next) {
                 this.previews.set(id, page);
             }
             this.emitChange();
@@ -691,7 +715,11 @@ export class PageDocument {
 
     async createEmptyPage(profile: string, id: string): Promise<PageDocumentCreateResult> {
         const result = await this.storage.savePage(profile, id, emptyPageConfig());
-        return result.ok ? { ok: true } : { ok: false, error: result.error };
+        if (!result.ok) {
+            return { ok: false, error: result.error };
+        }
+        this.retiredPages.delete(pageHistoryKey(profile, id));
+        return { ok: true };
     }
 
     // -----------------------------------------------------------------------
@@ -717,6 +745,10 @@ export class PageDocument {
         }
         this.saveStateValue = "dirty";
         this.emitChange();
+        if (this.activeSave !== null) {
+            this.saveAgain = true;
+            return;
+        }
         this.autosaveTimer = this.timers.setTimeout(() => {
             this.autosaveTimer = null;
             void this.saveNow();
@@ -759,6 +791,9 @@ export class PageDocument {
         }
         this.savedRevision = revision;
         this.deferredPages.delete(pageHistoryKey(profile, id));
+        if (revision === this.revision && this.thumbProfile === profile) {
+            this.storePreview(id, page);
+        }
 
         const pagesResult = await this.storage.listPages(profile).catch(() => null);
         if (!this.isActive(profile, id)) {
@@ -775,11 +810,12 @@ export class PageDocument {
 
         if (revision === this.revision) {
             this.saveStateValue = "saved";
+            this.clearAutosaveTimer();
         } else if (this.invalidStepCount > 0) {
             this.saveStateValue = "blocked";
         } else {
             this.saveStateValue = "dirty";
-            if (this.autosaveTimer === null) {
+            if (this.autosaveTimer === null && !this.saveAgain) {
                 this.scheduleAutosave();
             }
         }
@@ -891,18 +927,22 @@ export class PageDocument {
 
     keepLocal(): void {
         const change = this.externalChangeValue;
+        const profile = this.pageProfile;
+        const id = this.pageId;
         this.externalChangeValue = null;
-        if (change !== null) {
-            this.mtimeMs = change.mtimeMs;
-        }
-        if (this.pageProfile === "" || this.pageId === null) {
+        if (profile === "" || id === null) {
             this.emitChange();
             return;
         }
         this.clearAutosaveTimer();
         this.revision++;
         this.emitChange();
-        void this.saveNow();
+        void this.saveNow().then((ok) => {
+            if (!ok && change !== null && this.isActive(profile, id)) {
+                this.externalChangeValue = change;
+                this.emitChange();
+            }
+        });
     }
 
     // -----------------------------------------------------------------------
@@ -1185,15 +1225,5 @@ export class PageDocument {
         return pasteTargets(clipboard, anchor)
             .filter((target) => isKeyOccupied(this.page, target.key))
             .map((target) => target.key);
-    }
-
-    /** Test/diagnostic view of the deferred page keys. */
-    deferredKeys(): string[] {
-        return [...this.deferredPages.keys()];
-    }
-
-    /** Test/diagnostic view of whether a page can be written. */
-    isPageRetired(profile: string, id: string): boolean {
-        return this.isRetired(profile, id);
     }
 }

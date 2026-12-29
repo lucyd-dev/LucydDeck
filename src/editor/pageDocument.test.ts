@@ -394,7 +394,6 @@ describe("PageDocument editing and dirty rules", () => {
         const left1 = await doc.leaveCurrentPage();
         expect(left1).toEqual({ ok: true, deferred: true });
         expect(storage.savePage).toHaveBeenCalledTimes(savesBeforeInvalid);
-        expect(doc.deferredKeys()).toEqual(["main/1"]);
 
         await open(doc, "main", "0");
         expect(doc.projection().page.buttons["0"]?.label).toBe("Home");
@@ -416,11 +415,16 @@ describe("PageDocument editing and dirty rules", () => {
         await doc.leaveCurrentPage();
 
         doc.renameProfile("work", "renamed");
-        expect(doc.deferredKeys()).toEqual(["renamed/0"]);
+        const original = storage.pages.get("work/0")!;
+        storage.pages.delete("work/0");
+        storage.pages.set("renamed/0", pageOf({ "0": { click: [] } }));
+        const oldLoad = await doc.loadPage("work", "0");
+        expect(oldLoad.ok).toBe(false);
         doc.syncLibraryPages("renamed", [{ id: "0", mtimeMs: 1000 }]);
         await open(doc, "renamed", "0");
         expect(doc.projection().page.buttons["0"]?.label).toBe("In memory");
         expect(doc.projection().saveState).toBe("blocked");
+        expect(original.buttons["0"]?.label).toBeUndefined();
     });
 });
 
@@ -464,14 +468,16 @@ describe("PageDocument write loop and external changes", () => {
         expect(doc.projection().saveState).toBe("saving");
 
         doc.setKeyLabel("0", "AB");
+        doc.setKeyLabel("0", "ABC");
         expect(doc.projection().saveState).toBe("dirty");
         finishFirst({ ok: true, data: undefined });
-        await vi.advanceTimersByTimeAsync(AUTOSAVE_DELAY_MS);
+        await vi.advanceTimersByTimeAsync(0);
         expect(storage.savePage).toHaveBeenCalledTimes(2);
         const last = storage.savePage.mock.calls[1] as [string, string, PageConfig];
-        expect(last[2].buttons["0"]?.label).toBe("AB");
-        await vi.advanceTimersByTimeAsync(0);
+        expect(last[2].buttons["0"]?.label).toBe("ABC");
         expect(doc.dirty).toBe(false);
+        await vi.advanceTimersByTimeAsync(AUTOSAVE_DELAY_MS + 100);
+        expect(storage.savePage).toHaveBeenCalledTimes(2);
     });
 
     it("flushes a pending write before switching pages and drops stale loads", async () => {
@@ -527,7 +533,7 @@ describe("PageDocument write loop and external changes", () => {
         doc.retirePage("main", "0");
         await vi.advanceTimersByTimeAsync(AUTOSAVE_DELAY_MS);
         expect(storage.savePage).toHaveBeenCalledTimes(savesBeforeRetire);
-        expect(doc.isPageRetired("main", "0")).toBe(true);
+        expect((await doc.loadPage("main", "0")).ok).toBe(false);
     });
 
     it("does not report its own write as external and handles external reload/keep local", async () => {
@@ -563,6 +569,16 @@ describe("PageDocument write loop and external changes", () => {
         await vi.advanceTimersByTimeAsync(0);
         expect(storage.savePage).toHaveBeenCalledTimes(2);
         expect(doc.projection().externalChange).toBeNull();
+
+        storage.pages.set("main/0", pageOf({ "0": { label: "Outside 3", click: [] } }));
+        storage.mtimes.set("main/0", (storage.mtimes.get("main/0") ?? 0) + 5000);
+        await doc.checkExternalChange();
+        expect(doc.projection().externalChange).not.toBeNull();
+        storage.savePage.mockResolvedValueOnce({ ok: false, error: "disk full" });
+        doc.keepLocal();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(doc.projection().saveState).toBe("error");
+        expect(doc.projection().externalChange).not.toBeNull();
     });
 });
 
