@@ -13,6 +13,8 @@ export interface SyncSnapshot {
     /** A firmware update owns the deck, so a sync must wait. */
     updating: boolean;
     planLoaded: boolean;
+    /** Why the plan is missing, when the snapshot carries a failed plan. */
+    planError?: string | null;
     /** Pending uploads, profile creates, renames and the active-profile switch. */
     pendingChanges: number;
     /** Device-only items (pages, icons and profiles) the plan will remove. */
@@ -80,7 +82,14 @@ export function syncAction(snapshot: SyncSnapshot): SyncReading {
         return { label: "Syncing", hint: "A sync is already running", disabled: true };
     }
     if (!snapshot.planLoaded) {
-        return { label: "Sync", hint: "The review has not loaded yet", disabled: true };
+        return {
+            label: "Sync",
+            hint:
+                typeof snapshot.planError === "string" && snapshot.planError.trim() !== ""
+                    ? snapshot.planError
+                    : "The review has not loaded yet",
+            disabled: true,
+        };
     }
     const profileHint = profileRemovalHint(snapshot.plannedProfileRemovals);
     if (snapshot.pendingChanges === 0 && snapshot.plannedRemovals === 0) {

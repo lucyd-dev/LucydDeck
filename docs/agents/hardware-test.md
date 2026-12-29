@@ -140,10 +140,12 @@ return { imported, saved, refs, uploaded };
 ```bash
 node "$MAIN/scripts/cdp.mjs" '
 const library = await window.lucyd.invoke("icons:list", undefined);
-const deck = await window.lucyd.invoke("usb:listImages", undefined);
+const snapshot = await window.lucyd.invoke("deck:snapshot", undefined);
 return {
     inLibrary: library.ok && library.data.some(i => i.name === "zz-delete-check"),
-    onDeck: deck.ok && deck.data.some(i => i.filename === "zz-delete-check.png"),
+    onDeck:
+        snapshot.ok &&
+        snapshot.data.device.icons.some(i => i.name === "zz-delete-check"),
 };
 '
 ```
@@ -172,9 +174,14 @@ The gallery confirmation says the deck copy stays. After confirming, the toast s
 node "$MAIN/scripts/cdp.mjs" '
 await window.lucyd.invoke("usb:connect", undefined);
 await new Promise(r => setTimeout(r, 3500));
-const deck = await window.lucyd.invoke("usb:listImages", undefined);
+const snapshot = await window.lucyd.invoke("deck:snapshot", undefined);
 const cleaned = await window.lucyd.invoke("usb:deleteFile", { kind: "icon", name: "zz-offline-check", allowMissing: true });
-return { stayedOnDeck: deck.ok && deck.data.some(i => i.filename === "zz-offline-check.png"), cleaned };
+return {
+    stayedOnDeck:
+        snapshot.ok &&
+        snapshot.data.device.icons.some(i => i.name === "zz-offline-check"),
+    cleaned,
+};
 '
 ```
 
@@ -197,10 +204,12 @@ Select `zz-profile-check`, open the profile menu, choose its row menu and **Dele
 ```bash
 node "$MAIN/scripts/cdp.mjs" '
 const library = await window.lucyd.invoke("storage:listProfiles", undefined);
-const deck = await window.lucyd.invoke("usb:listProfiles", undefined);
+const snapshot = await window.lucyd.invoke("deck:snapshot", undefined);
 return {
     inLibrary: library.ok && library.data.some(p => p.name === "zz-profile-check"),
-    onDeck: deck.ok && deck.data.some(p => p.name === "zz-profile-check"),
+    onDeck:
+        snapshot.ok &&
+        snapshot.data.device.profiles.some(p => p.name === "zz-profile-check"),
 };
 '
 ```
@@ -227,11 +236,11 @@ node "$MAIN/scripts/cdp.mjs" '
 await window.lucyd.invoke("usb:connect", undefined);
 await new Promise(r => setTimeout(r, 3500));
 const library = await window.lucyd.invoke("storage:listProfiles", undefined);
-const deck = await window.lucyd.invoke("usb:listProfiles", undefined);
+const snapshot = await window.lucyd.invoke("deck:snapshot", undefined);
 const plan = await window.lucyd.invoke("sync:reconcile", {});
 if (!plan.ok) return plan;
-if (!plan.data.profilesToDelete.includes("zz-offline-profile")) return { stopped: "plan did not list the deck-only profile", library, deck };
-return { library, deck, cleaned: await window.lucyd.invoke("sync:execute", { plan: plan.data, allowRemovals: true }) };
+if (!plan.data.profilesToDelete.includes("zz-offline-profile")) return { stopped: "plan did not list the deck-only profile", library, snapshot };
+return { library, snapshot, cleaned: await window.lucyd.invoke("sync:execute", { plan: plan.data, allowRemovals: true }) };
 '
 ```
 

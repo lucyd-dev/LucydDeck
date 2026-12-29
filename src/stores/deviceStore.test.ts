@@ -12,15 +12,12 @@ const mocks = vi.hoisted(() => ({
     deletePageRequest: vi.fn(),
     deleteIconRequest: vi.fn(),
     deleteProfileRequest: vi.fn(),
-    deviceInfo: vi.fn(),
-    listDeviceProfiles: vi.fn(),
-    listImages: vi.fn(),
+    snapshot: vi.fn(),
     listProfiles: vi.fn(),
     listPages: vi.fn(),
     loadPage: vi.fn(),
     savePage: vi.fn(),
     scanReferences: vi.fn(),
-    reconcile: vi.fn(),
     iconList: vi.fn(),
 }));
 
@@ -41,13 +38,19 @@ vi.mock("@/ipc/client", () => ({
         list: mocks.iconList,
     },
     syncClient: {
-        reconcile: mocks.reconcile,
+        execute: vi.fn(),
     },
     usbClient: {
         deleteFile: mocks.deleteFile,
-        deviceInfo: mocks.deviceInfo,
-        listProfiles: mocks.listDeviceProfiles,
-        listImages: mocks.listImages,
+        status: vi.fn(async () => ({
+            ok: true,
+            data: { state: DeviceState.Disconnected, label: "Disconnected" },
+        })),
+        connect: vi.fn(),
+        disconnect: vi.fn(),
+    },
+    deckClient: {
+        snapshot: mocks.snapshot,
     },
     firmwareClient: {
         state: vi.fn(async () => ({ ok: true, data: idleFirmwareState() })),
@@ -66,6 +69,23 @@ import { useConfirmStore } from "./confirmStore";
 import { useFirmwareStore } from "./firmwareStore";
 import { useAppStore } from "./appStore";
 import { useIconStore } from "./iconStore";
+import type { DeckSnapshot } from "@shared/deckSnapshot";
+
+function makeSnapshot(overrides: Partial<DeckSnapshot> = {}): DeckSnapshot {
+    return {
+        info: null,
+        device: { profiles: [], icons: [] },
+        library: { profiles: [], icons: [] },
+        inventory: [],
+        plan: emptyDiffPlan(),
+        planError: null,
+        ...overrides,
+    };
+}
+
+function okSnapshot(overrides: Partial<DeckSnapshot> = {}) {
+    return { ok: true as const, data: makeSnapshot(overrides) };
+}
 
 function setup(): {
     store: ReturnType<typeof useDeviceStore>;
@@ -95,9 +115,7 @@ describe("deviceStore two-sided delete", () => {
         mocks.deletePageRequest.mockResolvedValue({ ok: true, data: deletedBoth() });
         mocks.deleteIconRequest.mockResolvedValue({ ok: true, data: deletedBoth() });
         mocks.deleteProfileRequest.mockResolvedValue({ ok: true, data: deletedBoth() });
-        mocks.deviceInfo.mockResolvedValue({ ok: true, data: null });
-        mocks.listDeviceProfiles.mockResolvedValue({ ok: true, data: [] });
-        mocks.listImages.mockResolvedValue({ ok: true, data: [] });
+        mocks.snapshot.mockResolvedValue(okSnapshot());
         mocks.listProfiles.mockResolvedValue({
             ok: true,
             data: [{ name: "main", isDefault: true }],
@@ -105,7 +123,6 @@ describe("deviceStore two-sided delete", () => {
         mocks.listPages.mockResolvedValue({ ok: true, data: [] });
         mocks.loadPage.mockResolvedValue({ ok: true, data: { buttons: {} } });
         mocks.savePage.mockResolvedValue({ ok: true, data: undefined });
-        mocks.reconcile.mockResolvedValue({ ok: true, data: emptyDiffPlan() });
         mocks.iconList.mockResolvedValue({ ok: true, data: [] });
     });
 
@@ -138,7 +155,7 @@ describe("deviceStore two-sided delete", () => {
         expect(toast).toHaveBeenCalledWith("success", "Deleted page 1");
         // The library copy went, so the editor moves off the deleted page.
         expect(profile.currentPageId).toBeNull();
-        expect(mocks.deviceInfo).toHaveBeenCalledTimes(1);
+        expect(mocks.snapshot).toHaveBeenCalledTimes(1);
     });
 
     it("keeps the page and its editor state when the deck delete fails", async () => {
@@ -163,7 +180,7 @@ describe("deviceStore two-sided delete", () => {
         );
         expect(profile.currentPageId).toBe("0");
         expect(mocks.listPages).not.toHaveBeenCalled();
-        expect(mocks.deviceInfo).not.toHaveBeenCalled();
+        expect(mocks.snapshot).not.toHaveBeenCalled();
     });
 
     it("reports a library copy that stayed and keeps the page open", async () => {
@@ -189,7 +206,7 @@ describe("deviceStore two-sided delete", () => {
         expect(profile.currentPageId).toBe("0");
         expect(profile.pages).toHaveLength(1);
         // The deck copy went, so the inventory refreshes; the editor stays put.
-        expect(mocks.deviceInfo).toHaveBeenCalledTimes(1);
+        expect(mocks.snapshot).toHaveBeenCalledTimes(1);
     });
 
     it("removes only the library copy when the deck is disconnected", async () => {
@@ -308,7 +325,7 @@ describe("deviceStore two-sided delete", () => {
         expect(toast).toHaveBeenCalledWith("success", "Deleted icon “github”");
         expect(icons.previews.github).toBeUndefined();
         expect(icons.recent).not.toContain("github");
-        expect(mocks.deviceInfo).toHaveBeenCalledTimes(1);
+        expect(mocks.snapshot).toHaveBeenCalledTimes(1);
     });
 
     it("keeps the icon, its preview and its recent entry when the deck delete fails", async () => {
@@ -335,7 +352,7 @@ describe("deviceStore two-sided delete", () => {
         expect(icons.previews.github).toBe("data:image/png;base64,x");
         expect(icons.recent).toContain("github");
         expect(mocks.iconList).not.toHaveBeenCalled();
-        expect(mocks.deviceInfo).not.toHaveBeenCalled();
+        expect(mocks.snapshot).not.toHaveBeenCalled();
     });
 
     it("reports a library copy that stayed and leaves the icon visible", async () => {
@@ -362,7 +379,7 @@ describe("deviceStore two-sided delete", () => {
         expect(icons.previews.github).toBe("data:image/png;base64,x");
         expect(icons.recent).toContain("github");
         // The deck copy went, so the inventory refreshes; the icon stays visible.
-        expect(mocks.deviceInfo).toHaveBeenCalledTimes(1);
+        expect(mocks.snapshot).toHaveBeenCalledTimes(1);
     });
 
     it("removes only the library icon when the deck is disconnected", async () => {
@@ -503,7 +520,7 @@ describe("deviceStore two-sided delete", () => {
         expect(profile.activeProfile).toBe("Gaming Room");
         expect(profile.profiles.some((item) => item.name === "Gaming Room")).toBe(true);
         expect(mocks.listProfiles).not.toHaveBeenCalled();
-        expect(mocks.deviceInfo).not.toHaveBeenCalled();
+        expect(mocks.snapshot).not.toHaveBeenCalled();
     });
 
     it("reports a library profile that stayed and leaves the active profile open", async () => {
@@ -529,7 +546,7 @@ describe("deviceStore two-sided delete", () => {
         expect(profile.activeProfile).toBe("Gaming Room");
         expect(profile.profiles.some((item) => item.name === "Gaming Room")).toBe(true);
         // The deck copy went, so the inventory refreshes; the profile stays put.
-        expect(mocks.deviceInfo).toHaveBeenCalledTimes(1);
+        expect(mocks.snapshot).toHaveBeenCalledTimes(1);
     });
 
     it("removes only the library profile when the deck is disconnected", async () => {
@@ -615,15 +632,12 @@ describe("deviceStore sync reading", () => {
     beforeEach(() => {
         setActivePinia(createPinia());
         vi.clearAllMocks();
-        mocks.deviceInfo.mockResolvedValue({ ok: true, data: null });
-        mocks.listDeviceProfiles.mockResolvedValue({ ok: true, data: [] });
-        mocks.listImages.mockResolvedValue({ ok: true, data: [] });
+        mocks.snapshot.mockResolvedValue(okSnapshot());
         mocks.listProfiles.mockResolvedValue({
             ok: true,
             data: [{ name: "main", isDefault: true }],
         });
         mocks.listPages.mockResolvedValue({ ok: true, data: [] });
-        mocks.reconcile.mockResolvedValue({ ok: true, data: emptyDiffPlan() });
         mocks.iconList.mockResolvedValue({ ok: true, data: [] });
     });
 
@@ -651,19 +665,30 @@ describe("deviceStore sync reading", () => {
             ...emptyDiffPlan(),
             pagesToUpload: [{ profile: "main", id: "0" }],
         };
-        store.plan = plan;
+        store.snapshot = makeSnapshot({ plan });
+
+        const order: string[] = [];
+        execute.mockImplementation(async () => {
+            order.push("execute");
+            return syncResult({ uploadedPages: [{ profile: "main", id: "0" }] });
+        });
+        mocks.snapshot.mockImplementation(async () => {
+            order.push("snapshot");
+            return okSnapshot();
+        });
 
         await expect(store.syncNow()).resolves.toBe(true);
 
         expect(execute).toHaveBeenCalledWith(plan, { allowRemovals: true });
-        expect(mocks.deviceInfo).toHaveBeenCalledTimes(1);
+        expect(mocks.snapshot).toHaveBeenCalledTimes(1);
+        expect(order).toEqual(["execute", "snapshot"]);
     });
 
     it("refuses to run when the reading says In sync", async () => {
         const { store } = setup();
         const usb = useUsbStore();
         const execute = vi.spyOn(usb, "executePlan");
-        store.plan = emptyDiffPlan();
+        store.snapshot = makeSnapshot({ plan: emptyDiffPlan() });
 
         expect(store.syncAction.label).toBe("In sync");
         await expect(store.syncNow()).resolves.toBe(false);
@@ -676,10 +701,12 @@ describe("deviceStore sync reading", () => {
         const firmware = useFirmwareStore();
         const execute = vi.spyOn(usb, "executePlan");
         firmware.state = { ...idleFirmwareState(), phase: "writing" };
-        store.plan = {
-            ...emptyDiffPlan(),
-            pagesToUpload: [{ profile: "main", id: "0" }],
-        };
+        store.snapshot = makeSnapshot({
+            plan: {
+                ...emptyDiffPlan(),
+                pagesToUpload: [{ profile: "main", id: "0" }],
+            },
+        });
 
         expect(store.syncAction).toEqual({
             label: "Updating firmware",
@@ -700,7 +727,7 @@ describe("deviceStore sync reading", () => {
             pagesToDelete: [{ profile: "main", id: "9" }],
             profilesToDelete: ["stale"],
         };
-        store.plan = plan;
+        store.snapshot = makeSnapshot({ plan });
 
         await expect(store.syncNow()).resolves.toBe(true);
 
@@ -718,12 +745,14 @@ describe("deviceStore sync reading", () => {
         const usb = useUsbStore();
         const execute = vi.spyOn(usb, "executePlan");
         vi.spyOn(useConfirmStore(), "ask").mockResolvedValue(false);
-        store.plan = { ...emptyDiffPlan(), profilesToDelete: ["stale"] };
+        store.snapshot = makeSnapshot({
+            plan: { ...emptyDiffPlan(), profilesToDelete: ["stale"] },
+        });
 
         await expect(store.syncNow()).resolves.toBe(false);
 
         expect(execute).not.toHaveBeenCalled();
-        expect(mocks.deviceInfo).not.toHaveBeenCalled();
+        expect(mocks.snapshot).not.toHaveBeenCalled();
     });
 
     it("does not ask when only pages and icons are removed", async () => {
@@ -736,11 +765,188 @@ describe("deviceStore sync reading", () => {
             pagesToDelete: [{ profile: "main", id: "9" }],
             iconsToDelete: [{ name: "old" }],
         };
-        store.plan = plan;
+        store.snapshot = makeSnapshot({ plan });
 
         await expect(store.syncNow()).resolves.toBe(true);
 
         expect(ask).not.toHaveBeenCalled();
+    });
+});
+
+describe("deviceStore snapshot ref", () => {
+    const row: InventoryRow = {
+        key: "icon:github",
+        kind: "icon",
+        name: "github",
+        state: "in-sync",
+        localHash: "1",
+        deviceHash: "1",
+    };
+    const deviceInfo = {
+        firmwareVersion: "2.0.0",
+        protocolVersion: "1",
+        board: "esp32-s3",
+        freeSpaceKb: 2048,
+    };
+
+    beforeEach(() => {
+        setActivePinia(createPinia());
+        vi.clearAllMocks();
+        mocks.snapshot.mockResolvedValue(okSnapshot());
+        mocks.listProfiles.mockResolvedValue({
+            ok: true,
+            data: [{ name: "main", isDefault: true }],
+        });
+        mocks.listPages.mockResolvedValue({ ok: true, data: [] });
+        mocks.iconList.mockResolvedValue({ ok: true, data: [] });
+    });
+
+    it("replaces one snapshot ref from exactly one snapshot request", async () => {
+        const { store } = setup();
+        const next = makeSnapshot({
+            info: deviceInfo,
+            inventory: [row],
+            plan: { ...emptyDiffPlan(), pagesToUpload: [{ profile: "main", id: "0" }] },
+        });
+        mocks.snapshot.mockResolvedValue({ ok: true, data: next });
+
+        await store.refresh();
+
+        expect(mocks.snapshot).toHaveBeenCalledTimes(1);
+        expect(store.snapshot).toBe(next);
+        expect(store.info).toEqual(deviceInfo);
+        expect(store.inventory).toEqual([row]);
+        expect(store.plan?.pagesToUpload).toEqual([{ profile: "main", id: "0" }]);
+        expect(store.planError).toBeNull();
+        expect(store.stale).toBe(false);
+        expect(mocks.listProfiles).not.toHaveBeenCalled();
+        expect(mocks.listPages).not.toHaveBeenCalled();
+        expect(mocks.iconList).not.toHaveBeenCalled();
+    });
+
+    it("keeps the last accepted snapshot when a refresh fails", async () => {
+        const { store } = setup();
+        const first = makeSnapshot({ info: deviceInfo, inventory: [row] });
+        mocks.snapshot.mockResolvedValueOnce({ ok: true, data: first });
+        await store.refresh();
+        const toast = vi.spyOn(useAppStore(), "pushToast");
+
+        mocks.snapshot.mockResolvedValueOnce({
+            ok: false,
+            code: "DEVICE_BUSY",
+            error: "A sync is running. Wait for it to finish, then try again.",
+        });
+        await store.refresh();
+
+        expect(store.snapshot).toBe(first);
+        expect(store.info).toEqual(deviceInfo);
+        expect(store.inventory).toEqual([row]);
+        expect(store.stale).toBe(true);
+        expect(toast).toHaveBeenCalledWith(
+            "error",
+            "A sync is running. Wait for it to finish, then try again.",
+        );
+    });
+
+    it("marks an offline snapshot stale and not syncable", async () => {
+        const { store, usb } = setup();
+        const first = makeSnapshot({ info: deviceInfo, inventory: [row] });
+        mocks.snapshot.mockResolvedValueOnce({ ok: true, data: first });
+        await store.refresh();
+
+        usb.status = { state: DeviceState.Disconnected, label: "Disconnected" };
+        const offline = makeSnapshot({
+            info: deviceInfo,
+            inventory: [row],
+            plan: null,
+            planError: "The deck is disconnected; reconnect and refresh before syncing.",
+        });
+        mocks.snapshot.mockResolvedValueOnce({ ok: true, data: offline });
+
+        await store.refresh();
+
+        expect(mocks.snapshot).toHaveBeenCalledTimes(2);
+        expect(store.snapshot).toBe(offline);
+        expect(store.info).toEqual(deviceInfo);
+        expect(store.inventory).toEqual([row]);
+        expect(store.plan).toBeNull();
+        expect(store.planError).toContain("disconnected");
+        expect(store.stale).toBe(true);
+        expect(store.syncAction.disabled).toBe(true);
+        expect(store.syncAction.hint).toContain("Connect the deck");
+    });
+
+    it("shows a failed plan explicitly and disables sync", async () => {
+        const { store } = setup();
+        const usb = useUsbStore();
+        const execute = vi.spyOn(usb, "executePlan");
+        const error = "Page main/0.json could not be read: invalid JSON";
+        const failed = makeSnapshot({ plan: null, planError: error });
+        mocks.snapshot.mockResolvedValueOnce({ ok: true, data: failed });
+
+        await store.refresh();
+
+        expect(store.plan).toBeNull();
+        expect(store.planError).toBe(error);
+        expect(store.syncAction).toEqual({ label: "Sync", hint: error, disabled: true });
+        await expect(store.syncNow()).resolves.toBe(false);
+        expect(execute).not.toHaveBeenCalled();
+    });
+
+    it("discards a late offline answer after reconnect", async () => {
+        const { store, usb } = setup();
+        usb.status = { state: DeviceState.Disconnected, label: "Disconnected" };
+        let resolveOffline: (value: ReturnType<typeof okSnapshot>) => void = () => undefined;
+        mocks.snapshot.mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    resolveOffline = resolve;
+                }),
+        );
+        const offlineRefresh = store.refresh();
+
+        usb.status = { state: DeviceState.Connected, label: "Connected" };
+        const live = makeSnapshot({ info: deviceInfo, inventory: [row] });
+        mocks.snapshot.mockResolvedValueOnce({ ok: true, data: live });
+        await store.refresh();
+
+        resolveOffline(
+            okSnapshot({
+                inventory: [],
+                plan: null,
+                planError: "The deck is disconnected; reconnect and refresh before syncing.",
+            }),
+        );
+        await offlineRefresh;
+
+        expect(store.snapshot).toBe(live);
+        expect(store.info).toEqual(deviceInfo);
+        expect(store.inventory).toEqual([row]);
+        expect(store.stale).toBe(false);
+        expect(store.loading).toBe(false);
+    });
+
+    it("discards a live result that arrives after the deck disconnected", async () => {
+        const { store, usb } = setup();
+        const first = makeSnapshot({ info: deviceInfo, inventory: [row] });
+        mocks.snapshot.mockResolvedValueOnce({ ok: true, data: first });
+        await store.refresh();
+
+        let resolveRequest: (value: ReturnType<typeof okSnapshot>) => void = () => undefined;
+        mocks.snapshot.mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    resolveRequest = resolve;
+                }),
+        );
+        const pending = store.refresh();
+        usb.status = { state: DeviceState.Disconnected, label: "Disconnected" };
+        resolveRequest(okSnapshot({ info: deviceInfo, inventory: [row] }));
+
+        await pending;
+
+        expect(store.snapshot).toBe(first);
+        expect(store.stale).toBe(true);
     });
 });
 
@@ -758,9 +964,7 @@ describe("deviceStore Device → Files delete", () => {
         setActivePinia(createPinia());
         vi.clearAllMocks();
         mocks.deleteFile.mockResolvedValue({ ok: true, data: undefined });
-        mocks.deviceInfo.mockResolvedValue({ ok: true, data: null });
-        mocks.listDeviceProfiles.mockResolvedValue({ ok: true, data: [] });
-        mocks.listImages.mockResolvedValue({ ok: true, data: [] });
+        mocks.snapshot.mockResolvedValue(okSnapshot());
         mocks.listProfiles.mockResolvedValue({
             ok: true,
             data: [{ name: "main", isDefault: true }],

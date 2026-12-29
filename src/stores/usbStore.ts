@@ -1,7 +1,7 @@
 import { computed, ref } from "vue";
 import { defineStore } from "pinia";
 import { DeviceState } from "@shared/ipc";
-import type { DeviceInfo, DeviceStatus, SyncProgressPayload } from "@shared/ipc";
+import type { DeviceStatus, SyncProgressPayload } from "@shared/ipc";
 import type { DiffPlan, SyncResult } from "@shared/sync";
 import { usbClient, syncClient } from "@/ipc/client";
 import { on } from "@/ipc/events";
@@ -9,10 +9,9 @@ import { eventChannels } from "@/ipc/events";
 import { syncResultMessage } from "@/device/syncResult";
 import { useAppStore } from "@/stores/appStore";
 
-/** USB/HID store: connection lifecycle, device info, and delta-sync state. */
+/** USB/HID store: connection lifecycle, transport progress and sync execution. */
 export const useUsbStore = defineStore("usb", () => {
     const status = ref<DeviceStatus>({ state: DeviceState.Disconnected, label: "Disconnected" });
-    const deviceInfo = ref<DeviceInfo | null>(null);
     const busy = ref(false);
     const syncing = ref(false);
     const transferring = ref(false);
@@ -55,7 +54,6 @@ export const useUsbStore = defineStore("usb", () => {
         busy.value = true;
         try {
             await usbClient.disconnect();
-            deviceInfo.value = null;
             syncProgress.value = null;
             await refreshStatus();
         } finally {
@@ -69,20 +67,6 @@ export const useUsbStore = defineStore("usb", () => {
         } else {
             await connect();
         }
-    }
-
-    /** Fetch the diff plan for the active profile. Returns `null` on error. */
-    async function reconcile(activeProfile?: string): Promise<DiffPlan | null> {
-        if (!connected.value) {
-            useAppStore().pushToast("warning", "Connect a device before syncing");
-            return null;
-        }
-        const result = await syncClient.reconcile(activeProfile);
-        if (!result.ok) {
-            useAppStore().pushToast("error", result.error);
-            return null;
-        }
-        return result.data;
     }
 
     /** Execute a plan, streaming `sync:progress` into `syncProgress`. */
@@ -136,7 +120,6 @@ export const useUsbStore = defineStore("usb", () => {
 
     return {
         status,
-        deviceInfo,
         busy,
         syncing,
         transferring,
@@ -147,7 +130,6 @@ export const useUsbStore = defineStore("usb", () => {
         connect,
         disconnect,
         toggle,
-        reconcile,
         executePlan,
     };
 });

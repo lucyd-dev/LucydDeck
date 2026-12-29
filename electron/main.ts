@@ -13,6 +13,7 @@ import { FileTransfer } from "./main/services/FileTransfer";
 import { DeviceLock } from "./main/services/DeviceLock";
 import { DeviceService } from "./main/services/DeviceService";
 import { ImagePipelineService } from "./main/services/ImagePipelineService";
+import { DeckSnapshotService } from "./main/services/DeckSnapshotService";
 import { SyncService } from "./main/services/SyncService";
 import { FirmwareService } from "./main/services/FirmwareService";
 import { DeleteService } from "./main/services/DeleteService";
@@ -316,6 +317,13 @@ app.whenReady().then(async () => {
         pluginCommands: () => plugins.registeredCommands(),
         lock: deviceLock,
     });
+    const snapshot = new DeckSnapshotService({
+        storage,
+        device,
+        isConnected: () => usb.connected,
+        pluginCommands: () => plugins.registeredCommands(),
+        lock: deviceLock,
+    });
     const deletes = new DeleteService({
         storage,
         device,
@@ -355,6 +363,7 @@ app.whenReady().then(async () => {
         fileTransfer,
         imagePipeline,
         sync,
+        snapshot,
         firmware,
         deletes,
         plugins,

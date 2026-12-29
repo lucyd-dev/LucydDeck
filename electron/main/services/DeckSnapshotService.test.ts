@@ -1,0 +1,358 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import log from "electron-log/main";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { DeviceInfo } from "@shared/ipc";
+import type { DeviceImageEntry, DeviceProfileEntry } from "@shared/protocol";
+import { createPageArtifact } from "@shared/artifact";
+import { crc32Upload } from "@shared/crc32";
+import { DeckSnapshotService } from "./DeckSnapshotService";
+import { DeviceLock } from "./DeviceLock";
+import { StorageService } from "./StorageService";
+
+vi.mock("electron-log/main", () => ({
+    default: {
+        info: vi.fn(),
+        warn: vi.fn(),
+        error: vi.fn(),
+        debug: vi.fn(),
+    },
+}));
+
+function info(version = "1.0.0"): DeviceInfo {
+    return {
+        firmwareVersion: version,
+        protocolVersion: "1",
+        board: "esp32-s3",
+        freeSpaceKb: 1024,
+    };
+}
+
+function pageHash(profile: string, id: string, page: { buttons: Record<string, unknown> }): number {
+    const result = createPageArtifact(profile, id, page as never);
+    if (!result.ok) {
+        throw new Error(result.errors.join("; "));
+    }
+    return result.artifact.crc32;
+}
+
+function deviceProfile(
+    name: string,
+    pages: Array<{ id: string | number; hash: number | null }>,
+): DeviceProfileEntry {
+    return {
+        name,
+        pages: pages.map((page) => ({
+            id: page.id,
+            filename: `${page.id}.json`,
+            hash: page.hash,
+        })),
+    };
+}
+
+class MockDevice {
+    info: DeviceInfo = info();
+    profiles: DeviceProfileEntry[] = [];
+    images: DeviceImageEntry[] = [];
+    calls = { info: 0, profiles: 0, images: 0 };
+    failOn: "info" | "profiles" | "images" | null = null;
+
+    async getDeviceInfo(): Promise<DeviceInfo> {
+        this.calls.info++;
+        if (this.failOn === "info") {
+            throw new Error("boom:info");
+        }
+        return this.info;
+    }
+
+    async listProfiles(): Promise<DeviceProfileEntry[]> {
+        this.calls.profiles++;
+        if (this.failOn === "profiles") {
+            throw new Error("boom:profiles");
+        }
+        return this.profiles;
+    }
+
+    async listImages(): Promise<DeviceImageEntry[]> {
+        this.calls.images++;
+        if (this.failOn === "images") {
+            throw new Error("boom:images");
+        }
+        return this.images;
+    }
+}
+
+describe("DeckSnapshotService", () => {
+    let dataDir = "";
+    let storage: StorageService;
+    let device: MockDevice;
+    let connected = true;
+
+    beforeEach(() => {
+        dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "lucyddeck-snapshot-test-"));
+        storage = new StorageService({ dataDir });
+        storage.ensureLayout();
+        device = new MockDevice();
+        connected = true;
+        vi.mocked(log.warn).mockClear();
+    });
+
+    afterEach(() => {
+        fs.rmSync(dataDir, { recursive: true, force: true });
+    });
+
+    function service(
+        options: { lock?: DeviceLock; pluginCommands?: () => readonly string[] } = {},
+    ) {
+        return new DeckSnapshotService({
+            storage,
+            device,
+            isConnected: () => connected,
+            ...options,
+        });
+    }
+
+    it("reads info, profiles and images once plus one library scan and builds the plan", async () => {
+        storage.createProfile("main");
+        const page = { buttons: { "0": { label: "A", click: ["CMD:hello:greet"] } } };
+        storage.savePage("main", "0", page as never);
+        storage.savePage("main", "1", { buttons: {} });
+        const png = Buffer.from([1, 2, 3]);
+        fs.writeFileSync(path.join(storage.iconsDir(), "github.png"), png);
+        device.profiles = [
+            deviceProfile("main", [
+                { id: 0, hash: pageHash("main", "0", page) },
+                { id: 1, hash: 123 },
+            ]),
+        ];
+        device.images = [
+            { filename: "github.png", hash: crc32Upload(new Uint8Array(png)) },
+            { filename: "stale.png", hash: 5 },
+        ];
+
+        const scan = vi.spyOn(storage, "scanLibrary");
+        const loadArtifact = vi.spyOn(storage, "loadPageArtifact");
+        const iconHash = vi.spyOn(storage, "iconHash");
+        const snapshot = service({ pluginCommands: () => ["hello:greet"] });
+
+        const result = await snapshot.snapshot();
+
+        expect(device.calls).toEqual({ info: 1, profiles: 1, images: 1 });
+        expect(scan).toHaveBeenCalledTimes(1);
+        expect(loadArtifact).toHaveBeenCalledTimes(2);
+        expect(iconHash).toHaveBeenCalledTimes(1);
+        expect(result.info).toEqual(info());
+        expect(result.plan).toEqual({
+            profilesToCreate: [],
+            profileRenames: [],
+            profileRenameFallback: null,
+            pagesToUpload: [{ profile: "main", id: "1" }],
+            iconsToUpload: [],
+            pagesToDelete: [],
+            iconsToDelete: [{ name: "stale" }],
+            profilesToDelete: [],
+            missingIcons: [],
+            missingPluginCommands: [],
+            setActiveProfile: null,
+        });
+        expect(result.planError).toBeNull();
+        expect(result.inventory.find((row) => row.key === "page:main:0")?.state).toBe("in-sync");
+        expect(result.inventory.find((row) => row.key === "page:main:1")?.state).toBe(
+            "out-of-sync",
+        );
+        // Building the plan caused no further device reads or library scans.
+        expect(device.calls).toEqual({ info: 1, profiles: 1, images: 1 });
+        expect(scan).toHaveBeenCalledTimes(1);
+    });
+
+    it("discards and logs invalid deck entries one by one while keeping valid ones", async () => {
+        storage.createProfile("main");
+        storage.savePage("main", "0", { buttons: {} });
+        device.profiles = [
+            deviceProfile("../bad", [{ id: 0, hash: 1 }]),
+            {
+                name: "main",
+                pages: [
+                    { id: 999, filename: "999.json", hash: 2 },
+                    { id: 0, filename: "0.json", hash: pageHash("main", "0", { buttons: {} }) },
+                ],
+            },
+        ];
+        device.images = [
+            { filename: "", hash: 3 },
+            { filename: "good.png", hash: 4 },
+        ];
+
+        const result = await service().snapshot();
+
+        expect(result.device.profiles).toEqual([
+            { name: "main", pages: [{ id: "0", hash: pageHash("main", "0", { buttons: {} }) }] },
+        ]);
+        expect(result.device.icons).toEqual([{ name: "good", hash: 4 }]);
+        expect(result.plan).not.toBeNull();
+        expect(result.planError).toBeNull();
+        expect(vi.mocked(log.warn)).toHaveBeenCalledWith(
+            expect.stringContaining('invalid deck profile "../bad"'),
+        );
+        expect(vi.mocked(log.warn)).toHaveBeenCalledWith(
+            expect.stringContaining('invalid page of deck profile "main"'),
+        );
+        expect(vi.mocked(log.warn)).toHaveBeenCalledWith(
+            expect.stringContaining("invalid deck icon"),
+        );
+    });
+
+    it("fails the plan closed on an unreadable local page while keeping the inventory", async () => {
+        storage.createProfile("main");
+        fs.writeFileSync(path.join(dataDir, "profiles", "main", "0.json"), "{not json");
+        device.profiles = [deviceProfile("main", [{ id: 0, hash: 77 }])];
+
+        const result = await service().snapshot();
+
+        expect(result.plan).toBeNull();
+        expect(result.planError).toContain("Page main/0.json could not be read");
+        expect(result.inventory.find((row) => row.key === "page:main:0")).toMatchObject({
+            localHash: null,
+            deviceHash: "77",
+            state: "device-only",
+        });
+        expect(result.info).toEqual(info());
+        expect(result.library.profiles.map((profile) => profile.name)).toEqual(["main"]);
+    });
+
+    it.each([
+        {
+            name: "sync",
+            hold: (lock: DeviceLock) => lock.beginSync(),
+            release: (lock: DeviceLock) => lock.endSync(),
+        },
+        {
+            name: "update",
+            hold: (lock: DeviceLock) => lock.beginUpdate(),
+            release: (lock: DeviceLock) => lock.endUpdate(),
+        },
+    ])("rejects with DEVICE_BUSY while $name owns the deck", async ({ hold, release }) => {
+        const lock = new DeviceLock();
+        expect(hold(lock)).toBe(true);
+        const scan = vi.spyOn(storage, "scanLibrary");
+
+        await expect(service({ lock }).snapshot()).rejects.toMatchObject({
+            code: "DEVICE_BUSY",
+        });
+        expect(device.calls).toEqual({ info: 0, profiles: 0, images: 0 });
+        expect(scan).not.toHaveBeenCalled();
+
+        release(lock);
+        await expect(service({ lock }).snapshot()).resolves.toMatchObject({ info: info() });
+    });
+
+    it("rejects and keeps the last good read when the lock is taken during the read", async () => {
+        const lock = new DeviceLock();
+        const snapshot = service({ lock });
+        device.info = info("1.0.0");
+        await snapshot.snapshot();
+
+        device.info = info("2.0.0");
+        const original = device.getDeviceInfo.bind(device);
+        device.getDeviceInfo = async () => {
+            const result = await original();
+            expect(lock.beginSync()).toBe(true);
+            return result;
+        };
+
+        await expect(snapshot.snapshot()).rejects.toMatchObject({
+            code: "DEVICE_BUSY",
+            holder: "sync",
+        });
+
+        lock.endSync();
+        connected = false;
+        const offline = await snapshot.snapshot();
+        expect(offline.info).toEqual(info("1.0.0"));
+    });
+
+    it("keeps the last good deck read when a later snapshot fails", async () => {
+        const snapshot = service();
+        device.info = info("1.0.0");
+        await snapshot.snapshot();
+
+        device.info = info("2.0.0");
+        device.failOn = "profiles";
+        await expect(snapshot.snapshot()).rejects.toThrow(/boom:profiles/);
+
+        connected = false;
+        const offline = await snapshot.snapshot();
+        expect(offline.info).toEqual(info("1.0.0"));
+        expect(offline.plan).toBeNull();
+        expect(offline.planError).toBeTruthy();
+    });
+
+    it("keeps the last good deck read when the library scan fails overall", async () => {
+        storage.createProfile("main");
+        const snapshot = service();
+        await snapshot.snapshot();
+
+        const scan = vi.spyOn(storage, "scanLibrary").mockImplementationOnce(() => {
+            throw new Error("EACCES");
+        });
+        await expect(snapshot.snapshot()).rejects.toThrow(/EACCES/);
+
+        connected = false;
+        const offline = await snapshot.snapshot();
+        expect(offline.info).toEqual(info());
+        expect(scan).toHaveBeenCalledTimes(2);
+    });
+
+    it("returns an empty view offline until one deck read succeeded in this process", async () => {
+        connected = false;
+        const scan = vi.spyOn(storage, "scanLibrary");
+        const snapshot = service();
+
+        const first = await snapshot.snapshot();
+        expect(scan).toHaveBeenCalledTimes(1);
+        expect(first).toMatchObject({
+            info: null,
+            inventory: [],
+            plan: null,
+            device: { profiles: [], icons: [] },
+        });
+        expect(first.planError).toBeTruthy();
+
+        connected = true;
+        device.profiles = [deviceProfile("main", [{ id: 0, hash: 1 }])];
+        await snapshot.snapshot();
+        connected = false;
+        const offline = await snapshot.snapshot();
+
+        expect(offline.info).toEqual(info());
+        expect(offline.inventory.find((row) => row.key === "profile:main")?.state).toBe(
+            "device-only",
+        );
+        expect(offline.plan).toBeNull();
+        // A new process starts with no remembered deck read.
+        const fresh = service();
+        const second = await fresh.snapshot();
+        expect(second.info).toBeNull();
+        expect(second.inventory).toEqual([]);
+    });
+
+    it("rebuilds rows against the remembered deck read on an offline refresh", async () => {
+        storage.createProfile("main");
+        const snapshot = service();
+        await snapshot.snapshot();
+
+        storage.savePage("main", "2", { buttons: {} });
+        connected = false;
+        const offline = await snapshot.snapshot();
+
+        expect(offline.device.profiles).toEqual([]);
+        expect(offline.inventory.find((row) => row.key === "profile:main")?.state).toBe(
+            "local-only",
+        );
+        expect(offline.inventory.find((row) => row.key === "page:main:2")?.state).toBe(
+            "local-only",
+        );
+        expect(offline.plan).toBeNull();
+    });
+});

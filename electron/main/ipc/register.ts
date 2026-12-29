@@ -21,6 +21,7 @@ import type { DeviceService } from "../services/DeviceService";
 import type { FileTransfer } from "../services/FileTransfer";
 import type { ImagePipelineService } from "../services/ImagePipelineService";
 import type { SyncService } from "../services/SyncService";
+import type { DeckSnapshotService } from "../services/DeckSnapshotService";
 import type { FirmwareService } from "../services/FirmwareService";
 import type { DeleteService } from "../services/DeleteService";
 import { DeviceLockError } from "../services/DeviceLock";
@@ -47,6 +48,7 @@ export interface IpcServices {
     fileTransfer: FileTransfer;
     imagePipeline: ImagePipelineService;
     sync: SyncService;
+    snapshot: DeckSnapshotService;
     firmware: FirmwareService;
     deletes: DeleteService;
     plugins: PluginService;
@@ -68,6 +70,7 @@ export function registerIpcHandlers(services: IpcServices): void {
         fileTransfer,
         imagePipeline,
         sync,
+        snapshot,
         firmware,
         deletes,
         plugins,
@@ -276,20 +279,6 @@ export function registerIpcHandlers(services: IpcServices): void {
         await usb.disconnect();
         return { ok: true, data: undefined };
     });
-    register(channels.usb.deviceInfo, async () => {
-        if (!usb.connected) {
-            return { ok: true, data: null };
-        }
-        return { ok: true, data: await device.getDeviceInfo() };
-    });
-    register(channels.usb.listImages, async () => ({
-        ok: true,
-        data: await device.listImages(),
-    }));
-    register(channels.usb.listProfiles, async () => ({
-        ok: true,
-        data: await device.listProfiles(),
-    }));
     register(channels.usb.createProfile, async ({ name }) => {
         await withDeckWrite(() => device.createProfile(name));
         return { ok: true, data: undefined };
@@ -417,6 +406,12 @@ export function registerIpcHandlers(services: IpcServices): void {
     register(channels.sync.execute, async ({ plan, allowRemovals }) => ({
         ok: true,
         data: await sync.executePlan(plan, { allowRemovals: allowRemovals === true }),
+    }));
+
+    // --- deck snapshot (one pull for the Device view) -------------------
+    register(channels.deck.snapshot, async () => ({
+        ok: true,
+        data: await snapshot.snapshot(),
     }));
 
     // --- plugins (utility process per enabled plugin) -------------------

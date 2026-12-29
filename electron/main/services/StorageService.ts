@@ -13,6 +13,14 @@ import type { AppSettings } from "@shared/settings";
 import type { ReferenceHit, ReferenceQuery, ReferenceScanResult } from "@shared/ipc";
 import { isPluginHandle } from "@shared/plugins";
 import { crc32Upload } from "@shared/crc32";
+import type {
+    LibraryIconError,
+    LibraryPageError,
+    LibraryScan,
+    LocalIconSummary,
+    LocalPageSummary,
+    LocalProfileSummary,
+} from "@shared/deckSnapshot";
 
 export const DATA_DIR_ENV = "LUCYD_DECK_DATA_DIR";
 export const APP_DIR_NAME = "LucydDeck";
@@ -431,6 +439,110 @@ export class StorageService {
                 hash: this.pageArtifactOrNull(profile, item.id!)?.crc32,
             }))
             .sort((a, b) => Number(a.id) - Number(b.id));
+    }
+
+    /**
+     * Walk the library once and return everything inventory and planning need:
+     * page/icon hashes, the references found in pages and any page that could
+     * not be read. A page file is read and hashed once (through its artifact);
+     * no `listPages()` pass runs first, so nothing is hashed twice. No cache.
+     *
+     * Failing to list profiles or pages aborts the whole scan; an individual
+     * unreadable page stays in the inventory with an unknown hash and records
+     * an error so planning can fail closed.
+     */
+    scanLibrary(): LibraryScan {
+        let profileNames: string[];
+        try {
+            profileNames = this.listProfiles().map((profile) => profile.name);
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            throw new StorageError(`The library could not be read (profile list): ${message}`);
+        }
+
+        const referencedIcons = new Set<string>();
+        const pluginCommands = new Set<string>();
+        const pageErrors: LibraryPageError[] = [];
+        const profiles: LocalProfileSummary[] = [];
+
+        for (const name of profileNames) {
+            const dir = this.profileDir(name);
+            let entries: fs.Dirent[];
+            try {
+                entries = fs.readdirSync(dir, { withFileTypes: true });
+            } catch (error) {
+                const message = error instanceof Error ? error.message : String(error);
+                throw new StorageError(
+                    `The library could not be read (pages of "${name}"): ${message}`,
+                );
+            }
+
+            const pageFiles = entries
+                .filter((entry) => entry.isFile())
+                .map((entry) => ({ entry, id: pageIdFromFilename(entry.name) }))
+                .filter((item): item is { entry: fs.Dirent; id: string } => item.id !== null)
+                .sort((a, b) => Number(a.id) - Number(b.id));
+
+            const pages: LocalPageSummary[] = [];
+            for (const { entry, id } of pageFiles) {
+                const file = path.join(dir, entry.name);
+                const mtimeMs = safeMtimeMs(file);
+                try {
+                    const artifact = this.loadPageArtifact(name, id);
+                    for (const button of Object.values(artifact.page.buttons)) {
+                        if (button.imageName) {
+                            referencedIcons.add(button.imageName);
+                        }
+                        for (const step of button.click) {
+                            if (step.startsWith("CMD:")) {
+                                const body = step.slice("CMD:".length);
+                                const separator = body.indexOf(":");
+                                // Only a well-formed handle:command is a plugin
+                                // step; a legacy `CMD:explorer.exe` has no plugin.
+                                if (separator > 0 && isPluginHandle(body.slice(0, separator))) {
+                                    pluginCommands.add(body);
+                                }
+                            }
+                        }
+                    }
+                    pages.push({ id, mtimeMs, hash: artifact.crc32 });
+                } catch (error) {
+                    const message = error instanceof Error ? error.message : String(error);
+                    pageErrors.push({ profile: name, id, message });
+                    log.warn(`[storage] library scan skipped ${name}/${id}.json: ${message}`);
+                    pages.push({ id, mtimeMs });
+                }
+            }
+            profiles.push({ name, pages });
+        }
+
+        const icons: LocalIconSummary[] = [];
+        const iconErrors: LibraryIconError[] = [];
+        let iconFiles: Array<{ name: string; path: string }>;
+        try {
+            iconFiles = this.listIconFiles();
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            throw new StorageError(`The library could not be read (icon list): ${message}`);
+        }
+        for (const icon of iconFiles) {
+            try {
+                icons.push({ name: icon.name, hash: this.iconHash(icon.name) });
+            } catch (error) {
+                const message = error instanceof Error ? error.message : String(error);
+                iconErrors.push({ name: icon.name, message });
+                log.warn(`[storage] library scan skipped icon "${icon.name}": ${message}`);
+                icons.push({ name: icon.name, hash: null });
+            }
+        }
+
+        return {
+            inventory: { profiles, icons },
+            referencedIcons: [...referencedIcons],
+            pluginCommands: [...pluginCommands],
+            pageErrors,
+            iconErrors,
+        };
     }
 
     /**

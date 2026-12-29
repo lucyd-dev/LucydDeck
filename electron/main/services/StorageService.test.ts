@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import log from "electron-log/main";
 import { serializePageConfig } from "@shared/schema";
 import {
     DATA_DIR_ENV,
@@ -12,6 +13,7 @@ import {
     resolveDataDir,
 } from "./StorageService";
 import { crc32Upload } from "@shared/crc32";
+import { createPageArtifact } from "@shared/artifact";
 
 vi.mock("electron-log/main", () => ({
     default: {
@@ -583,6 +585,146 @@ describe("StorageService reference scan", () => {
     it("reports itself whole when every page reads", () => {
         saveSteps("main", "0", [], "github");
         expect(storage.scanReferences({ kind: "icon", name: "github" }).partial).toBe(false);
+    });
+});
+
+describe("StorageService library scan", () => {
+    let dataDir = "";
+    let storage: StorageService;
+
+    beforeEach(() => {
+        dataDir = tempDataDir();
+        storage = new StorageService({ dataDir });
+        storage.ensureLayout();
+        vi.mocked(log.warn).mockClear();
+    });
+
+    afterEach(() => {
+        fs.rmSync(dataDir, { recursive: true, force: true });
+    });
+
+    function artifactHash(profile: string, id: string, page: { buttons: Record<string, unknown> }) {
+        const result = createPageArtifact(profile, id, page as never);
+        if (!result.ok) {
+            throw new Error(result.errors.join("; "));
+        }
+        return result.artifact.crc32;
+    }
+
+    it("walks profiles, pages and icons once with hashes and reference facts", () => {
+        storage.createProfile("main");
+        storage.createProfile("work");
+        const mainPage = {
+            buttons: {
+                "0": {
+                    imageName: "ghost",
+                    click: ["CMD:hello:greet", "CMD:explorer.exe", "DELAY:5"],
+                },
+            },
+        };
+        storage.savePage("main", "0", mainPage as never);
+        storage.savePage("main", "1", { buttons: {} });
+        storage.savePage("work", "0", { buttons: {} });
+        const png = Buffer.from([1, 2, 3]);
+        fs.writeFileSync(path.join(storage.iconsDir(), "github.png"), png);
+
+        const loadArtifact = vi.spyOn(storage, "loadPageArtifact");
+        const iconHash = vi.spyOn(storage, "iconHash");
+        const listPages = vi.spyOn(storage, "listPages");
+
+        const scan = storage.scanLibrary();
+
+        expect(loadArtifact).toHaveBeenCalledTimes(3);
+        expect(iconHash).toHaveBeenCalledTimes(1);
+        expect(listPages).not.toHaveBeenCalled();
+        expect(scan.pageErrors).toEqual([]);
+        expect(scan.iconErrors).toEqual([]);
+        expect(scan.referencedIcons).toEqual(["ghost"]);
+        expect(scan.pluginCommands).toEqual(["hello:greet"]);
+        expect(scan.inventory).toEqual({
+            profiles: [
+                {
+                    name: "main",
+                    pages: [
+                        {
+                            id: "0",
+                            mtimeMs: expect.any(Number),
+                            hash: artifactHash("main", "0", mainPage),
+                        },
+                        {
+                            id: "1",
+                            mtimeMs: expect.any(Number),
+                            hash: artifactHash("main", "1", { buttons: {} }),
+                        },
+                    ],
+                },
+                {
+                    name: "work",
+                    pages: [
+                        {
+                            id: "0",
+                            mtimeMs: expect.any(Number),
+                            hash: artifactHash("work", "0", { buttons: {} }),
+                        },
+                    ],
+                },
+            ],
+            icons: [{ name: "github", hash: crc32Upload(new Uint8Array(png)) }],
+        });
+    });
+
+    it("keeps an unreadable page with an unknown hash and records the error", () => {
+        storage.createProfile("main");
+        fs.writeFileSync(path.join(dataDir, "profiles", "main", "0.json"), "{not json");
+        fs.writeFileSync(path.join(dataDir, "profiles", "main", "1.json"), '{"buttons":{}}');
+        fs.writeFileSync(path.join(dataDir, "profiles", "main", "2.json"), '{"buttons":{"99":{}}}');
+
+        const scan = storage.scanLibrary();
+
+        expect(scan.inventory.profiles).toEqual([
+            {
+                name: "main",
+                pages: [
+                    { id: "0", mtimeMs: expect.any(Number) },
+                    { id: "1", mtimeMs: expect.any(Number), hash: expect.any(Number) },
+                    { id: "2", mtimeMs: expect.any(Number) },
+                ],
+            },
+        ]);
+        expect(scan.pageErrors.map((error) => `${error.profile}/${error.id}`)).toEqual([
+            "main/0",
+            "main/2",
+        ]);
+        expect(scan.pageErrors[0].message).toContain("could not be read");
+        expect(scan.pageErrors[1].message).toContain("is invalid");
+        expect(vi.mocked(log.warn)).toHaveBeenCalledWith(expect.stringContaining("main/0.json"));
+        expect(vi.mocked(log.warn)).toHaveBeenCalledWith(expect.stringContaining("main/2.json"));
+    });
+
+    it("records an icon that cannot be hashed without failing the scan", () => {
+        storage.createProfile("main");
+        fs.writeFileSync(path.join(storage.iconsDir(), "CON.png"), Buffer.from([1]));
+        fs.writeFileSync(path.join(storage.iconsDir(), "good.png"), Buffer.from([2]));
+
+        const scan = storage.scanLibrary();
+
+        expect(scan.inventory.icons).toEqual([
+            { name: "CON", hash: null },
+            { name: "good", hash: crc32Upload(Uint8Array.from([2])) },
+        ]);
+        expect(scan.iconErrors).toHaveLength(1);
+        expect(scan.iconErrors[0].name).toBe("CON");
+        expect(vi.mocked(log.warn)).toHaveBeenCalledWith(expect.stringContaining('icon "CON"'));
+    });
+
+    it("fails the whole scan when profiles cannot be listed", () => {
+        vi.spyOn(storage, "listProfiles").mockImplementation(() => {
+            throw new Error("EACCES");
+        });
+
+        expect(() => storage.scanLibrary()).toThrow(
+            /The library could not be read \(profile list\): EACCES/,
+        );
     });
 });
 

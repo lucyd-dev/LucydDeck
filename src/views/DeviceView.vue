@@ -22,6 +22,7 @@ import { useConfirmStore } from "@/stores/confirmStore";
 import { useDeviceStore } from "@/stores/deviceStore";
 import { useFirmwareStore } from "@/stores/firmwareStore";
 import { useUsbStore } from "@/stores/usbStore";
+import { reviewEmptyState } from "@/views/deviceReview";
 import { DEFAULT_DEVICE_SECTION, DEVICE_SECTION_IDS } from "@/views/deviceSections";
 
 const confirm = useConfirmStore();
@@ -43,6 +44,7 @@ const profileGroups = computed(() =>
 const iconRows = computed(() => device.inventory.filter((row) => row.kind === "icon"));
 
 const planOperations = computed(() => device.operations);
+const reviewEmpty = computed(() => reviewEmptyState(device.planError));
 const deviceOnlyCount = computed(
     () =>
         device.inventory.filter((row) => row.kind !== "profile" && row.state === "device-only")
@@ -146,7 +148,9 @@ watch(
                     <span>{{ usb.connected ? "Disconnect" : "Connect" }}</span>
                 </Button>
                 <Button
-                    :disabled="!usb.connected || device.loading || firmware.installing"
+                    :disabled="
+                        !usb.connected || device.loading || firmware.installing || usb.syncing
+                    "
                     :loading="device.loading"
                     @click="device.refresh()"
                 >
@@ -408,8 +412,8 @@ watch(
                 <EmptyState
                     v-if="device.plan === null"
                     :icon="RefreshCw"
-                    title="No review loaded"
-                    description="Connect and refresh the deck to plan the next sync."
+                    :title="reviewEmpty.title"
+                    :description="reviewEmpty.description"
                     compact
                 />
 
