@@ -58,7 +58,9 @@ version bumps but do not appear as changelog sections.
 npm install
 npm run dev          # start the Vite + Electron dev environment
 npm run lint         # ESLint (flat config, --max-warnings=0)
+npm run format:check # Prettier formatting check
 npm run typecheck    # vue-tsc --noEmit
+npm run test         # Vitest unit tests
 npm run build        # typecheck + production renderer build
 npm run dist         # package for all platforms
 ```
@@ -67,9 +69,9 @@ npm run dist         # package for all platforms
 
 1. Branch off `main` (e.g. `feature/my-change`).
 2. Make small, focused commits following Conventional Commits.
-3. Open a pull request to `main`. CI runs lint, format checking, typecheck, and
-   a build/package matrix on Ubuntu and Windows, and commitlint validates your
-   commit messages.
+3. Open a pull request to `main`. CI runs lint, format checking, typecheck,
+   tests, and a build/package matrix on Ubuntu and Windows, and commitlint
+   validates your commit messages.
 
 ## Review standards
 
