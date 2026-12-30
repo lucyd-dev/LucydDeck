@@ -138,6 +138,8 @@ export class UsbService {
     private readonly backoffMs: number[];
 
     private connection: HidConnection | null = null;
+    /** Close still in flight after `connection` was cleared for teardown. */
+    private closing: Promise<void> | null = null;
     /** Last device descriptor matched by `connect`; kept while the HID handle drops. */
     private lastDevice: HidDescriptorLike | null = null;
     private readonly sequence = new SequenceProvider();
@@ -361,6 +363,9 @@ export class UsbService {
         this.rejectAll(new UsbError("Device disconnected", UsbErrorCodes.NotConnected));
         // Keep the host sequence across disconnects; see `SequenceProvider`.
         await this.teardownConnection();
+        if (this.closing !== null) {
+            await this.closing;
+        }
         this.setStatus({ state: DeviceState.Disconnected, label: "No device connected" });
     }
 
@@ -368,11 +373,20 @@ export class UsbService {
         const connection = this.connection;
         this.connection = null;
         if (!connection) {
-            return Promise.resolve();
+            return this.closing ?? Promise.resolve();
         }
-        return connection.close().catch((error: unknown) => {
-            log.warn(`[usb] close failed: ${String(error)}`);
-        });
+        const closing = connection
+            .close()
+            .catch((error: unknown) => {
+                log.warn(`[usb] close failed: ${String(error)}`);
+            })
+            .finally(() => {
+                if (this.closing === closing) {
+                    this.closing = null;
+                }
+            }) as Promise<void>;
+        this.closing = closing;
+        return closing;
     }
 
     private handleTransportError(error: unknown): void {
