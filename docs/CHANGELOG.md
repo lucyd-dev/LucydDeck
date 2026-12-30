@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.3.0](https://github.com/lucyd-dev/LucydDeck/compare/lucyddeck-v0.2.0...lucyddeck-v0.3.0) (2026-12-30)
+
+
+### Features
+
+* **deck:** one deck snapshot owns what the app knows about the deck ([#32](https://github.com/lucyd-dev/LucydDeck/issues/32)) ([#54](https://github.com/lucyd-dev/LucydDeck/issues/54)) ([4b9d5a4](https://github.com/lucyd-dev/LucydDeck/commit/4b9d5a4a9d4db0837e6f0876f79820fa4fa00575))
+* **ui:** complete UX foundation across navigation, device and editor ([#57](https://github.com/lucyd-dev/LucydDeck/issues/57)) ([b0618b8](https://github.com/lucyd-dev/LucydDeck/commit/b0618b8e25606cff31c1195876b001013f5b162c))
+
+
+### Bug Fixes
+
+* **ci:** upload release assets per platform ([#53](https://github.com/lucyd-dev/LucydDeck/issues/53)) ([96e577f](https://github.com/lucyd-dev/LucydDeck/commit/96e577fe3f23685ad3d8176843db4b9cb59deb4a))
+* **firmware:** harden local flash port, return wait and quit with deck ([#65](https://github.com/lucyd-dev/LucydDeck/issues/65)) ([1bf0f50](https://github.com/lucyd-dev/LucydDeck/commit/1bf0f503484ead383e0c189e96edeefc97951317))
+
 ## [0.2.0](https://github.com/lucyd-dev/LucydDeck/compare/lucyddeck-v0.1.0...lucyddeck-v0.2.0) (2026-12-29)
 
 
