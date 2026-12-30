@@ -351,7 +351,30 @@ describe("PluginService", () => {
         notify.mockClear();
 
         expect(notified.list()).toEqual(expect.any(Array));
+        const inspected = await notified.inspect(writeSource(root, { version: "2.0.0" }));
+        expect(inspected?.valid).toBe(true);
+        const empty = path.join(root, "empty-inspect");
+        fs.mkdirSync(empty);
+        const invalid = await notified.inspect(empty);
+        expect(invalid?.valid).toBe(false);
         expect(notify).not.toHaveBeenCalled();
+        notify.mockClear();
+
+        const failingInspect = new PluginService({
+            storage,
+            host,
+            notify,
+            dialogs: {
+                pickPluginFolder: async () => {
+                    throw new Error("picker failed");
+                },
+            },
+        });
+        await expect(failingInspect.inspect()).rejects.toThrow("picker failed");
+        expect(notify).toHaveBeenCalledWith({
+            level: "error",
+            message: "picker failed",
+        });
     });
 
     it("finds local pages that run a plugin command", async () => {

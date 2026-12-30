@@ -41,7 +41,7 @@ export class SettingsService {
         };
     }
 
-    set(patch: Partial<AppSettings> | unknown): SettingsSnapshot {
+    set(patch: Partial<AppSettings>): SettingsSnapshot {
         this.storage.setAppSettings(patch);
         return this.get();
     }

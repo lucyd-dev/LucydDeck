@@ -579,12 +579,14 @@ function buildChannelNames(): ChannelNamesByGroup {
 export const channels: ChannelNamesByGroup = buildChannelNames();
 
 /** All request channel names, for the uniqueness test and debug tooling. */
-export function listChannels(): readonly string[] {
-    return Object.values(channelMap).flatMap((group) =>
-        Object.values(
-            group as Record<string, ChannelSpec<string, unknown, unknown, unknown[]>>,
-        ).map((spec) => spec.name),
-    );
+export function listChannels(): readonly IpcChannel[] {
+    const names: IpcChannel[] = [];
+    for (const group of Object.values(channelMap)) {
+        for (const spec of Object.values(group)) {
+            names.push(spec.name);
+        }
+    }
+    return names;
 }
 
 /** All event channel names, for the uniqueness test and debug tooling. */

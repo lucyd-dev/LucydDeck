@@ -45,7 +45,7 @@ describe("shared/ipc contract", () => {
     });
 
     it("does not collide request and event channel namespaces", () => {
-        const requests = new Set(listChannels());
+        const requests = new Set<string>(listChannels());
         let collision: string | null = null;
         for (const event of listEventChannels()) {
             if (requests.has(event)) {

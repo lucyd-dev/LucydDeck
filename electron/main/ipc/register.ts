@@ -1,7 +1,7 @@
 import { ipcMain } from "electron";
 import log from "electron-log/main";
 import { channels, listChannels } from "@shared/ipc";
-import type { IpcChannel, RequestFor, ResponseDataFor } from "@shared/ipc";
+import type { IpcChannel, IpcResponse, RequestFor, ResponseDataFor } from "@shared/ipc";
 import type { StorageService } from "../services/StorageService";
 import type { ImagePipelineService } from "../services/ImagePipelineService";
 import type { DeckService } from "../services/DeckService";
@@ -14,14 +14,54 @@ import { errorText } from "../services/NotificationPort";
 import { failureEnvelope, successEnvelope } from "./envelope";
 
 export interface IpcServices {
-    storage: StorageService;
-    imagePipeline: ImagePipelineService;
-    deck: DeckService;
-    settings: SettingsService;
-    firmware: FirmwareSession;
-    deletes: DeleteService;
-    plugins: PluginService;
-    commands: CommandRouter;
+    storage: Pick<
+        StorageService,
+        | "listProfiles"
+        | "createProfile"
+        | "renameProfile"
+        | "listPages"
+        | "loadPage"
+        | "savePageFromEditor"
+        | "exportProfile"
+        | "importProfile"
+        | "getDefaultProfile"
+        | "setDefaultProfile"
+        | "scanReferences"
+    >;
+    imagePipeline: Pick<
+        ImagePipelineService,
+        "listIcons" | "importIcons" | "importIconData" | "previewIcon"
+    >;
+    deck: Pick<
+        DeckService,
+        | "executeSync"
+        | "snapshot"
+        | "status"
+        | "connect"
+        | "disconnect"
+        | "createProfile"
+        | "renameProfile"
+        | "setActiveProfile"
+        | "setActivePage"
+        | "uploadPage"
+        | "uploadIcon"
+        | "deleteFile"
+    >;
+    settings: Pick<SettingsService, "get" | "set" | "revealDataFolder" | "openLogsFolder">;
+    firmware: Pick<FirmwareSession, "state" | "check" | "start" | "retry" | "cancel">;
+    deletes: Pick<DeleteService, "deletePage" | "deleteIcon" | "deleteProfile">;
+    plugins: Pick<
+        PluginService,
+        | "list"
+        | "inspect"
+        | "install"
+        | "setEnabled"
+        | "restart"
+        | "remove"
+        | "getConfig"
+        | "setConfig"
+    >;
+    commands: Pick<CommandRouter, "invoke">;
 }
 
 /** One use case per request channel: returns the response data or throws. */
@@ -109,17 +149,24 @@ function createUseCases(services: IpcServices): IpcUseCases {
  * Register one ipcMain.handle per channel. The adapter maps each wire channel
  * to its use case and owns only the success/error envelope and failure log.
  */
+async function dispatch<C extends IpcChannel>(
+    useCases: IpcUseCases,
+    channel: C,
+    rawPayload: unknown,
+): Promise<IpcResponse<ResponseDataFor<C>>> {
+    try {
+        return successEnvelope(await useCases[channel](rawPayload as RequestFor<C>));
+    } catch (error) {
+        log.error(`[ipc] "${channel}" failed: ${errorText(error)}`);
+        return failureEnvelope(error);
+    }
+}
+
 export function register(useCases: IpcUseCases): void {
-    for (const channel of listChannels() as IpcChannel[]) {
-        const useCase = useCases[channel] as (payload: unknown) => unknown;
-        ipcMain.handle(channel, async (_event, rawPayload: unknown) => {
-            try {
-                return successEnvelope(await useCase(rawPayload));
-            } catch (error) {
-                log.error(`[ipc] "${channel}" failed: ${errorText(error)}`);
-                return failureEnvelope(error);
-            }
-        });
+    for (const channel of listChannels()) {
+        ipcMain.handle(channel, (_event, rawPayload: unknown) =>
+            dispatch(useCases, channel, rawPayload),
+        );
     }
 }
 

@@ -630,13 +630,11 @@ describe("StorageService library scan", () => {
         fs.writeFileSync(path.join(storage.iconsDir(), "github.png"), png);
 
         const loadArtifact = vi.spyOn(storage, "loadPageArtifact");
-        const iconHash = vi.spyOn(storage, "iconHash");
         const listPages = vi.spyOn(storage, "listPages");
 
         const scan = storage.scanLibrary();
 
         expect(loadArtifact).toHaveBeenCalledTimes(3);
-        expect(iconHash).not.toHaveBeenCalled();
         expect(listPages).not.toHaveBeenCalled();
         expect(scan.pageErrors).toEqual([]);
         expect(scan.iconErrors).toEqual([]);
@@ -792,13 +790,24 @@ describe("StorageService library scan", () => {
     });
 
     it("fails the whole scan when profiles cannot be listed", () => {
-        vi.spyOn(storage, "listProfiles").mockImplementation(() => {
-            throw new Error("EACCES");
-        });
+        const original = fs.readdirSync.bind(fs);
+        const profilesDir = path.join(dataDir, "profiles");
+        const readdir = vi.spyOn(fs, "readdirSync").mockImplementation(((
+            ...args: Parameters<typeof fs.readdirSync>
+        ) => {
+            if (String(args[0]) === profilesDir) {
+                throw new Error("EACCES");
+            }
+            return original(...args);
+        }) as typeof fs.readdirSync);
 
-        expect(() => storage.scanLibrary()).toThrow(
-            /The library could not be read \(profile list\): EACCES/,
-        );
+        try {
+            expect(() => storage.scanLibrary()).toThrow(
+                /The library could not be read \(profile list\): EACCES/,
+            );
+        } finally {
+            readdir.mockRestore();
+        }
     });
 });
 
@@ -867,6 +876,36 @@ describe("StorageService page use case and notices", () => {
 
         expect(scan.pageErrors).toHaveLength(1);
         expect(notify).not.toHaveBeenCalled();
+    });
+
+    it("notifies a failed save while an async export dialog is still open", async () => {
+        let resolveExport!: (value: string | null) => void;
+        const exportingStorage = new StorageService({
+            dataDir,
+            notify,
+            dialogs: {
+                pickExportDirectory: () =>
+                    new Promise<string | null>((resolve) => {
+                        resolveExport = resolve;
+                    }),
+                pickImportDirectory: async () => null,
+            },
+        });
+        notify.mockClear();
+
+        const exporting = exportingStorage.exportProfile("main");
+        expect(() =>
+            exportingStorage.savePageFromEditor("main", "1", { buttons: { "99": {} } } as never),
+        ).toThrow(/Page config is invalid/);
+        expect(notify).toHaveBeenCalledTimes(1);
+        expect(notify).toHaveBeenCalledWith({
+            level: "error",
+            message: expect.stringContaining("Page config is invalid"),
+        });
+
+        const destination = path.join(dataDir, "exported");
+        resolveExport(destination);
+        await expect(exporting).resolves.toEqual({ path: destination });
     });
 });
 

@@ -115,7 +115,6 @@ export class StorageService {
     readonly dataDir: string;
     private readonly dialogs?: StorageDialogs;
     private readonly notify?: ToastNotifier;
-    private useCaseDepth = 0;
 
     constructor(options: StorageServiceOptions = {}) {
         this.dataDir = options.dataDir ?? resolveDataDir();
@@ -123,44 +122,21 @@ export class StorageService {
         this.notify = options.notify;
     }
 
-    private notifyFailure(error: unknown): void {
-        if (this.useCaseDepth > 1) {
-            return;
-        }
-        this.notify?.({ level: "error", message: errorText(error) });
-    }
-
     private runUseCase<T>(run: () => T): T {
-        this.useCaseDepth++;
         try {
             return run();
         } catch (error) {
-            this.notifyFailure(error);
+            this.notify?.({ level: "error", message: errorText(error) });
             throw error;
-        } finally {
-            this.useCaseDepth--;
         }
     }
 
     private async runAsyncUseCase<T>(run: () => Promise<T>): Promise<T> {
-        this.useCaseDepth++;
         try {
             return await run();
         } catch (error) {
-            this.notifyFailure(error);
+            this.notify?.({ level: "error", message: errorText(error) });
             throw error;
-        } finally {
-            this.useCaseDepth--;
-        }
-    }
-
-    /** Run internal work without turning inner use-case failures into toasts. */
-    private runInternal<T>(run: () => T): T {
-        this.useCaseDepth++;
-        try {
-            return run();
-        } finally {
-            this.useCaseDepth--;
         }
     }
 
@@ -188,19 +164,6 @@ export class StorageService {
             throw new StorageError(`Invalid icon name: "${base}"`);
         }
         return path.join(this.iconsDir(), `${base}.png`);
-    }
-
-    /**
-     * CRC-32 of a stored icon file (matches the device list hash), or `null`
-     * when the file does not exist. Uses the same read-and-hash helper as the
-     * library scan so the algorithm cannot drift.
-     */
-    iconHash(name: string): Crc32 | null {
-        const file = this.iconFilePath(name);
-        if (!fs.existsSync(file)) {
-            return null;
-        }
-        return this.readIconData(file).hash;
     }
 
     /** Read one icon file once and hash the exact bytes read. */
@@ -535,13 +498,13 @@ export class StorageService {
      * an error so planning can fail closed.
      */
     scanLibrary(): LibrarySnapshot {
-        return this.runInternal(() => this.scanLibraryCore());
+        return this.scanLibraryCore();
     }
 
     private scanLibraryCore(): LibrarySnapshot {
         let profileNames: string[];
         try {
-            profileNames = this.listProfiles().map((profile) => profile.name);
+            profileNames = this.listProfilesCore().map((profile) => profile.name);
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             throw new StorageError(`The library could not be read (profile list): ${message}`);

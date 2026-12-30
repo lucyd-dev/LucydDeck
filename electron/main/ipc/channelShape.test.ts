@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { channels, listChannels } from "@shared/ipc";
-import type { IpcChannel, SettingsSnapshot } from "@shared/ipc";
+import type { IpcChannel, PluginMeta, SettingsSnapshot } from "@shared/ipc";
 import type { DeckSnapshot } from "@shared/deckSnapshot";
+import type { SyncResult } from "@shared/sync";
 import { DeviceState } from "@shared/ipc";
 import { idleFirmwareState } from "@shared/firmware";
 import { DEFAULT_APP_SETTINGS } from "@shared/settings";
@@ -41,7 +42,7 @@ const DELETE_RESULT = {
 } as const;
 const ICON = { name: "github", hash: 5678 };
 const ICON_PREVIEW = { name: "github", dataUrl: "data:image/png;base64,AA==" };
-const SYNC_RESULT = {
+const SYNC_RESULT: SyncResult = {
     createdProfiles: [],
     renamedProfiles: [],
     uploadedPages: [],
@@ -50,7 +51,7 @@ const SYNC_RESULT = {
     removedIcons: [],
     removedProfiles: [],
     activeProfile: null,
-} as const;
+};
 const SNAPSHOT = {
     info: null,
     device: { profiles: [], icons: [] },
@@ -69,7 +70,7 @@ const SETTINGS: SettingsSnapshot = {
     repository: "https://github.com/lucyd-dev/LucydDeck",
     license: "MIT",
 };
-const PLUGIN = {
+const PLUGIN: PluginMeta = {
     handle: "hello",
     name: "Hello",
     description: "Example",
@@ -81,7 +82,7 @@ const PLUGIN = {
     error: null,
     commands: [{ name: "greet", title: "Say hello" }],
     hasConfig: true,
-} as const;
+};
 const INSPECT = {
     path: "/tmp/plugin",
     manifest: null,
@@ -183,6 +184,17 @@ function fakeServices() {
     };
 }
 
+const updaterChannels = [channels.updater.state, channels.updater.check] as const;
+type UpdaterChannel = (typeof updaterChannels)[number];
+type SuccessChannel = Exclude<IpcChannel, UpdaterChannel>;
+
+function successChannels(): SuccessChannel[] {
+    const updater: readonly string[] = updaterChannels;
+    return listChannels().filter(
+        (channel): channel is SuccessChannel => !updater.includes(channel),
+    );
+}
+
 interface ChannelCase {
     payload: unknown;
     data: unknown;
@@ -190,7 +202,7 @@ interface ChannelCase {
     args: unknown[];
 }
 
-function channelCases(parts: ReturnType<typeof fakeServices>): Record<IpcChannel, ChannelCase> {
+function channelCases(parts: ReturnType<typeof fakeServices>): Record<SuccessChannel, ChannelCase> {
     const { storage, imagePipeline, deck, settings, deletes, plugins, commands, firmware } = parts;
     return {
         [channels.storage.listProfiles]: {
@@ -451,18 +463,6 @@ function channelCases(parts: ReturnType<typeof fakeServices>): Record<IpcChannel
             spy: commands.invoke,
             args: ["hello", "greet"],
         },
-        [channels.updater.state]: {
-            payload: undefined,
-            data: undefined,
-            spy: vi.fn(),
-            args: [],
-        },
-        [channels.updater.check]: {
-            payload: undefined,
-            data: undefined,
-            spy: vi.fn(),
-            args: [],
-        },
         [channels.firmware.getState]: {
             payload: undefined,
             data: FIRMWARE_STATE,
@@ -516,102 +516,50 @@ describe("IPC channel shapes", () => {
     beforeEach(() => {
         mocks.handlers.clear();
         parts = fakeServices();
-        registerIpcHandlers({
-            ...parts.services,
-            ...({} as Record<string, never>),
-        } as never);
+        registerIpcHandlers(parts.services);
     });
 
     it("registers exactly one handler for every channel and no extras", () => {
         expect([...mocks.handlers.keys()].sort()).toEqual([...listChannels()].sort());
     });
 
-    it("has a case for every channel", () => {
-        expect(Object.keys(channelCases(parts)).sort()).toEqual([...listChannels()].sort());
+    it("covers every channel with a success case or the updater error case", () => {
+        expect([...Object.keys(channelCases(parts)), ...updaterChannels].sort()).toEqual(
+            [...listChannels()].sort(),
+        );
     });
 
-    it.each<[IpcChannel, string]>(
-        [
-            "storage:listProfiles",
-            "storage:createProfile",
-            "storage:renameProfile",
-            "storage:listPages",
-            "storage:loadPage",
-            "storage:savePage",
-            "storage:exportProfile",
-            "storage:importProfile",
-            "storage:getDefaultProfile",
-            "storage:setDefaultProfile",
-            "storage:scanReferences",
-            "delete:page",
-            "delete:icon",
-            "delete:profile",
-            "icons:list",
-            "icons:import",
-            "icons:importData",
-            "icons:preview",
-            "sync:execute",
-            "deck:snapshot",
-            "usb:status",
-            "usb:connect",
-            "usb:disconnect",
-            "usb:createProfile",
-            "usb:renameProfile",
-            "usb:setActiveProfile",
-            "usb:setActivePage",
-            "usb:uploadPage",
-            "usb:uploadIcon",
-            "usb:deleteFile",
-            "settings:get",
-            "settings:set",
-            "settings:revealDataFolder",
-            "settings:openLogsFolder",
-            "plugins:list",
-            "plugins:inspect",
-            "plugins:install",
-            "plugins:setEnabled",
-            "plugins:restart",
-            "plugins:remove",
-            "plugins:getConfig",
-            "plugins:setConfig",
-            "plugins:invoke",
-            "firmware:getState",
-            "firmware:check",
-            "firmware:update",
-            "firmware:flashLocal",
-            "firmware:retry",
-            "firmware:cancel",
-        ].map((channel) => [channel as IpcChannel, channel]),
-    )("maps %s to its use case and returns the envelope shape", async (channel) => {
-        const testCase = channelCases(parts)[channel];
-        for (const value of Object.values(parts)) {
-            if (typeof value === "object" && value !== null) {
-                for (const method of Object.values(value)) {
-                    if (typeof method === "function" && "mockClear" in method) {
-                        (method as ReturnType<typeof vi.fn>).mockClear();
+    it.each(successChannels())(
+        "maps %s to its use case and returns the envelope shape",
+        async (channel) => {
+            const testCase = channelCases(parts)[channel];
+            for (const value of Object.values(parts)) {
+                if (typeof value === "object" && value !== null) {
+                    for (const method of Object.values(value)) {
+                        if (typeof method === "function" && "mockClear" in method) {
+                            (method as ReturnType<typeof vi.fn>).mockClear();
+                        }
                     }
                 }
             }
-        }
 
-        const result = await invoke(channel, testCase.payload);
+            const result = await invoke(channel, testCase.payload);
 
-        expect(result).toEqual({ ok: true, data: testCase.data });
-        if (testCase.spy.mock.calls.length > 0) {
+            expect(result).toEqual({ ok: true, data: testCase.data });
+            expect(testCase.spy).toHaveBeenCalledTimes(1);
             expect(testCase.spy).toHaveBeenCalledWith(...testCase.args);
-        }
-    });
+        },
+    );
 
-    it("returns the error envelope shape for the updater stubs", async () => {
-        await expect(invoke(channels.updater.state, undefined)).resolves.toEqual({
-            ok: false,
-            error: "not implemented (Step 5)",
-        });
-        await expect(invoke(channels.updater.check, undefined)).resolves.toEqual({
-            ok: false,
-            error: "not implemented (Step 5)",
-        });
-    });
+    it.each(updaterChannels)(
+        "returns the error envelope shape for updater stub %s",
+        async (channel) => {
+            await expect(invoke(channel, undefined)).resolves.toEqual({
+                ok: false,
+                error: "not implemented (Step 5)",
+            });
+        },
+    );
 
     it("wraps a throwing use case in the error envelope and keeps its code", async () => {
         parts.deck.setActiveProfile.mockRejectedValueOnce(
