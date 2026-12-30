@@ -232,6 +232,78 @@ describe("RomPortLocator", () => {
         await expect(locator.waitFor(recorded)).resolves.toEqual(romLoader);
     });
 
+    it("stops a cancelled poll and keeps replacement state per fingerprint", async () => {
+        const appCdc: SerialPortInfoLike = {
+            path: "/dev/ttyACM0",
+            serialNumber: "806599A5038C",
+            pnpId: "usb-Espressif_Systems_LucydDeck_806599A5038C-if01",
+            usbPath: "1-2",
+        };
+        const device = {
+            vendorId: 0x303a,
+            productId: 0x1001,
+            path: "/dev/hidraw0",
+            serialNumber: "806599A5038C",
+            product: "LucydDeck",
+        };
+        let releaseSleep: (() => void) | null = null;
+        const listPorts = vi
+            .fn<() => Promise<SerialPortInfoLike[]>>()
+            .mockResolvedValueOnce([appCdc])
+            .mockResolvedValueOnce([appCdc])
+            .mockResolvedValueOnce([appCdc])
+            .mockResolvedValueOnce([appCdc]);
+        const locator = new RomPortLocator({
+            listPorts,
+            resolveUsbPath: () => "1-2",
+            platform: "linux",
+            pollMs: 100,
+            timeoutMs: 15000,
+            sleep: () =>
+                new Promise<void>((resolve) => {
+                    releaseSleep = resolve;
+                }),
+        });
+        let cancelled = false;
+        let wake: (() => void) | null = null;
+        const cancel = {
+            get cancelled() {
+                return cancelled;
+            },
+            waitForCancel(): Promise<void> {
+                if (cancelled) {
+                    return Promise.resolve();
+                }
+                return new Promise<void>((resolve) => {
+                    wake = resolve;
+                });
+            },
+            cancel(): void {
+                cancelled = true;
+                wake?.();
+            },
+        };
+
+        const first = await locator.fingerprintFor(device);
+        const polling = locator.waitFor(first, cancel);
+        await vi.waitFor(() => expect(listPorts).toHaveBeenCalledTimes(2));
+        await vi.waitFor(() => expect(releaseSleep).not.toBeNull());
+
+        // The next operation records a fresh fingerprint while the old poll
+        // still waits for its sleep, then cancels the old poll.
+        const second = await locator.fingerprintFor(device);
+        cancel.cancel();
+        releaseSleep!();
+        await expect(polling).resolves.toBeNull();
+
+        // The old poll did not continue into another scan after the cancel.
+        expect(listPorts).toHaveBeenCalledTimes(3);
+        // The fresh fingerprint still treats the same running CDC as
+        // pre-handoff instead of filtering it as replaced.
+        await expect(locator.find(second)).resolves.toBeNull();
+        expect(listPorts).toHaveBeenCalledTimes(4);
+    });
+
     it("gives up after the timeout", async () => {
         let clock = 0;
         const locator = new RomPortLocator({

@@ -246,6 +246,42 @@ describe("selectRomPort", () => {
         expect(selectRomPort(recorded, [appCdc, romLoader])).toBe(romLoader);
     });
 
+    it("keeps a same-path port pre-handoff when a by-id name is missing on either side", () => {
+        const appCdc = port({
+            path: "/dev/ttyACM0",
+            serialNumber: "806599A5038C",
+            pnpId: "usb-Espressif_Systems_LucydDeck_806599A5038C-if01",
+        });
+        const withoutPnpId = port({
+            path: "/dev/ttyACM0",
+            serialNumber: "806599A5038C",
+        });
+        const withPnpId = port({
+            path: "/dev/ttyACM0",
+            serialNumber: "806599A5038C",
+            pnpId: "usb-Espressif_Systems_LucydDeck_806599A5038C-if01",
+        });
+
+        expect(
+            selectRomPort(
+                fingerprint({
+                    usbPath: null,
+                    preHandoffPorts: [{ path: appCdc.path, pnpId: appCdc.pnpId! }],
+                }),
+                [withoutPnpId],
+            ),
+        ).toBeNull();
+        expect(
+            selectRomPort(
+                fingerprint({
+                    usbPath: null,
+                    preHandoffPorts: [{ path: appCdc.path, pnpId: null }],
+                }),
+                [withPnpId],
+            ),
+        ).toBeNull();
+    });
+
     it("accepts the bootloader on another tty path while the pre-handoff CDC is still listed", () => {
         const appCdc = port({
             path: "/dev/ttyACM0",

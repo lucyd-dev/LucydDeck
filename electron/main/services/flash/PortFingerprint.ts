@@ -139,6 +139,10 @@ function isPreHandoffPort(fingerprint: DeckUsbFingerprint, port: SerialPortInfoL
         }
         const currentPnpId =
             typeof port.pnpId === "string" && port.pnpId !== "" ? port.pnpId : null;
+        // Without a by-id name on both sides there is no evidence the port
+        // re-enumerated; a missing name on either side cannot prove it is a
+        // new device, so keep treating the port as pre-handoff rather than
+        // risking acceptance of the still-listed CDC interface.
         if (pre.pnpId !== null && currentPnpId !== null) {
             return pre.pnpId === currentPnpId;
         }

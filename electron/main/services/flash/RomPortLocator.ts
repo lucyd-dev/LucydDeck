@@ -41,8 +41,12 @@ export class RomPortLocator {
     private readonly now: () => number;
     private readonly sleep: (ms: number) => Promise<void>;
     private readonly platform: NodeJS.Platform;
-    /** Pre-handoff ports seen gone or replaced since the fingerprint was taken. */
-    private readonly replacedPreHandoff = new Set<string>();
+    /**
+     * Pre-handoff ports seen gone or replaced since the fingerprint was taken,
+     * keyed by the fingerprint object so one operation's cancelled poll cannot
+     * change the filtering of a later operation's fresh fingerprint.
+     */
+    private readonly replacedPreHandoff = new WeakMap<DeckUsbFingerprint, Set<string>>();
 
     constructor(options: RomPortLocatorOptions = {}) {
         this.listPorts = options.listPorts ?? listSerialPorts;
@@ -57,7 +61,6 @@ export class RomPortLocator {
     /** Record the deck identity and every serial port present before the handoff. */
     async fingerprintFor(device: HidDescriptorLike): Promise<DeckUsbFingerprint> {
         const ports = await this.listPorts();
-        this.replacedPreHandoff.clear();
         return deckUsbFingerprint(device, this.resolveUsbPath, ports, this.platform);
     }
 
@@ -66,26 +69,44 @@ export class RomPortLocator {
         return this.scan(fingerprint);
     }
 
-    /** Poll until the bootloader port appears, or return `null` after the timeout. */
-    async waitFor(fingerprint: DeckUsbFingerprint): Promise<SerialPortInfoLike | null> {
+    /**
+     * Poll until the bootloader port appears, or return `null` after the
+     * timeout or once `cancel` is cancelled.
+     */
+    async waitFor(
+        fingerprint: DeckUsbFingerprint,
+        cancel?: { readonly cancelled: boolean; waitForCancel(): Promise<void> },
+    ): Promise<SerialPortInfoLike | null> {
+        const cancelled = (): boolean => cancel?.cancelled === true;
         const deadline = this.now() + this.timeoutMs;
         for (;;) {
+            if (cancelled()) {
+                return null;
+            }
             const match = await this.scan(fingerprint);
             if (match !== null) {
                 return match;
             }
-            if (this.now() >= deadline) {
+            if (cancelled() || this.now() >= deadline) {
                 return null;
             }
-            await this.sleep(this.pollMs);
+            if (cancel === undefined) {
+                await this.sleep(this.pollMs);
+            } else {
+                await Promise.race([
+                    this.sleep(this.pollMs),
+                    cancel.waitForCancel().then(() => undefined),
+                ]);
+            }
         }
     }
 
     private async scan(fingerprint: DeckUsbFingerprint): Promise<SerialPortInfoLike | null> {
         const ports = await this.listPorts();
-        this.trackReplacedPreHandoff(fingerprint, ports);
+        const replaced = this.replacedFor(fingerprint);
+        this.trackReplacedPreHandoff(fingerprint, replaced, ports);
         const preHandoffPorts = fingerprint.preHandoffPorts.filter(
-            (port) => !this.replacedPreHandoff.has(port.path),
+            (port) => !replaced.has(port.path),
         );
         const activeFingerprint =
             preHandoffPorts.length === fingerprint.preHandoffPorts.length
@@ -103,23 +124,36 @@ export class RomPortLocator {
      * new by-id identity. That releases its path for the ROM bootloader, which
      * commonly reuses the same `/dev/ttyACMN` node after the handoff.
      */
+    private replacedFor(fingerprint: DeckUsbFingerprint): Set<string> {
+        let replaced = this.replacedPreHandoff.get(fingerprint);
+        if (replaced === undefined) {
+            replaced = new Set<string>();
+            this.replacedPreHandoff.set(fingerprint, replaced);
+        }
+        return replaced;
+    }
+
     private trackReplacedPreHandoff(
         fingerprint: DeckUsbFingerprint,
+        replaced: Set<string>,
         ports: readonly SerialPortInfoLike[],
     ): void {
         for (const pre of fingerprint.preHandoffPorts) {
-            if (this.replacedPreHandoff.has(pre.path)) {
+            if (replaced.has(pre.path)) {
                 continue;
             }
             const current = ports.find((port) => port.path === pre.path);
             if (current === undefined) {
-                this.replacedPreHandoff.add(pre.path);
+                replaced.add(pre.path);
                 continue;
             }
             const currentPnpId =
                 typeof current.pnpId === "string" && current.pnpId !== "" ? current.pnpId : null;
+            // Only a by-id name on both sides can prove re-enumeration; with
+            // either side missing it, keep the port until its path leaves the
+            // bus instead of releasing a possibly still-listed CDC path.
             if (pre.pnpId !== null && currentPnpId !== null && currentPnpId !== pre.pnpId) {
-                this.replacedPreHandoff.add(pre.path);
+                replaced.add(pre.path);
             }
         }
     }
