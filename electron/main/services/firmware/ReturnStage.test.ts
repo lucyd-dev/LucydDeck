@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { FirmwareErrorCodes } from "@shared/firmware";
 import type { DeviceInfo } from "@shared/ipc";
-import { ReturnStage } from "./ReturnStage";
+import { DEFAULT_RETURN_TIMEOUT_MS, ReturnStage } from "./ReturnStage";
 
 const BOARD = "WAVESHARE_ESP32_S3_TOUCH_LCD_4_3";
 
@@ -78,6 +78,61 @@ describe("ReturnStage", () => {
         await expect(stage.run()).resolves.toMatchObject({ kind: "done" });
         expect(usb.connectCalls).toBe(3);
         expect(sleep).toHaveBeenCalledTimes(2);
+    });
+
+    it("waits through a slow usbipd re-attach after the write", async () => {
+        let clock = 0;
+        const usb = {
+            connected: false,
+            async connect(): Promise<void> {
+                if (clock >= 8100) {
+                    usb.connected = true;
+                    return;
+                }
+                throw new Error("usbipd has not re-attached the deck yet");
+            },
+        };
+        const stage = new ReturnStage({
+            usb,
+            deckReader: { read: async () => info({ firmwareVersion: "v0.5.0" }) },
+            sleep: async (ms) => {
+                clock += ms;
+            },
+            now: () => clock,
+        });
+
+        await expect(stage.run()).resolves.toEqual({
+            kind: "done",
+            installedVersion: "v0.5.0",
+            board: BOARD,
+            expectedMatched: false,
+        });
+        expect(clock).toBeGreaterThanOrEqual(8100);
+        expect(DEFAULT_RETURN_TIMEOUT_MS).toBeGreaterThan(8100);
+    });
+
+    it("still times out at the default wait when the deck never returns", async () => {
+        let clock = 0;
+        const usb = {
+            connected: false,
+            async connect(): Promise<void> {
+                throw new Error("no deck");
+            },
+        };
+        const stage = new ReturnStage({
+            usb,
+            deckReader: { read: async () => info() },
+            sleep: async (ms) => {
+                clock += ms;
+            },
+            now: () => clock,
+        });
+
+        await expect(stage.run()).resolves.toMatchObject({
+            kind: "error",
+            error: { code: FirmwareErrorCodes.NoReturn },
+        });
+        expect(clock).toBeGreaterThanOrEqual(DEFAULT_RETURN_TIMEOUT_MS);
     });
 
     it("times out with NoReturn and does not read the deck", async () => {

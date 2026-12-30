@@ -35,7 +35,7 @@ import type { FlashRunOutcome } from "./FlashSession";
 import { ImageStage } from "./ImageStage";
 import { ReleaseStage } from "./ReleaseStage";
 import type { UpdateOutcome } from "./ReleaseStage";
-import { ReturnStage } from "./ReturnStage";
+import { DEFAULT_RETURN_TIMEOUT_MS, ReturnStage } from "./ReturnStage";
 import type {
     CancelScope,
     FirmwareDeviceClient,
@@ -189,7 +189,7 @@ export class FirmwareSessionController implements FirmwareSession {
         this.returns = new ReturnStage({
             usb: options.usb,
             deckReader: this.deckReader,
-            returnTimeoutMs: options.returnTimeoutMs ?? 5000,
+            returnTimeoutMs: options.returnTimeoutMs ?? DEFAULT_RETURN_TIMEOUT_MS,
             connectPollMs,
             sleep,
             now,
