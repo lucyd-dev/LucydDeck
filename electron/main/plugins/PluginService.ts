@@ -15,6 +15,7 @@ import type {
     PluginMeta,
 } from "@shared/ipc";
 import type { StorageService } from "../services/StorageService";
+import { errorText, type ToastNotifier } from "../services/NotificationPort";
 import { readInstalledIcon, readInstalledManifest, readPluginFolder } from "./manifest";
 
 /**
@@ -63,6 +64,8 @@ export interface PluginServiceOptions {
     storage: StorageService;
     host: PluginServiceHost;
     dialogs?: PluginServiceDialogs;
+    /** User-visible error notices owned by the plugin use cases. */
+    notify?: ToastNotifier;
 }
 
 interface InstalledPlugin {
@@ -98,6 +101,7 @@ export class PluginService {
     private readonly storage: StorageService;
     private readonly host: PluginServiceHost;
     private readonly dialogs: PluginServiceDialogs | undefined;
+    private readonly notify: ToastNotifier | undefined;
     private readonly entries = new Map<string, InstalledPlugin>();
     private readonly listeners = new Set<(event: PluginEventPayload) => void>();
 
@@ -105,6 +109,7 @@ export class PluginService {
         this.storage = options.storage;
         this.host = options.host;
         this.dialogs = options.dialogs;
+        this.notify = options.notify;
         this.host.onEvent((event) => {
             switch (event.type) {
                 case "status":
@@ -152,8 +157,21 @@ export class PluginService {
             .sort((a, b) => a.name.localeCompare(b.name));
     }
 
+    private async withErrorToast<T>(run: () => Promise<T>): Promise<T> {
+        try {
+            return await run();
+        } catch (error) {
+            this.notify?.({ level: "error", message: errorText(error) });
+            throw error;
+        }
+    }
+
     /** Read a picked folder without touching disk; `null` when cancelled. */
-    async inspect(requestPath?: string): Promise<PluginInspectResult | null> {
+    inspect(requestPath?: string): Promise<PluginInspectResult | null> {
+        return this.withErrorToast(() => this.inspectCore(requestPath));
+    }
+
+    private async inspectCore(requestPath?: string): Promise<PluginInspectResult | null> {
         let folder = requestPath;
         if (folder === undefined || folder.trim() === "") {
             const picked = await this.dialogs?.pickPluginFolder();
@@ -191,7 +209,11 @@ export class PluginService {
      * and the enabled state when it replaces an installed handle. Starts the
      * plugin when it is enabled.
      */
-    async install(request: { path: string; replace?: boolean }): Promise<PluginMeta> {
+    install(request: { path: string; replace?: boolean }): Promise<PluginMeta> {
+        return this.withErrorToast(() => this.installCore(request));
+    }
+
+    private async installCore(request: { path: string; replace?: boolean }): Promise<PluginMeta> {
         const source = readPluginFolder(request.path);
         const handle = source.manifest.handle;
         const destination = this.storage.pluginDir(handle);
@@ -268,7 +290,11 @@ export class PluginService {
     }
 
     /** Stop, delete the folder (config and data included), forget the state. */
-    async remove(handle: string): Promise<void> {
+    remove(handle: string): Promise<void> {
+        return this.withErrorToast(() => this.removeCore(handle));
+    }
+
+    private async removeCore(handle: string): Promise<void> {
         this.discover();
         if (!this.entries.has(handle)) {
             throw new Error("This plugin is not installed");
@@ -281,7 +307,11 @@ export class PluginService {
         this.emit({ type: "registrations" });
     }
 
-    async setEnabled(handle: string, enabled: boolean): Promise<void> {
+    setEnabled(handle: string, enabled: boolean): Promise<void> {
+        return this.withErrorToast(() => this.setEnabledCore(handle, enabled));
+    }
+
+    private async setEnabledCore(handle: string, enabled: boolean): Promise<void> {
         this.discover();
         const entry = this.requireEntry(handle);
         if (enabled && entry.manifest === null) {
@@ -296,7 +326,11 @@ export class PluginService {
     }
 
     /** Retry a failed plugin (or restart a running one). */
-    async restart(handle: string): Promise<void> {
+    restart(handle: string): Promise<void> {
+        return this.withErrorToast(() => this.restartCore(handle));
+    }
+
+    private async restartCore(handle: string): Promise<void> {
         this.discover();
         const entry = this.requireEntry(handle);
         if (entry.manifest === null) {
@@ -315,7 +349,11 @@ export class PluginService {
     }
 
     /** Validate, persist and restart; a plugin reads config only at setup. */
-    async setConfig(handle: string, values: unknown): Promise<PluginConfigSnapshot> {
+    setConfig(handle: string, values: unknown): Promise<PluginConfigSnapshot> {
+        return this.withErrorToast(() => this.setConfigCore(handle, values));
+    }
+
+    private async setConfigCore(handle: string, values: unknown): Promise<PluginConfigSnapshot> {
         this.discover();
         const entry = this.requireEntry(handle);
         const fields = entry.manifest?.configFields ?? [];

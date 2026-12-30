@@ -7,8 +7,11 @@ import { idleFirmwareState } from "@shared/firmware";
 import { crc32Upload } from "@shared/crc32";
 import { createPageArtifact, type PageArtifact } from "@shared/artifact";
 import { DeckSnapshotService } from "../services/DeckSnapshotService";
+import { DeckService } from "../services/DeckService";
 import { DeleteService } from "../services/DeleteService";
 import { DeviceLock, deviceBusyMessage } from "../services/DeviceLock";
+import { ImagePipelineService } from "../services/ImagePipelineService";
+import { SettingsService } from "../services/SettingsService";
 import { FirmwareSessionController } from "../services/firmware/FirmwareSession";
 import { StorageService } from "../services/StorageService";
 import { SyncExecutor } from "../services/SyncExecutor";
@@ -136,20 +139,31 @@ describe("IPC deck ownership guards", () => {
             lock,
             isConnected: () => usb.connected,
         });
+        const imagePipeline = new ImagePipelineService(storage);
+        const deck = new DeckService({
+            storage,
+            icons: imagePipeline,
+            usb: usb as never,
+            device: device as never,
+            snapshot,
+            sync,
+            lock,
+        });
+        const settings = new SettingsService({
+            storage,
+            version: () => "0.0.0",
+            openPath: async () => "",
+        });
 
         registerIpcHandlers({
             storage,
-            usb: usb as never,
-            device: device as never,
-            fileTransfer: { onEvent: () => () => undefined } as never,
-            imagePipeline: {} as never,
-            sync,
-            snapshot,
+            imagePipeline,
+            deck,
+            settings,
             firmware,
             deletes,
             plugins: { onEvent: () => () => undefined } as never,
             commands: {} as never,
-            lock,
         });
     });
 

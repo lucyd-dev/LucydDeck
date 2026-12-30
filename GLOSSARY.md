@@ -4,6 +4,14 @@ The desktop app that configures a LucydDeck device and runs the host side of its
 
 ## Language
 
+**Channel map**:
+The one declaration in `shared/ipc.ts` of every request channel's wire name, request builder and response data type. Channel constants, request/response maps and renderer clients derive from it.
+_Avoid_: Channel list, RPC table
+
+**Use case**:
+One operation behind a channel, owned by its service (page save in `StorageService`, icon import in `ImagePipelineService`, deck writes in `DeckService`). `register.ts` maps channels to use cases and adds only the result envelope.
+_Avoid_: Handler, endpoint, command
+
 **Deck**:
 The physical 15-key device with its touchscreen.
 _Avoid_: Board, pad, macro pad

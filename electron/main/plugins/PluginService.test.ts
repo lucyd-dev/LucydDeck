@@ -328,6 +328,55 @@ describe("PluginService", () => {
         expect(service.registeredCommands()).toEqual([]);
     });
 
+    it("notifies on failed plugin use cases without notifying list or inspect results", async () => {
+        const notify = vi.fn();
+        const notified = new PluginService({ storage, host, notify });
+        await notified.install({ path: writeSource(root) });
+        expect(notify).not.toHaveBeenCalled();
+
+        await expect(notified.setConfig("hello", { greeting: "" })).rejects.toThrow(
+            "Greeting is required",
+        );
+        expect(notify).toHaveBeenCalledWith({
+            level: "error",
+            message: expect.stringContaining("Greeting is required"),
+        });
+        notify.mockClear();
+
+        await expect(notified.remove("missing")).rejects.toThrow("not installed");
+        expect(notify).toHaveBeenCalledWith({
+            level: "error",
+            message: "This plugin is not installed",
+        });
+        notify.mockClear();
+
+        expect(notified.list()).toEqual(expect.any(Array));
+        const inspected = await notified.inspect(writeSource(root, { version: "2.0.0" }));
+        expect(inspected?.valid).toBe(true);
+        const empty = path.join(root, "empty-inspect");
+        fs.mkdirSync(empty);
+        const invalid = await notified.inspect(empty);
+        expect(invalid?.valid).toBe(false);
+        expect(notify).not.toHaveBeenCalled();
+        notify.mockClear();
+
+        const failingInspect = new PluginService({
+            storage,
+            host,
+            notify,
+            dialogs: {
+                pickPluginFolder: async () => {
+                    throw new Error("picker failed");
+                },
+            },
+        });
+        await expect(failingInspect.inspect()).rejects.toThrow("picker failed");
+        expect(notify).toHaveBeenCalledWith({
+            level: "error",
+            message: "picker failed",
+        });
+    });
+
     it("finds local pages that run a plugin command", async () => {
         storage.createProfile("main");
         storage.savePage("main", "0", {

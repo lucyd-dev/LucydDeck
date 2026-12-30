@@ -133,7 +133,6 @@ describe("DeckSnapshotService", () => {
 
         const scan = vi.spyOn(storage, "scanLibrary");
         const loadArtifact = vi.spyOn(storage, "loadPageArtifact");
-        const iconHash = vi.spyOn(storage, "iconHash");
         const snapshot = service({ pluginCommands: () => ["hello:greet"] });
 
         const result = await snapshot.snapshot();
@@ -141,7 +140,6 @@ describe("DeckSnapshotService", () => {
         expect(device.calls).toEqual({ info: 1, profiles: 1, images: 1 });
         expect(scan).toHaveBeenCalledTimes(1);
         expect(loadArtifact).toHaveBeenCalledTimes(2);
-        expect(iconHash).not.toHaveBeenCalled();
         expect(result.info).toEqual(info());
         expect(typeof result.planId).toBe("string");
         expect(result.planId).not.toBe("");
