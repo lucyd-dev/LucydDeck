@@ -38,86 +38,9 @@ export interface IpcResultErr {
 export type IpcResponse<T> = IpcResultOk<T> | IpcResultErr;
 
 // ---------------------------------------------------------------------------
-// Channel names (single source of truth).
-// Renderer never uses raw ipcRenderer strings: it imports these constants and
-// goes through `window.lucyd`. Tests assert global uniqueness.
+// Main-process to renderer push events (via ipcRenderer.send + contextBridge).
 // ---------------------------------------------------------------------------
 
-export const channels = {
-    storage: {
-        listProfiles: "storage:listProfiles",
-        createProfile: "storage:createProfile",
-        renameProfile: "storage:renameProfile",
-        listPages: "storage:listPages",
-        loadPage: "storage:loadPage",
-        savePage: "storage:savePage",
-        exportProfile: "storage:exportProfile",
-        importProfile: "storage:importProfile",
-        getDefaultProfile: "storage:getDefaultProfile",
-        setDefaultProfile: "storage:setDefaultProfile",
-        scanReferences: "storage:scanReferences",
-    },
-    delete: {
-        page: "delete:page",
-        icon: "delete:icon",
-        profile: "delete:profile",
-    },
-    icons: {
-        list: "icons:list",
-        import: "icons:import",
-        importData: "icons:importData",
-        preview: "icons:preview",
-    },
-    sync: {
-        execute: "sync:execute",
-    },
-    deck: {
-        snapshot: "deck:snapshot",
-    },
-    usb: {
-        status: "usb:status",
-        connect: "usb:connect",
-        disconnect: "usb:disconnect",
-        createProfile: "usb:createProfile",
-        renameProfile: "usb:renameProfile",
-        setActiveProfile: "usb:setActiveProfile",
-        setActivePage: "usb:setActivePage",
-        uploadPage: "usb:uploadPage",
-        uploadIcon: "usb:uploadIcon",
-        deleteFile: "usb:deleteFile",
-    },
-    settings: {
-        get: "settings:get",
-        set: "settings:set",
-        revealDataFolder: "settings:revealDataFolder",
-        openLogsFolder: "settings:openLogsFolder",
-    },
-    plugins: {
-        list: "plugins:list",
-        inspect: "plugins:inspect",
-        install: "plugins:install",
-        setEnabled: "plugins:setEnabled",
-        restart: "plugins:restart",
-        remove: "plugins:remove",
-        getConfig: "plugins:getConfig",
-        setConfig: "plugins:setConfig",
-        invoke: "plugins:invoke",
-    },
-    updater: {
-        state: "updater:state",
-        check: "updater:check",
-    },
-    firmware: {
-        getState: "firmware:getState",
-        check: "firmware:check",
-        update: "firmware:update",
-        flashLocal: "firmware:flashLocal",
-        retry: "firmware:retry",
-        cancel: "firmware:cancel",
-    },
-} as const;
-
-/** Main-process to renderer push events (via ipcRenderer.send + contextBridge). */
 export const eventChannels = {
     usb: "usb:event",
     toast: "app:toast",
@@ -128,8 +51,7 @@ export const eventChannels = {
 } as const;
 
 // ---------------------------------------------------------------------------
-// Request / response payload types, keyed by channel name.
-// Add a channel, add its request/response here — `window.lucyd` stays typed.
+// Request / result payload types.
 // ---------------------------------------------------------------------------
 
 export interface ProfileNameRequest {
@@ -303,156 +225,6 @@ export interface PluginInspectResult {
     iconDataUrl: string | null;
 }
 
-export interface RequestMap {
-    // storage (implemented in Step 1)
-    [channels.storage.listProfiles]: undefined;
-    [channels.storage.createProfile]: ProfileNameRequest;
-    [channels.storage.renameProfile]: RenameProfileRequest;
-    [channels.storage.listPages]: ProfileNameRequest;
-    [channels.storage.loadPage]: PageRefRequest;
-    [channels.storage.savePage]: SavePageRequest;
-    [channels.storage.exportProfile]: ExportProfileRequest;
-    [channels.storage.importProfile]: undefined;
-    [channels.storage.getDefaultProfile]: undefined;
-    [channels.storage.setDefaultProfile]: SetDefaultProfileRequest;
-    [channels.storage.scanReferences]: ReferenceQuery;
-
-    // delete (one main-side owner per entity; deck copy first, then library)
-    [channels.delete.page]: DeletePageRequest;
-    [channels.delete.icon]: DeleteIconRequest;
-    [channels.delete.profile]: DeleteProfileRequest;
-
-    // icons (stub — Step 3+ uses it with the sharp pipeline)
-    [channels.icons.list]: undefined;
-    [channels.icons.import]: IconsImportRequest;
-    [channels.icons.importData]: IconImportDataRequest;
-    [channels.icons.preview]: IconPreviewRequest;
-
-    // sync (execute the plan bundle from the current snapshot)
-    [channels.sync.execute]: SyncExecuteRequest;
-
-    // deck (one pull snapshot of what the app knows about the deck)
-    [channels.deck.snapshot]: undefined;
-
-    // usb (Step 2 implements the HID engine)
-    [channels.usb.status]: undefined;
-    [channels.usb.connect]: undefined;
-    [channels.usb.disconnect]: undefined;
-    [channels.usb.createProfile]: ProfileNameRequest;
-    [channels.usb.renameProfile]: RenameProfileRequest;
-    [channels.usb.setActiveProfile]: ProfileNameRequest;
-    [channels.usb.setActivePage]: UsbSetActivePageRequest;
-    [channels.usb.uploadPage]: UsbUploadPageRequest;
-    [channels.usb.uploadIcon]: UsbUploadIconRequest;
-    [channels.usb.deleteFile]: UsbDeleteFileRequest;
-
-    // settings
-    [channels.settings.get]: undefined;
-    [channels.settings.set]: SettingsSetRequest;
-    [channels.settings.revealDataFolder]: undefined;
-    [channels.settings.openLogsFolder]: undefined;
-
-    // plugins
-    [channels.plugins.list]: undefined;
-    [channels.plugins.inspect]: PluginInspectRequest;
-    [channels.plugins.install]: PluginInstallRequest;
-    [channels.plugins.setEnabled]: PluginSetEnabledRequest;
-    [channels.plugins.restart]: PluginHandleRequest;
-    [channels.plugins.remove]: PluginRemoveRequest;
-    [channels.plugins.getConfig]: PluginHandleRequest;
-    [channels.plugins.setConfig]: PluginSetConfigRequest;
-    [channels.plugins.invoke]: PluginInvokeRequest;
-
-    // updater (stub — Step 5)
-    [channels.updater.state]: undefined;
-    [channels.updater.check]: undefined;
-
-    // firmware (release update and a local image)
-    [channels.firmware.getState]: undefined;
-    [channels.firmware.check]: FirmwareCheckRequest;
-    [channels.firmware.update]: undefined;
-    [channels.firmware.flashLocal]: FlashLocalRequest;
-    [channels.firmware.retry]: undefined;
-    [channels.firmware.cancel]: undefined;
-}
-
-export interface ResponseMap {
-    // storage
-    [channels.storage.listProfiles]: IpcResponse<ProfileMeta[]>;
-    [channels.storage.createProfile]: IpcResponse<ProfileMeta>;
-    [channels.storage.renameProfile]: IpcResponse<ProfileMeta>;
-    [channels.storage.listPages]: IpcResponse<PageMeta[]>;
-    [channels.storage.loadPage]: IpcResponse<PageConfig>;
-    [channels.storage.savePage]: IpcResponse<void>;
-    [channels.storage.exportProfile]: IpcResponse<{ path: string } | null>;
-    [channels.storage.importProfile]: IpcResponse<ProfileMeta | null>;
-    [channels.storage.getDefaultProfile]: IpcResponse<string | null>;
-    [channels.storage.setDefaultProfile]: IpcResponse<void>;
-    [channels.storage.scanReferences]: IpcResponse<ReferenceScanResult>;
-
-    // delete
-    [channels.delete.page]: IpcResponse<DeleteResult>;
-    [channels.delete.icon]: IpcResponse<DeleteResult>;
-    [channels.delete.profile]: IpcResponse<DeleteResult>;
-
-    // icons
-    [channels.icons.list]: IpcResponse<IconMeta[]>;
-    [channels.icons.import]: IpcResponse<IconMeta[]>;
-    [channels.icons.importData]: IpcResponse<IconMeta>;
-    [channels.icons.preview]: IpcResponse<IconPreview | null>;
-
-    // sync
-    [channels.sync.execute]: IpcResponse<SyncResult>;
-
-    // deck
-    [channels.deck.snapshot]: IpcResponse<DeckSnapshot>;
-
-    // usb
-    [channels.usb.status]: IpcResponse<DeviceStatus>;
-    [channels.usb.connect]: IpcResponse<void>;
-    [channels.usb.disconnect]: IpcResponse<void>;
-    [channels.usb.createProfile]: IpcResponse<void>;
-    [channels.usb.renameProfile]: IpcResponse<void>;
-    [channels.usb.setActiveProfile]: IpcResponse<void>;
-    [channels.usb.setActivePage]: IpcResponse<void>;
-    [channels.usb.uploadPage]: IpcResponse<void>;
-    [channels.usb.uploadIcon]: IpcResponse<void>;
-    [channels.usb.deleteFile]: IpcResponse<void>;
-
-    // settings
-    [channels.settings.get]: IpcResponse<SettingsSnapshot>;
-    [channels.settings.set]: IpcResponse<SettingsSnapshot>;
-    [channels.settings.revealDataFolder]: IpcResponse<void>;
-    [channels.settings.openLogsFolder]: IpcResponse<void>;
-
-    // plugins
-    [channels.plugins.list]: IpcResponse<PluginMeta[]>;
-    [channels.plugins.inspect]: IpcResponse<PluginInspectResult | null>;
-    [channels.plugins.install]: IpcResponse<PluginMeta>;
-    [channels.plugins.setEnabled]: IpcResponse<void>;
-    [channels.plugins.restart]: IpcResponse<void>;
-    [channels.plugins.remove]: IpcResponse<void>;
-    [channels.plugins.getConfig]: IpcResponse<PluginConfigSnapshot>;
-    [channels.plugins.setConfig]: IpcResponse<PluginConfigSnapshot>;
-    [channels.plugins.invoke]: IpcResponse<void>;
-
-    // updater
-    [channels.updater.state]: IpcResponse<UpdaterState>;
-    [channels.updater.check]: IpcResponse<UpdaterState>;
-
-    // firmware
-    [channels.firmware.getState]: IpcResponse<FirmwareState>;
-    [channels.firmware.check]: IpcResponse<FirmwareState>;
-    [channels.firmware.update]: IpcResponse<FirmwareState>;
-    [channels.firmware.flashLocal]: IpcResponse<FirmwareState | null>;
-    [channels.firmware.retry]: IpcResponse<FirmwareState>;
-    [channels.firmware.cancel]: IpcResponse<FirmwareState>;
-}
-
-// ---------------------------------------------------------------------------
-// Event payload types, keyed by event channel name.
-// ---------------------------------------------------------------------------
-
 export enum DeviceState {
     Disconnected = "disconnected",
     Connecting = "connecting",
@@ -464,29 +236,6 @@ export interface DeviceStatus {
     state: DeviceState;
     label: string;
 }
-
-/** `usb:event` payloads: connection state, `0xA0` actions, transfer progress. */
-export interface UsbStatusEvent {
-    type: "status";
-    status: DeviceStatus;
-}
-
-export interface ActionTriggeredEvent {
-    type: "action-triggered";
-    action: string;
-}
-
-export interface TransferProgressEvent {
-    type: "transfer-progress";
-    phase: "start" | "chunk" | "end" | "retry" | "cancelled" | "failed";
-    targetType: number;
-    identity: string;
-    sent: number;
-    total: number;
-    percent: number;
-}
-
-export type UsbEventPayload = UsbStatusEvent | ActionTriggeredEvent | TransferProgressEvent;
 
 export interface DeviceInfo {
     firmwareVersion: string;
@@ -525,18 +274,6 @@ export interface UpdaterState {
     version?: string;
 }
 
-export type {
-    FirmwareCheckRequest,
-    FirmwareErrorInfo,
-    FirmwareImageInfo,
-    FirmwarePhase,
-    FirmwareReleaseInfo,
-    FirmwareReleaseState,
-    FirmwareReleaseStatus,
-    FirmwareState,
-} from "./firmware";
-export type { FlashPhase, FlashProgressPayload } from "./firmware";
-
 export interface ToastPayload {
     level: "info" | "success" | "warning" | "error";
     message: string;
@@ -559,6 +296,329 @@ export type PluginEventPayload =
     | { type: "registrations" }
     | { type: "log"; handle: string; level: PluginLogLevel; message: string };
 
+// ---------------------------------------------------------------------------
+// Channel map (single source of truth).
+//
+// Each entry owns the wire name, the request builder used by the typed
+// renderer client and the response data type. Channel constants, request and
+// response maps, and the client wrappers derive from this map. Adding a
+// channel is one entry here plus its main-process use case.
+// ---------------------------------------------------------------------------
+
+declare const channelDataBrand: unique symbol;
+
+export interface ChannelSpec<Name extends string, Req, Data, Args extends unknown[]> {
+    readonly name: Name;
+    readonly request: (...args: Args) => Req;
+    readonly [channelDataBrand]: Data;
+}
+
+function defineChannel<Data>() {
+    return <const Name extends string, Req, Args extends unknown[]>(
+        name: Name,
+        request: (...args: Args) => Req,
+    ): ChannelSpec<Name, Req, Data, Args> =>
+        ({ name, request }) as unknown as ChannelSpec<Name, Req, Data, Args>;
+}
+
+/**
+ * A channel whose renderer client method name differs from the channel-map
+ * key (the key stays the channel constant name used by main).
+ */
+function defineClientMethod<Data, const Method extends string>(method: Method) {
+    return <const Name extends string, Req, Args extends unknown[]>(
+        name: Name,
+        request: (...args: Args) => Req,
+    ): ChannelSpec<Name, Req, Data, Args> & { readonly clientMethod: Method } =>
+        ({ name, request, clientMethod: method }) as unknown as ChannelSpec<
+            Name,
+            Req,
+            Data,
+            Args
+        > & { readonly clientMethod: Method };
+}
+
+export const channelMap = {
+    storage: {
+        listProfiles: defineChannel<ProfileMeta[]>()("storage:listProfiles", () => undefined),
+        createProfile: defineChannel<ProfileMeta>()(
+            "storage:createProfile",
+            (name: string): ProfileNameRequest => ({ name }),
+        ),
+        renameProfile: defineChannel<ProfileMeta>()(
+            "storage:renameProfile",
+            (oldName: string, newName: string): RenameProfileRequest => ({ oldName, newName }),
+        ),
+        listPages: defineChannel<PageMeta[]>()(
+            "storage:listPages",
+            (profile: string): ProfileNameRequest => ({ name: profile }),
+        ),
+        loadPage: defineChannel<PageConfig>()(
+            "storage:loadPage",
+            (profile: string, id: string): PageRefRequest => ({ profile, id }),
+        ),
+        savePage: defineChannel<void>()(
+            "storage:savePage",
+            (profile: string, id: string, page: PageConfig): SavePageRequest => ({
+                profile,
+                id,
+                page,
+            }),
+        ),
+        exportProfile: defineChannel<{ path: string } | null>()(
+            "storage:exportProfile",
+            (name: string): ExportProfileRequest => ({ name }),
+        ),
+        importProfile: defineChannel<ProfileMeta | null>()(
+            "storage:importProfile",
+            () => undefined,
+        ),
+        getDefaultProfile: defineChannel<string | null>()(
+            "storage:getDefaultProfile",
+            () => undefined,
+        ),
+        setDefaultProfile: defineChannel<void>()(
+            "storage:setDefaultProfile",
+            (name: string | null): SetDefaultProfileRequest => ({ name }),
+        ),
+        scanReferences: defineChannel<ReferenceScanResult>()(
+            "storage:scanReferences",
+            (query: ReferenceQuery) => query,
+        ),
+    },
+    delete: {
+        page: defineChannel<DeleteResult>()(
+            "delete:page",
+            (profile: string, id: string): DeletePageRequest => ({ profile, id }),
+        ),
+        icon: defineChannel<DeleteResult>()("delete:icon", (name: string): DeleteIconRequest => ({
+            name,
+        })),
+        profile: defineChannel<DeleteResult>()(
+            "delete:profile",
+            (name: string): DeleteProfileRequest => ({ name }),
+        ),
+    },
+    icons: {
+        list: defineChannel<IconMeta[]>()("icons:list", () => undefined),
+        import: defineChannel<IconMeta[]>()(
+            "icons:import",
+            (paths?: string[]): IconsImportRequest => (paths === undefined ? {} : { paths }),
+        ),
+        importData: defineChannel<IconMeta>()(
+            "icons:importData",
+            (name: string, dataUrl: string): IconImportDataRequest => ({ name, dataUrl }),
+        ),
+        preview: defineChannel<IconPreview | null>()(
+            "icons:preview",
+            (name: string): IconPreviewRequest => ({ name }),
+        ),
+    },
+    sync: {
+        execute: defineChannel<SyncResult>()(
+            "sync:execute",
+            (planId: string): SyncExecuteRequest => ({ planId }),
+        ),
+    },
+    deck: {
+        snapshot: defineChannel<DeckSnapshot>()("deck:snapshot", () => undefined),
+    },
+    usb: {
+        status: defineChannel<DeviceStatus>()("usb:status", () => undefined),
+        connect: defineChannel<void>()("usb:connect", () => undefined),
+        disconnect: defineChannel<void>()("usb:disconnect", () => undefined),
+        createProfile: defineChannel<void>()(
+            "usb:createProfile",
+            (name: string): ProfileNameRequest => ({ name }),
+        ),
+        renameProfile: defineChannel<void>()(
+            "usb:renameProfile",
+            (oldName: string, newName: string): RenameProfileRequest => ({ oldName, newName }),
+        ),
+        setActiveProfile: defineChannel<void>()(
+            "usb:setActiveProfile",
+            (name: string): ProfileNameRequest => ({ name }),
+        ),
+        setActivePage: defineChannel<void>()(
+            "usb:setActivePage",
+            (id: string): UsbSetActivePageRequest => ({ id }),
+        ),
+        uploadPage: defineChannel<void>()(
+            "usb:uploadPage",
+            (profile: string, id: string): UsbUploadPageRequest => ({ profile, id }),
+        ),
+        uploadIcon: defineChannel<void>()(
+            "usb:uploadIcon",
+            (name: string): UsbUploadIconRequest => ({ name }),
+        ),
+        deleteFile: defineChannel<void>()(
+            "usb:deleteFile",
+            (request: UsbDeleteFileRequest) => request,
+        ),
+    },
+    settings: {
+        get: defineChannel<SettingsSnapshot>()("settings:get", () => undefined),
+        set: defineChannel<SettingsSnapshot>()(
+            "settings:set",
+            (settings: Partial<AppSettings>): SettingsSetRequest => ({ settings }),
+        ),
+        revealDataFolder: defineChannel<void>()("settings:revealDataFolder", () => undefined),
+        openLogsFolder: defineChannel<void>()("settings:openLogsFolder", () => undefined),
+    },
+    plugins: {
+        list: defineChannel<PluginMeta[]>()("plugins:list", () => undefined),
+        inspect: defineChannel<PluginInspectResult | null>()(
+            "plugins:inspect",
+            (path?: string): PluginInspectRequest => (path === undefined ? {} : { path }),
+        ),
+        install: defineChannel<PluginMeta>()(
+            "plugins:install",
+            (path: string, replace = false): PluginInstallRequest =>
+                replace ? { path, replace: true } : { path },
+        ),
+        setEnabled: defineChannel<void>()(
+            "plugins:setEnabled",
+            (handle: string, enabled: boolean): PluginSetEnabledRequest => ({ handle, enabled }),
+        ),
+        restart: defineChannel<void>()(
+            "plugins:restart",
+            (handle: string): PluginHandleRequest => ({ handle }),
+        ),
+        remove: defineChannel<void>()("plugins:remove", (handle: string): PluginRemoveRequest => ({
+            handle,
+        })),
+        getConfig: defineChannel<PluginConfigSnapshot>()(
+            "plugins:getConfig",
+            (handle: string): PluginHandleRequest => ({ handle }),
+        ),
+        setConfig: defineChannel<PluginConfigSnapshot>()(
+            "plugins:setConfig",
+            (handle: string, values: PluginConfigValues): PluginSetConfigRequest => ({
+                handle,
+                values,
+            }),
+        ),
+        invoke: defineChannel<void>()(
+            "plugins:invoke",
+            (handle: string, command: string): PluginInvokeRequest => ({ handle, command }),
+        ),
+    },
+    updater: {
+        state: defineChannel<UpdaterState>()("updater:state", () => undefined),
+        check: defineChannel<UpdaterState>()("updater:check", () => undefined),
+    },
+    firmware: {
+        getState: defineClientMethod<FirmwareState, "state">("state")(
+            "firmware:getState",
+            () => undefined,
+        ),
+        check: defineChannel<FirmwareState>()(
+            "firmware:check",
+            (request: FirmwareCheckRequest = {}): FirmwareCheckRequest => request,
+        ),
+        update: defineChannel<FirmwareState>()("firmware:update", () => undefined),
+        flashLocal: defineChannel<FirmwareState | null>()(
+            "firmware:flashLocal",
+            (request: FlashLocalRequest = {}): FlashLocalRequest => request,
+        ),
+        retry: defineChannel<FirmwareState>()("firmware:retry", () => undefined),
+        cancel: defineChannel<FirmwareState>()("firmware:cancel", () => undefined),
+    },
+} as const;
+
+type ChannelSpecsByGroup = typeof channelMap;
+type GroupName = keyof ChannelSpecsByGroup;
+type MethodName<G extends GroupName> = keyof ChannelSpecsByGroup[G];
+type AllChannelSpecs = {
+    [G in GroupName]: ChannelSpecsByGroup[G][MethodName<G>];
+}[GroupName];
+
+type ChannelNameOf<S> = S extends { readonly name: infer N extends string } ? N : never;
+type ChannelRequestOf<S> = S extends { readonly request: (...args: never[]) => infer R }
+    ? R
+    : never;
+type ChannelDataOf<S> = S extends { readonly [channelDataBrand]: infer D } ? D : never;
+
+export type RequestMap = {
+    [S in AllChannelSpecs as ChannelNameOf<S>]: ChannelRequestOf<S>;
+};
+
+export type ResponseDataMap = {
+    [S in AllChannelSpecs as ChannelNameOf<S>]: ChannelDataOf<S>;
+};
+
+export type ResponseMap = {
+    [S in AllChannelSpecs as ChannelNameOf<S>]: IpcResponse<ChannelDataOf<S>>;
+};
+
+type ChannelNamesByGroup = {
+    [G in GroupName]: {
+        [M in keyof ChannelSpecsByGroup[G]]: ChannelSpecsByGroup[G][M] extends {
+            readonly name: infer N;
+        }
+            ? N
+            : never;
+    };
+};
+
+function buildChannelNames(): ChannelNamesByGroup {
+    const names: Record<string, Record<string, string>> = {};
+    for (const [group, specs] of Object.entries(channelMap)) {
+        const groupNames: Record<string, string> = {};
+        for (const [method, spec] of Object.entries(
+            specs as Record<string, ChannelSpec<string, unknown, unknown, unknown[]>>,
+        )) {
+            groupNames[method] = spec.name;
+        }
+        names[group] = groupNames;
+    }
+    return names as unknown as ChannelNamesByGroup;
+}
+
+/** Channel constants (single source of truth). */
+export const channels: ChannelNamesByGroup = buildChannelNames();
+
+/** All request channel names, for the uniqueness test and debug tooling. */
+export function listChannels(): readonly string[] {
+    return Object.values(channelMap).flatMap((group) =>
+        Object.values(
+            group as Record<string, ChannelSpec<string, unknown, unknown, unknown[]>>,
+        ).map((spec) => spec.name),
+    );
+}
+
+/** All event channel names, for the uniqueness test and debug tooling. */
+export function listEventChannels(): readonly string[] {
+    return Object.values(eventChannels);
+}
+
+// ---------------------------------------------------------------------------
+// Event payload types, keyed by event channel name.
+// ---------------------------------------------------------------------------
+
+/** `usb:event` payloads: connection state, `0xA0` actions, transfer progress. */
+export interface UsbStatusEvent {
+    type: "status";
+    status: DeviceStatus;
+}
+
+export interface ActionTriggeredEvent {
+    type: "action-triggered";
+    action: string;
+}
+
+export interface TransferProgressEvent {
+    type: "transfer-progress";
+    phase: "start" | "chunk" | "end" | "retry" | "cancelled" | "failed";
+    targetType: number;
+    identity: string;
+    sent: number;
+    total: number;
+    percent: number;
+}
+
+export type UsbEventPayload = UsbStatusEvent | ActionTriggeredEvent | TransferProgressEvent;
+
 export interface EventPayloadMap {
     [eventChannels.usb]: UsbEventPayload;
     [eventChannels.toast]: ToastPayload;
@@ -577,20 +637,23 @@ export type EventChannel = keyof EventPayloadMap;
 
 export type RequestFor<C extends IpcChannel> = RequestMap[C];
 export type ResponseFor<C extends IpcChannel> = ResponseMap[C];
+export type ResponseDataFor<C extends IpcChannel> = ResponseDataMap[C];
 export type EventPayloadFor<E extends EventChannel> = EventPayloadMap[E];
+
+export type {
+    FirmwareCheckRequest,
+    FirmwareErrorInfo,
+    FirmwareImageInfo,
+    FirmwarePhase,
+    FirmwareReleaseInfo,
+    FirmwareReleaseState,
+    FirmwareReleaseStatus,
+    FirmwareState,
+} from "./firmware";
+export type { FlashPhase, FlashProgressPayload } from "./firmware";
 
 export interface LucydApi {
     invoke<C extends IpcChannel>(channel: C, payload: RequestFor<C>): Promise<ResponseFor<C>>;
     on<E extends EventChannel>(channel: E, handler: (payload: EventPayloadFor<E>) => void): number;
     off<E extends EventChannel>(channel: E, id: number): void;
-}
-
-/** All request channel names, for the uniqueness test and debug tooling. */
-export function listChannels(): readonly string[] {
-    return Object.values(channels).flatMap((group) => Object.values(group));
-}
-
-/** All event channel names, for the uniqueness test and debug tooling. */
-export function listEventChannels(): readonly string[] {
-    return Object.values(eventChannels);
 }

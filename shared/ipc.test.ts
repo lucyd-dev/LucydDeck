@@ -1,7 +1,39 @@
 import { describe, expect, it } from "vitest";
-import { channels, eventChannels, listChannels, listEventChannels } from "./ipc";
+import { channelMap, channels, eventChannels, listChannels, listEventChannels } from "./ipc";
 
 describe("shared/ipc contract", () => {
+    it("derives channel constants from the channel map", () => {
+        for (const [group, specs] of Object.entries(channelMap)) {
+            for (const [method, spec] of Object.entries(
+                specs as Record<string, { name: string }>,
+            )) {
+                expect(
+                    (channels as unknown as Record<string, Record<string, string>>)[group]?.[
+                        method
+                    ],
+                ).toBe(spec.name);
+                expect(listChannels()).toContain(spec.name);
+            }
+        }
+        expect(channelMap.firmware.getState.name).toBe("firmware:getState");
+        expect(channelMap.firmware.getState.clientMethod).toBe("state");
+    });
+
+    it("keeps request builders producing the documented wire payloads", () => {
+        expect(channelMap.storage.listPages.request("Gaming")).toEqual({ name: "Gaming" });
+        expect(channelMap.storage.savePage.request("Gaming", "3", { buttons: {} })).toEqual({
+            profile: "Gaming",
+            id: "3",
+            page: { buttons: {} },
+        });
+        expect(channelMap.icons.preview.request("github")).toEqual({ name: "github" });
+        expect(channelMap.usb.setActivePage.request("3")).toEqual({ id: "3" });
+        expect(channelMap.firmware.flashLocal.request()).toEqual({});
+        expect(channelMap.firmware.flashLocal.request({ path: "/tmp/fw.bin" })).toEqual({
+            path: "/tmp/fw.bin",
+        });
+    });
+
     it("keeps every request channel name unique", () => {
         const names = listChannels();
         expect(new Set(names).size).toBe(names.length);

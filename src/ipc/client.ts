@@ -1,121 +1,80 @@
-import { channels } from "@shared/ipc";
-import type {
-    IpcChannel,
-    ReferenceQuery,
-    RequestFor,
-    ResponseFor,
-    UsbDeleteFileRequest,
-} from "@shared/ipc";
-import type { PluginConfigValues } from "@shared/plugins";
-import type { AppSettings } from "@shared/settings";
-import type { PageConfig } from "@shared/types";
-import type { FirmwareCheckRequest, FlashLocalRequest } from "@shared/firmware";
+import { channelMap } from "@shared/ipc";
+import type { IpcChannel, RequestFor, ResponseFor } from "@shared/ipc";
 
-/**
- * Typed wrappers over `window.lucyd`. The renderer calls these instead of
- * spelling out channel names; the channel constants + payload types stay in
- * `shared/ipc.ts` so main and renderer can never drift.
- */
-async function invoke<C extends IpcChannel>(
+type GroupName = keyof typeof channelMap;
+
+type SpecName<S> = S extends { readonly name: infer N extends string } ? N : never;
+type SpecArgs<S> = S extends { readonly request: (...args: infer A) => unknown } ? A : never;
+
+type ClientMethod<S> = (...args: SpecArgs<S>) => Promise<ResponseFor<SpecName<S> & IpcChannel>>;
+
+type ClientMethodName<Key extends PropertyKey, S> = S extends {
+    readonly clientMethod: infer Method extends PropertyKey;
+}
+    ? Method
+    : Key;
+
+/** Typed client for one channel-map group, derived from its request builders. */
+export type IpcClient<G extends GroupName> = {
+    [
+        M in keyof (typeof channelMap)[G] as ClientMethodName<M, (typeof channelMap)[G][M]>
+    ]: ClientMethod<(typeof channelMap)[G][M]>;
+};
+
+type Invoke = <C extends IpcChannel>(channel: C, payload: RequestFor<C>) => Promise<ResponseFor<C>>;
+
+function invokeThroughBridge<C extends IpcChannel>(
     channel: C,
     payload: RequestFor<C>,
 ): Promise<ResponseFor<C>> {
     return window.lucyd.invoke(channel, payload);
 }
 
-export const storageClient = {
-    listProfiles: () => invoke(channels.storage.listProfiles, undefined),
-    createProfile: (name: string) => invoke(channels.storage.createProfile, { name }),
-    renameProfile: (oldName: string, newName: string) =>
-        invoke(channels.storage.renameProfile, { oldName, newName }),
-    listPages: (profile: string) => invoke(channels.storage.listPages, { name: profile }),
-    loadPage: (profile: string, id: string) => invoke(channels.storage.loadPage, { profile, id }),
-    savePage: (profile: string, id: string, page: PageConfig) =>
-        invoke(channels.storage.savePage, { profile, id, page }),
-    exportProfile: (name: string) => invoke(channels.storage.exportProfile, { name }),
-    importProfile: () => invoke(channels.storage.importProfile, undefined),
-    getDefaultProfile: () => invoke(channels.storage.getDefaultProfile, undefined),
-    setDefaultProfile: (name: string | null) =>
-        invoke(channels.storage.setDefaultProfile, { name }),
-    scanReferences: (query: ReferenceQuery) => invoke(channels.storage.scanReferences, query),
-};
+/**
+ * Build a typed client from the shared channel map. Every group method is
+ * derived from its channel spec and request builder; `window.lucyd` stays the
+ * one bridge surface.
+ */
+export function createClient<G extends GroupName>(
+    group: G,
+    invoke: Invoke = invokeThroughBridge,
+): IpcClient<G> {
+    const specs = channelMap[group] as unknown as Record<
+        string,
+        {
+            name: IpcChannel;
+            request: (...args: unknown[]) => unknown;
+            clientMethod?: string;
+        }
+    >;
+    const call = invoke as unknown as (channel: string, payload: unknown) => Promise<unknown>;
+    const client: Record<string, (...args: unknown[]) => Promise<unknown>> = {};
+    for (const [key, spec] of Object.entries(specs)) {
+        const method = spec.clientMethod ?? key;
+        client[method] = (...args: unknown[]) => call(spec.name, spec.request(...args));
+    }
+    return client as IpcClient<G>;
+}
+
+export const storageClient = createClient("storage");
 
 /** One request per entity: the main process owns both sides of the delete. */
-export const deleteClient = {
-    page: (profile: string, id: string) => invoke(channels.delete.page, { profile, id }),
-    icon: (name: string) => invoke(channels.delete.icon, { name }),
-    profile: (name: string) => invoke(channels.delete.profile, { name }),
-};
+export const deleteClient = createClient("delete");
 
-export const usbClient = {
-    status: () => invoke(channels.usb.status, undefined),
-    connect: () => invoke(channels.usb.connect, undefined),
-    disconnect: () => invoke(channels.usb.disconnect, undefined),
-    createProfile: (name: string) => invoke(channels.usb.createProfile, { name }),
-    renameProfile: (oldName: string, newName: string) =>
-        invoke(channels.usb.renameProfile, { oldName, newName }),
-    setActiveProfile: (name: string) => invoke(channels.usb.setActiveProfile, { name }),
-    setActivePage: (id: string) => invoke(channels.usb.setActivePage, { id }),
-    uploadPage: (profile: string, id: string) => invoke(channels.usb.uploadPage, { profile, id }),
-    uploadIcon: (name: string) => invoke(channels.usb.uploadIcon, { name }),
-    deleteFile: (request: UsbDeleteFileRequest) => invoke(channels.usb.deleteFile, request),
-};
+export const usbClient = createClient("usb");
 
-export const settingsClient = {
-    get: () => invoke(channels.settings.get, undefined),
-    set: (settings: Partial<AppSettings>) => invoke(channels.settings.set, { settings }),
-    revealDataFolder: () => invoke(channels.settings.revealDataFolder, undefined),
-    openLogsFolder: () => invoke(channels.settings.openLogsFolder, undefined),
-};
+export const settingsClient = createClient("settings");
 
-export const iconsClient = {
-    list: () => invoke(channels.icons.list, undefined),
-    /** Import picked files; omit `paths` to open the native picker. */
-    import: (paths?: string[]) =>
-        invoke(channels.icons.import, paths === undefined ? {} : { paths }),
-    importData: (name: string, dataUrl: string) =>
-        invoke(channels.icons.importData, { name, dataUrl }),
-    preview: (name: string) => invoke(channels.icons.preview, { name }),
-};
+export const iconsClient = createClient("icons");
 
-export const syncClient = {
-    /** Execute the plan bundle the current snapshot built, by opaque id. */
-    execute: (planId: string) => invoke(channels.sync.execute, { planId }),
-};
+/** Execute the plan bundle the current snapshot built, by opaque id. */
+export const syncClient = createClient("sync");
 
 /** One pull of everything the Device view knows about the deck and library. */
-export const deckClient = {
-    snapshot: () => invoke(channels.deck.snapshot, undefined),
-};
+export const deckClient = createClient("deck");
 
-export const pluginsClient = {
-    list: () => invoke(channels.plugins.list, undefined),
-    /** Omit `path` to open the native folder picker. */
-    inspect: (path?: string) =>
-        invoke(channels.plugins.inspect, path === undefined ? {} : { path }),
-    install: (path: string, replace = false) =>
-        invoke(channels.plugins.install, replace ? { path, replace: true } : { path }),
-    setEnabled: (handle: string, enabled: boolean) =>
-        invoke(channels.plugins.setEnabled, { handle, enabled }),
-    restart: (handle: string) => invoke(channels.plugins.restart, { handle }),
-    remove: (handle: string) => invoke(channels.plugins.remove, { handle }),
-    getConfig: (handle: string) => invoke(channels.plugins.getConfig, { handle }),
-    setConfig: (handle: string, values: PluginConfigValues) =>
-        invoke(channels.plugins.setConfig, { handle, values }),
-    invoke: (handle: string, command: string) =>
-        invoke(channels.plugins.invoke, { handle, command }),
-};
+export const pluginsClient = createClient("plugins");
 
-export const updaterClient = {
-    state: () => invoke(channels.updater.state, undefined),
-    check: () => invoke(channels.updater.check, undefined),
-};
+export const updaterClient = createClient("updater");
 
-export const firmwareClient = {
-    state: () => invoke(channels.firmware.getState, undefined),
-    check: (request: FirmwareCheckRequest = {}) => invoke(channels.firmware.check, request),
-    update: () => invoke(channels.firmware.update, undefined),
-    flashLocal: (request: FlashLocalRequest = {}) => invoke(channels.firmware.flashLocal, request),
-    retry: () => invoke(channels.firmware.retry, undefined),
-    cancel: () => invoke(channels.firmware.cancel, undefined),
-};
+export const firmwareClient = createClient("firmware");
