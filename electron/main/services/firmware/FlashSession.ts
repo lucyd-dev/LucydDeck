@@ -308,7 +308,7 @@ export class FlashSession {
         let port: SerialPortInfoLike | null;
         try {
             port = await Promise.race([
-                this.locator.waitFor(fingerprint),
+                this.locator.waitFor(fingerprint, cancel),
                 cancel.waitForCancel().then(() => null),
             ]);
         } catch (error) {

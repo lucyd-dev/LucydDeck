@@ -24,6 +24,8 @@ vi.mock("electron-log/main", () => ({
 class FakeConnection implements HidConnection {
     readonly writes: Uint8Array[] = [];
     closed = false;
+    deferClose = false;
+    private finishClose: (() => void) | null = null;
     private dataListeners: Array<(report: Uint8Array) => void> = [];
     private errorListeners: Array<(error: Error) => void> = [];
 
@@ -39,7 +41,17 @@ class FakeConnection implements HidConnection {
 
     close(): Promise<void> {
         this.closed = true;
-        return Promise.resolve();
+        if (!this.deferClose) {
+            return Promise.resolve();
+        }
+        return new Promise<void>((resolve) => {
+            this.finishClose = resolve;
+        });
+    }
+
+    releaseClose(): void {
+        this.finishClose?.();
+        this.finishClose = null;
     }
 
     onData(listener: (report: Uint8Array) => void): void {
@@ -396,5 +408,98 @@ describe("UsbService.resumeScanning", () => {
         await vi.advanceTimersByTimeAsync(10);
 
         expect(usb.connected).toBe(true);
+    });
+});
+
+describe("UsbService.shutdown", () => {
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    it("closes the open handle, rejects pending work and clears timers", async () => {
+        vi.useFakeTimers();
+        const { usb, connection } = makeService({
+            autoReconnect: true,
+            reconnectBackoffMs: [10],
+        });
+        await usb.connect();
+        const pending = usb.command(HostCommand.Ping, new Uint8Array(), DeviceResponse.Ack);
+        usb.resumeScanning();
+        expect(vi.getTimerCount()).toBeGreaterThan(0);
+
+        await usb.shutdown();
+
+        await expect(pending).rejects.toMatchObject({ code: UsbErrorCodes.NotConnected });
+        expect(connection.closed).toBe(true);
+        expect(usb.connected).toBe(false);
+        expect(usb.status().state).toBe("disconnected");
+        expect(vi.getTimerCount()).toBe(0);
+        await vi.advanceTimersByTimeAsync(50);
+        expect(usb.connected).toBe(false);
+    });
+
+    it("rejects pending and queued commands and clears the action stream timer", async () => {
+        vi.useFakeTimers();
+        const { usb, connection } = makeService();
+        await usb.connect();
+        const actions: string[] = [];
+        usb.onEvent((event) => {
+            if (event.type === "action-triggered") {
+                actions.push(event.action);
+            }
+        });
+        const pending = usb.command(HostCommand.Ping, new Uint8Array(), DeviceResponse.Ack);
+        const queued = usb.command(HostCommand.Ping, new Uint8Array(), DeviceResponse.Ack);
+        connection.emit(
+            buildFrame(DeviceResponse.ActionTriggered, deviceSequence(0, true), text("partial")),
+        );
+        expect(vi.getTimerCount()).toBeGreaterThan(0);
+
+        await usb.shutdown();
+
+        await expect(pending).rejects.toMatchObject({ code: UsbErrorCodes.NotConnected });
+        await expect(queued).rejects.toMatchObject({ code: UsbErrorCodes.NotConnected });
+        expect(vi.getTimerCount()).toBe(0);
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(actions).toEqual([]);
+    });
+
+    it("waits for a close already in flight before shutdown resolves", async () => {
+        const { usb, connection } = makeService();
+        connection.deferClose = true;
+        await usb.connect();
+
+        await usb.disconnect();
+        expect(usb.connected).toBe(false);
+        let settled = false;
+        const shutdown = usb.shutdown().then(() => {
+            settled = true;
+        });
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(settled).toBe(false);
+
+        connection.releaseClose();
+        await shutdown;
+        expect(settled).toBe(true);
+    });
+
+    it("supersedes an in-flight connect and closes the handle it opened", async () => {
+        const { transport, usb, connection } = makeService();
+        let openDevice: (() => void) | null = null;
+        transport.open = vi.fn(
+            () =>
+                new Promise<FakeConnection>((resolve) => {
+                    openDevice = () => resolve(connection);
+                }),
+        );
+
+        const connecting = usb.connect();
+        await vi.waitFor(() => expect(transport.open).toHaveBeenCalled());
+        await usb.shutdown();
+        openDevice!();
+
+        await expect(connecting).rejects.toMatchObject({ code: UsbErrorCodes.NotConnected });
+        expect(connection.closed).toBe(true);
     });
 });

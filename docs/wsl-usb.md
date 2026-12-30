@@ -94,7 +94,7 @@ usbipd attach --wsl --auto-attach --busid <bootloader-busid>
 
 Auto-attach follows the deck when the app interface drops and the ROM interface appears. A flash that stops at "Waiting for the deck's bootloader mode" usually means the ROM device is not bound or attached.
 
-The app identifies the loader by the deck's USB serial number plus its physical path. Under usbipd the ROM device can land on a different vhci path, so the serial number is what matches; the path is a corroborating check on native Linux. On Windows the COM port's serial is a PnP instance id, not the HID's USB serial, so the app ignores the recorded serial and accepts `303A:1001` only on a serial port that appeared after the handoff. A port that existed before the handoff is never selected by PID.
+The app identifies the loader by the deck's USB serial number plus its physical path. On Linux it also records the pre-handoff port's by-id name, so the still-listed app CDC port on the same `/dev/ttyACM*` path is never picked before the ROM bootloader re-enumerates. Under usbipd the ROM device can land on a different vhci path, so the serial number is what matches; the path is a corroborating check on native Linux. On Windows the COM port's serial is a PnP instance id, not the HID's USB serial, so the app ignores the recorded serial and accepts `303A:1001` only on a serial port that appeared after the handoff. A port that existed before the handoff is never selected by PID.
 
 ## WSL acceptance check
 
@@ -192,7 +192,7 @@ A failed write keeps the bootloader port and offers **Retry**, which writes the 
 - **The write failed.** Choose **Retry**. The deck stays in bootloader mode, so the retry writes the same image on the retained bootloader port without another handoff. A permission or busy-port failure names what to fix first.
 - **The deck did not come back after the write.** Unplug it and plug it back in. The app keeps scanning and reads the firmware version again when the deck reappears, so you do not need to restart the app.
 - **The app says the deck's firmware is too old.** That deck predates `0x05`; run the [one-time bootstrap flash](#one-time-bootstrap-flash).
-- **The port vanishes after a flash.** The ESP32 re-enumerated. Auto-attach should bring it back in a second or two. Without auto-attach, run the attach command again.
+- **The port vanishes after a flash.** The ESP32 re-enumerated. Auto-attach can take several seconds under usbipd to bring it back; the app waits up to 20 s for the deck to return. Without auto-attach, run the attach command again.
 - **The port vanishes at the start of an upload and never returns.** The flash reset the deck into its ROM bootloader, which is a second USB device on the same port (`USB JTAG/serial debug unit`, a different COM port). usbipd shares devices individually, so bind that one too while it is visible: `usbipd bind --busid <busid>` as administrator. With both the app device and the bootloader device shared, auto-attach follows the deck through a flash. A power cycle boots the old firmware and brings the app device back.
 - **Upload times out at 921600.** Lower `upload_speed` to `460800` in a local override. The virtual USB hop is less forgiving than the native one.
 - **`/dev/ttyACM0` keeps disappearing.** Ubuntu's `brltty` grabs ESP32 CDC ports as Braille displays. Remove or mask it.

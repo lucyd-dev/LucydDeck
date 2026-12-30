@@ -59,8 +59,11 @@ function pluginRuntimePath(): string {
 
 let win: BrowserWindow | null;
 let storageService: StorageService | null = null;
+let usbService: UsbService | null = null;
 let pluginService: PluginService | null = null;
 let quitting = false;
+/** True once the quit cleanup has finished and the final `app.quit()` may pass. */
+let cleanupDone = false;
 const quitGuard = new QuitGuard();
 
 /** Ask once per flash whether to quit while the deck is busy. */
@@ -119,6 +122,9 @@ async function flushEditor(window: BrowserWindow): Promise<boolean> {
 
 app.on("before-quit", (event) => {
     if (quitting) {
+        if (!cleanupDone) {
+            event.preventDefault();
+        }
         return;
     }
     if (blockQuitDuringFlash(event, () => app.quit())) {
@@ -132,11 +138,13 @@ app.on("before-quit", (event) => {
 
     const finish = (): void => {
         const plugins = pluginService;
-        if (plugins === null) {
+        const usb = usbService;
+        const stopPlugins = plugins === null ? Promise.resolve() : plugins.stopAll();
+        const stopUsb = usb === null ? Promise.resolve() : usb.shutdown();
+        void Promise.allSettled([stopPlugins, stopUsb]).finally(() => {
+            cleanupDone = true;
             app.quit();
-            return;
-        }
-        void plugins.stopAll().finally(() => app.quit());
+        });
     };
 
     const flush =
@@ -283,6 +291,7 @@ app.whenReady().then(async () => {
     storage.ensureLayout();
 
     const usb = new UsbService();
+    usbService = usb;
     const deviceLock = new DeviceLock();
     const fileTransfer = new FileTransfer(usb, { lock: deviceLock });
     const device = new DeviceService(usb, fileTransfer);

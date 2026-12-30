@@ -47,6 +47,8 @@ class FakeUsb implements FirmwareUsbClient {
     private finishCommand: (() => void) | null = null;
     deferConnect = false;
     private finishConnect: (() => void) | null = null;
+    returnAfterMs: number | undefined;
+    now: (() => number) | undefined;
     hid: HidDescriptorLike = {
         vendorId: 0x303a,
         productId: 0x1001,
@@ -103,6 +105,9 @@ class FakeUsb implements FirmwareUsbClient {
 
     async connect(): Promise<void> {
         this.connectCalls++;
+        if (this.returnAfterMs !== undefined && (this.now?.() ?? 0) < this.returnAfterMs) {
+            throw new Error("no deck yet");
+        }
         if (!this.connectSucceeds) {
             throw new Error("no deck");
         }
@@ -215,7 +220,7 @@ class FakeLocator {
         product: "LucydDeck",
         bootloaderVendorId: 0x303a,
         bootloaderProductId: 0x1001,
-        preHandoffPaths: [],
+        preHandoffPorts: [],
     };
 
     constructor(order: string[] = []) {
@@ -359,6 +364,8 @@ function make(
         platform?: NodeJS.Platform;
         readFile?: (file: string) => Uint8Array;
         transfer?: FirmwareTransferClient;
+        returnTimeoutMs?: number;
+        returnAfterMs?: number;
     } = {},
 ) {
     const order = overrides.order ?? [];
@@ -373,6 +380,8 @@ function make(
     const transitions: FirmwareStatusChange[] = [];
     const fileSize = overrides.fileSize ?? 4096;
     let clock = 0;
+    usb.now = () => clock;
+    usb.returnAfterMs = overrides.returnAfterMs;
     const service = new FirmwareSessionController({
         usb,
         device,
@@ -392,6 +401,9 @@ function make(
         platform: overrides.platform,
         lock,
         ...(overrides.transfer === undefined ? {} : { transfer: overrides.transfer }),
+        ...(overrides.returnTimeoutMs === undefined
+            ? {}
+            : { returnTimeoutMs: overrides.returnTimeoutMs }),
         sleep: async (ms) => {
             clock += ms;
         },
@@ -1156,6 +1168,26 @@ describe("FirmwareSession ownership and active operation", () => {
             error: { code: FirmwareErrorCodes.Cancelled },
         });
         expect(cancelled.lock.busy).toBe(false);
+    });
+
+    it("waits longer than five seconds for the deck by default after a write", async () => {
+        const { service, flasher } = make({ returnAfterMs: 8000 });
+        const done = await service.start({ kind: "local", path: FILE, confirmed: true });
+        expect(done).toMatchObject({
+            phase: "done",
+            installedVersion: "0.4.0",
+            board: BOARD,
+        });
+        expect(flasher.calls).toHaveLength(1);
+    });
+
+    it("times out with NoReturn when an explicit return timeout is shorter", async () => {
+        const { service } = make({ returnTimeoutMs: 3000, returnAfterMs: 8000 });
+        const state = await service.start({ kind: "local", path: FILE, confirmed: true });
+        expect(state).toMatchObject({
+            phase: "error",
+            error: { code: FirmwareErrorCodes.NoReturn },
+        });
     });
 
     it("marks NoReturn non-retryable and makes Retry a no-op", async () => {
