@@ -3,12 +3,13 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { channels } from "@shared/ipc";
+import { idleFirmwareState } from "@shared/firmware";
 import { crc32Upload } from "@shared/crc32";
 import { createPageArtifact, type PageArtifact } from "@shared/artifact";
 import { DeckSnapshotService } from "../services/DeckSnapshotService";
 import { DeleteService } from "../services/DeleteService";
 import { DeviceLock, deviceBusyMessage } from "../services/DeviceLock";
-import { FirmwareService } from "../services/FirmwareService";
+import { FirmwareSessionController } from "../services/firmware/FirmwareSession";
 import { StorageService } from "../services/StorageService";
 import { SyncExecutor } from "../services/SyncExecutor";
 import { registerIpcHandlers } from "./register";
@@ -67,6 +68,7 @@ describe("IPC deck ownership guards", () => {
         deleteIcon: ReturnType<typeof vi.fn>;
         deleteProfile: ReturnType<typeof vi.fn>;
     };
+    let firmware: FirmwareSessionController;
     let usb: {
         connected: boolean;
         onEvent: () => () => void;
@@ -119,7 +121,7 @@ describe("IPC deck ownership guards", () => {
             isConnected: () => usb.connected,
             lock,
         });
-        const firmware = new FirmwareService({
+        firmware = new FirmwareSessionController({
             usb: { resumeScanning: vi.fn(), connected: true } as never,
             device: {} as never,
             flasher: {} as never,
@@ -171,6 +173,50 @@ describe("IPC deck ownership guards", () => {
         const allowed = await invoke(channels.usb.setActiveProfile, { name: "main" });
         expect(allowed).toEqual({ ok: true, data: undefined });
         expect(device.setActiveProfile).toHaveBeenCalledWith("main");
+    });
+
+    it("maps the six firmware channels to the session's five methods", async () => {
+        const state = { ...idleFirmwareState(), installedVersion: "1.0.0" };
+        const stateSpy = vi.spyOn(firmware, "state").mockResolvedValue(state);
+        const checkSpy = vi.spyOn(firmware, "check").mockResolvedValue(state);
+        const startSpy = vi.spyOn(firmware, "start").mockResolvedValue(state);
+        const retrySpy = vi.spyOn(firmware, "retry").mockResolvedValue(state);
+        const cancelSpy = vi.spyOn(firmware, "cancel").mockResolvedValue(state);
+
+        await expect(invoke(channels.firmware.getState, undefined)).resolves.toEqual({
+            ok: true,
+            data: state,
+        });
+        await expect(invoke(channels.firmware.check, { silent: true })).resolves.toEqual({
+            ok: true,
+            data: state,
+        });
+        await expect(invoke(channels.firmware.update, undefined)).resolves.toEqual({
+            ok: true,
+            data: state,
+        });
+        await expect(
+            invoke(channels.firmware.flashLocal, { path: "/tmp/fw.bin" }),
+        ).resolves.toEqual({ ok: true, data: state });
+        await expect(
+            invoke(channels.firmware.flashLocal, { kind: "release", path: "/tmp/fw.bin" }),
+        ).resolves.toEqual({ ok: true, data: state });
+        await expect(invoke(channels.firmware.retry, undefined)).resolves.toEqual({
+            ok: true,
+            data: state,
+        });
+        await expect(invoke(channels.firmware.cancel, undefined)).resolves.toEqual({
+            ok: true,
+            data: state,
+        });
+
+        expect(stateSpy).toHaveBeenCalledTimes(1);
+        expect(checkSpy).toHaveBeenCalledWith({ silent: true });
+        expect(startSpy).toHaveBeenNthCalledWith(1, { kind: "release" });
+        expect(startSpy).toHaveBeenNthCalledWith(2, { kind: "local", path: "/tmp/fw.bin" });
+        expect(startSpy).toHaveBeenNthCalledWith(3, { kind: "local", path: "/tmp/fw.bin" });
+        expect(retrySpy).toHaveBeenCalledTimes(1);
+        expect(cancelSpy).toHaveBeenCalledTimes(1);
     });
 
     it("refuses an update while a sync owns the deck", async () => {

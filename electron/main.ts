@@ -16,7 +16,7 @@ import { DeviceService } from "./main/services/DeviceService";
 import { ImagePipelineService } from "./main/services/ImagePipelineService";
 import { DeckSnapshotService } from "./main/services/DeckSnapshotService";
 import { SyncExecutor } from "./main/services/SyncExecutor";
-import { FirmwareService } from "./main/services/FirmwareService";
+import { FirmwareSessionController } from "./main/services/firmware/FirmwareSession";
 import { DeleteService } from "./main/services/DeleteService";
 import { EsptoolFlasher } from "./main/services/flash/EsptoolFlasher";
 import { RomPortLocator } from "./main/services/flash/RomPortLocator";
@@ -60,7 +60,6 @@ function pluginRuntimePath(): string {
 let win: BrowserWindow | null;
 let storageService: StorageService | null = null;
 let pluginService: PluginService | null = null;
-let firmwareService: FirmwareService | null = null;
 let quitting = false;
 const quitGuard = new QuitGuard();
 
@@ -89,7 +88,7 @@ async function askQuitDuringFlash(): Promise<boolean> {
  * must wait for the confirmation; a confirmed answer runs `proceed`.
  */
 function blockQuitDuringFlash(event: { preventDefault: () => void }, proceed: () => void): boolean {
-    if (firmwareService?.isBusy() !== true || quitGuard.isConfirmed()) {
+    if (!quitGuard.isBlocking()) {
         return false;
     }
     event.preventDefault();
@@ -339,7 +338,7 @@ app.whenReady().then(async () => {
     if (manifestUrl !== LATEST_MANIFEST_URL) {
         log.info(`[firmware] using development manifest ${manifestUrl}`);
     }
-    const firmware = new FirmwareService({
+    const firmware = new FirmwareSessionController({
         usb,
         device,
         flasher: new EsptoolFlasher(),
@@ -348,15 +347,10 @@ app.whenReady().then(async () => {
         pickImage: () => pickFirmwareImage(),
         lock: deviceLock,
         transfer: fileTransfer,
-        onState: (state) => {
-            if (state.phase === "handoff") {
-                quitGuard.beginFlash();
-            }
-            broadcastEvent(eventChannels.firmwareState, state);
-        },
+        onState: (state) => broadcastEvent(eventChannels.firmwareState, state),
         onProgress: (progress) => broadcastEvent(eventChannels.flashProgress, progress),
+        onTransition: (change) => quitGuard.applyStatusChange(change),
     });
-    firmwareService = firmware;
     registerIpcHandlers({
         storage,
         usb,

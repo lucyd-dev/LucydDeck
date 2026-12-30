@@ -23,7 +23,7 @@ import type { ImagePipelineService } from "../services/ImagePipelineService";
 import type { SyncExecutor } from "../services/SyncExecutor";
 import type { DeckSnapshotService } from "../services/DeckSnapshotService";
 import { SyncPlanStaleError } from "../services/DeckSnapshotService";
-import type { FirmwareService } from "../services/FirmwareService";
+import type { FirmwareSession } from "../services/firmware/FirmwareSession";
 import type { DeleteService } from "../services/DeleteService";
 import { DeviceLockError } from "../services/DeviceLock";
 import type { DeviceLock } from "../services/DeviceLock";
@@ -50,7 +50,7 @@ export interface IpcServices {
     imagePipeline: ImagePipelineService;
     sync: SyncExecutor;
     snapshot: DeckSnapshotService;
-    firmware: FirmwareService;
+    firmware: FirmwareSession;
     deletes: DeleteService;
     plugins: PluginService;
     commands: CommandRouter;
@@ -475,19 +475,19 @@ export function registerIpcHandlers(services: IpcServices): void {
     // --- firmware (release update and local image) ----------------------
     register(channels.firmware.getState, async () => ({
         ok: true,
-        data: await firmware.refreshDeckInfo(),
+        data: await firmware.state(),
     }));
     register(channels.firmware.check, async (request) => ({
         ok: true,
-        data: await firmware.checkForUpdate(request ?? {}),
+        data: await firmware.check(request ?? {}),
     }));
     register(channels.firmware.update, async () => ({
         ok: true,
-        data: await firmware.update(),
+        data: await firmware.start({ kind: "release" }),
     }));
     register(channels.firmware.flashLocal, async (request) => ({
         ok: true,
-        data: await firmware.flashLocal(request ?? {}),
+        data: await firmware.start({ ...(request ?? {}), kind: "local" }),
     }));
     register(channels.firmware.retry, async () => ({
         ok: true,

@@ -184,6 +184,14 @@ _Avoid_: Download mode, DFU, recovery mode, serial mode
 The serial port the deck exposes while it is in bootloader mode. On Linux the app identifies it by the USB serial number and physical path recorded before the handoff. On Windows the COM port's serial is a PnP instance id, not the HID's USB serial, so the app ignores the HID serial and accepts the recorded `303A:1001` only on a port that appeared after the handoff; a pre-existing port is never selected by PID. The app keeps the matching port after a failed write so Retry writes again without another handoff.
 _Avoid_: ROM port, loader port, retained ROM port
 
+**Firmware session**:
+The main-process owner of one firmware operation: `state`, `check`, `start`, `cancel` and `retry`. It owns `FirmwareState`, the deck lock, the operation's cancel scope and the four stages behind it (release, image, flash session, return).
+_Avoid_: FirmwareService, firmware god object
+
+**Flash session**:
+The firmware stage that owns one handoff-to-write attempt and the retained bootloader port that Retry writes again without a second handoff.
+_Avoid_: Flash runner, flasher (that is the esptool adapter)
+
 **Bootloader handoff**:
 The acknowledged restart from the running firmware into bootloader mode. The app sends `CMD_ENTER_BOOTLOADER`, the deck answers, then the HID interface disappears.
 _Short form_: handoff (in code and stage names)
