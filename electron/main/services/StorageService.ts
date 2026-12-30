@@ -4,7 +4,7 @@ import path from "node:path";
 import log from "electron-log/main";
 import type { Crc32, PageConfig, PageMeta, ProfileMeta } from "@shared/types";
 import { PAGE_FILENAME_PATTERN, isValidPageId, pageIdFromFilename } from "@shared/protocol";
-import { emptyPageConfig, serializePageConfig } from "@shared/schema";
+import { emptyPageConfig, serializePageConfig, validatePageConfig } from "@shared/schema";
 import { createPageArtifact, type PageArtifact } from "@shared/artifact";
 import { iconBaseName } from "@shared/icons";
 import { isPathSafeName, resolveEntityName } from "@shared/names";
@@ -25,6 +25,7 @@ import {
     type LibraryIconFile,
     type LibrarySnapshot,
 } from "./LibrarySnapshot";
+import { errorText, type ToastNotifier } from "./NotificationPort";
 
 export const DATA_DIR_ENV = "LUCYD_DECK_DATA_DIR";
 export const APP_DIR_NAME = "LucydDeck";
@@ -106,15 +107,61 @@ export interface StorageServiceOptions {
     dataDir?: string;
     /** Injectable dialog handles for the export/import flows. */
     dialogs?: StorageDialogs;
+    /** User-visible notices owned by the storage use cases. */
+    notify?: ToastNotifier;
 }
 
 export class StorageService {
     readonly dataDir: string;
     private readonly dialogs?: StorageDialogs;
+    private readonly notify?: ToastNotifier;
+    private useCaseDepth = 0;
 
     constructor(options: StorageServiceOptions = {}) {
         this.dataDir = options.dataDir ?? resolveDataDir();
         this.dialogs = options.dialogs;
+        this.notify = options.notify;
+    }
+
+    private notifyFailure(error: unknown): void {
+        if (this.useCaseDepth > 1) {
+            return;
+        }
+        this.notify?.({ level: "error", message: errorText(error) });
+    }
+
+    private runUseCase<T>(run: () => T): T {
+        this.useCaseDepth++;
+        try {
+            return run();
+        } catch (error) {
+            this.notifyFailure(error);
+            throw error;
+        } finally {
+            this.useCaseDepth--;
+        }
+    }
+
+    private async runAsyncUseCase<T>(run: () => Promise<T>): Promise<T> {
+        this.useCaseDepth++;
+        try {
+            return await run();
+        } catch (error) {
+            this.notifyFailure(error);
+            throw error;
+        } finally {
+            this.useCaseDepth--;
+        }
+    }
+
+    /** Run internal work without turning inner use-case failures into toasts. */
+    private runInternal<T>(run: () => T): T {
+        this.useCaseDepth++;
+        try {
+            return run();
+        } finally {
+            this.useCaseDepth--;
+        }
     }
 
     /** Create `profiles/ icons/ plugins/ tools/ logs/` under the data dir. */
@@ -339,6 +386,10 @@ export class StorageService {
 
     /** Persisted default profile name, or `null` when unset/invalid. */
     getDefaultProfile(): string | null {
+        return this.runUseCase(() => this.getDefaultProfileCore());
+    }
+
+    private getDefaultProfileCore(): string | null {
         const { defaultProfile } = this.readSettings();
         if (typeof defaultProfile !== "string" || !isPathSafeName(defaultProfile)) {
             return null;
@@ -348,6 +399,10 @@ export class StorageService {
 
     /** Set (or clear with `null`) the persistent default profile. */
     setDefaultProfile(name: string | null): void {
+        this.runUseCase(() => this.setDefaultProfileCore(name));
+    }
+
+    private setDefaultProfileCore(name: string | null): void {
         const settings = this.readSettings();
         if (name === null) {
             delete settings.defaultProfile;
@@ -365,11 +420,15 @@ export class StorageService {
     }
 
     listProfiles(): ProfileMeta[] {
+        return this.runUseCase(() => this.listProfilesCore());
+    }
+
+    private listProfilesCore(): ProfileMeta[] {
         const profilesDir = this.profilesDir();
         if (!fs.existsSync(profilesDir)) {
             return [];
         }
-        const defaultProfile = this.getDefaultProfile();
+        const defaultProfile = this.getDefaultProfileCore();
         return fs
             .readdirSync(profilesDir, { withFileTypes: true })
             .filter((entry) => entry.isDirectory() && isPathSafeName(entry.name))
@@ -381,6 +440,10 @@ export class StorageService {
     }
 
     createProfile(name: string): ProfileMeta {
+        return this.runUseCase(() => this.createProfileCore(name));
+    }
+
+    private createProfileCore(name: string): ProfileMeta {
         const sanitized = this.resolveNewProfileName(name);
         const dir = this.profileDir(sanitized);
         if (fs.existsSync(dir)) {
@@ -395,6 +458,10 @@ export class StorageService {
     }
 
     renameProfile(oldName: string, newName: string): ProfileMeta {
+        return this.runUseCase(() => this.renameProfileCore(oldName, newName));
+    }
+
+    private renameProfileCore(oldName: string, newName: string): ProfileMeta {
         if (!isPathSafeName(oldName)) {
             throw new StorageError(`Invalid profile name: "${oldName}"`);
         }
@@ -409,7 +476,7 @@ export class StorageService {
         }
         fs.renameSync(oldDir, newDir);
         if (this.readSettings().defaultProfile === oldName) {
-            this.setDefaultProfile(sanitized);
+            this.setDefaultProfileCore(sanitized);
         }
         log.info(`[storage] profile renamed: ${oldName} -> ${sanitized}`);
         return { name: sanitized };
@@ -434,6 +501,10 @@ export class StorageService {
 
     /** List page ids of a profile. Page files match `^[0-9]+\.json$`; the id is the leading digits. */
     listPages(profile: string): PageMeta[] {
+        return this.runUseCase(() => this.listPagesCore(profile));
+    }
+
+    private listPagesCore(profile: string): PageMeta[] {
         this.assertProfileExists(profile);
         const dir = this.profileDir(profile);
         return fs
@@ -464,6 +535,10 @@ export class StorageService {
      * an error so planning can fail closed.
      */
     scanLibrary(): LibrarySnapshot {
+        return this.runInternal(() => this.scanLibraryCore());
+    }
+
+    private scanLibraryCore(): LibrarySnapshot {
         let profileNames: string[];
         try {
             profileNames = this.listProfiles().map((profile) => profile.name);
@@ -573,9 +648,13 @@ export class StorageService {
      * delete dialog can say the list may be incomplete.
      */
     scanReferences(query: ReferenceQuery): ReferenceScanResult {
+        return this.runUseCase(() => this.scanReferencesCore(query));
+    }
+
+    private scanReferencesCore(query: ReferenceQuery): ReferenceScanResult {
         const hits: ReferenceHit[] = [];
         let partial = false;
-        for (const profile of this.listProfiles()) {
+        for (const profile of this.listProfilesCore()) {
             // A page reference only counts inside the page's own profile, and
             // a profile reference never counts the pages that go with it.
             if (query.kind === "page" && profile.name !== query.profile) {
@@ -584,7 +663,7 @@ export class StorageService {
             if (query.kind === "profile" && profile.name === query.name) {
                 continue;
             }
-            for (const page of this.listPages(profile.name)) {
+            for (const page of this.listPagesCore(profile.name)) {
                 // The page being deleted is not a reference to itself; naming it
                 // would be noise in the confirmation.
                 if (query.kind === "page" && page.id === query.id) {
@@ -592,7 +671,7 @@ export class StorageService {
                 }
                 let config: PageConfig;
                 try {
-                    config = this.loadPage(profile.name, page.id);
+                    config = this.loadPageCore(profile.name, page.id);
                 } catch (error) {
                     partial = true;
                     log.warn(
@@ -616,6 +695,10 @@ export class StorageService {
     // --- Pages ----------------------------------------------------------
 
     loadPage(profile: string, id: string): PageConfig {
+        return this.runUseCase(() => this.loadPageCore(profile, id));
+    }
+
+    private loadPageCore(profile: string, id: string): PageConfig {
         this.assertProfileExists(profile);
         this.assertPageId(id);
         const file = this.pageFile(profile, id);
@@ -633,6 +716,33 @@ export class StorageService {
             throw new StorageError(`Page has an invalid shape: "${profile}/${id}"`);
         }
         return parsed;
+    }
+
+    /**
+     * Save one page request from the editor: validate the page, canonicalise
+     * it, warn about dropped invalid action steps without blocking, and write
+     * the canonical config. Invalid page shapes are refused before writing.
+     */
+    savePageFromEditor(profile: string, id: string, page: PageConfig): void {
+        this.runUseCase(() => {
+            const validation = validatePageConfig(page);
+            if (!validation.ok) {
+                throw new StorageError(
+                    `Page config is invalid: ${
+                        validation.errors.join("; ") || "unknown validation error"
+                    }`,
+                );
+            }
+            if (validation.errors.length > 0) {
+                // Invalid actions are dropped (firmware behavior); warn without
+                // blocking the save so pre-existing/imported pages stay editable.
+                this.notify?.({
+                    level: "warning",
+                    message: `Saved with dropped actions: ${validation.errors.join("; ")}`,
+                });
+            }
+            this.savePage(profile, id, serializePageConfig(validation.page));
+        });
     }
 
     savePage(profile: string, id: string, page: PageConfig): void {
@@ -667,7 +777,7 @@ export class StorageService {
     loadPageArtifact(profile: string, id: string): PageArtifact {
         let page: PageConfig;
         try {
-            page = this.loadPage(profile, id);
+            page = this.loadPageCore(profile, id);
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             throw new StorageError(`Page ${profile}/${id}.json could not be read: ${message}`);
@@ -697,17 +807,19 @@ export class StorageService {
      * dir into the chosen destination. Returns `null` when the user cancels.
      */
     async exportProfile(name: string): Promise<{ path: string } | null> {
-        this.assertProfileExists(name);
-        if (!this.dialogs) {
-            throw new StorageError("No dialog provider configured");
-        }
-        const destDir = await this.dialogs.pickExportDirectory(name);
-        if (destDir === null) {
-            return null;
-        }
-        fs.cpSync(this.profileDir(name), destDir, { recursive: true });
-        log.info(`[storage] profile exported: ${name} -> ${destDir}`);
-        return { path: destDir };
+        return this.runAsyncUseCase(async () => {
+            this.assertProfileExists(name);
+            if (!this.dialogs) {
+                throw new StorageError("No dialog provider configured");
+            }
+            const destDir = await this.dialogs.pickExportDirectory(name);
+            if (destDir === null) {
+                return null;
+            }
+            fs.cpSync(this.profileDir(name), destDir, { recursive: true });
+            log.info(`[storage] profile exported: ${name} -> ${destDir}`);
+            return { path: destDir };
+        });
     }
 
     /**
@@ -717,14 +829,16 @@ export class StorageService {
      * the user cancels.
      */
     async importProfile(): Promise<ProfileMeta | null> {
-        if (!this.dialogs) {
-            throw new StorageError("No dialog provider configured");
-        }
-        const srcDir = await this.dialogs.pickImportDirectory();
-        if (srcDir === null) {
-            return null;
-        }
-        return this.importProfileFrom(srcDir);
+        return this.runAsyncUseCase(async () => {
+            if (!this.dialogs) {
+                throw new StorageError("No dialog provider configured");
+            }
+            const srcDir = await this.dialogs.pickImportDirectory();
+            if (srcDir === null) {
+                return null;
+            }
+            return this.importProfileFrom(srcDir);
+        });
     }
 
     /**

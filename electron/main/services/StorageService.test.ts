@@ -14,6 +14,7 @@ import {
 } from "./StorageService";
 import { crc32Upload } from "@shared/crc32";
 import { createPageArtifact } from "@shared/artifact";
+import type { ToastPayload } from "@shared/ipc";
 
 vi.mock("electron-log/main", () => ({
     default: {
@@ -798,6 +799,74 @@ describe("StorageService library scan", () => {
         expect(() => storage.scanLibrary()).toThrow(
             /The library could not be read \(profile list\): EACCES/,
         );
+    });
+});
+
+describe("StorageService page use case and notices", () => {
+    let dataDir = "";
+    let storage: StorageService;
+    let notify: ReturnType<typeof vi.fn<(toast: ToastPayload) => void>>;
+
+    beforeEach(() => {
+        dataDir = tempDataDir();
+        notify = vi.fn<(toast: ToastPayload) => void>();
+        storage = new StorageService({ dataDir, notify });
+        storage.ensureLayout();
+        storage.createProfile("main");
+        notify.mockClear();
+    });
+
+    afterEach(() => {
+        fs.rmSync(dataDir, { recursive: true, force: true });
+    });
+
+    it("validates, canonicalises and warns about dropped actions without blocking", () => {
+        const page = {
+            buttons: {
+                "2": { label: "Run", click: ["NOPE:x", "HID_KEY:A"] },
+            },
+        };
+        storage.savePageFromEditor("main", "3", page);
+
+        const saved = storage.loadPage("main", "3");
+        expect(saved).toEqual({ buttons: { "2": { click: ["HID_KEY:A"], label: "Run" } } });
+        expect(notify).toHaveBeenCalledTimes(1);
+        expect(notify).toHaveBeenCalledWith({
+            level: "warning",
+            message: expect.stringContaining("Saved with dropped actions:"),
+        });
+    });
+
+    it("refuses a structurally invalid page and notifies once", () => {
+        expect(() =>
+            storage.savePageFromEditor("main", "1", { buttons: { "99": {} } } as never),
+        ).toThrow(/Page config is invalid/);
+        expect(notify).toHaveBeenCalledTimes(1);
+        expect(notify).toHaveBeenCalledWith({
+            level: "error",
+            message: expect.stringContaining("Page config is invalid"),
+        });
+    });
+
+    it("emits an error toast for a failed storage use case without one for success", () => {
+        storage.savePage("main", "0", { buttons: {} });
+        expect(notify).not.toHaveBeenCalled();
+
+        expect(() => storage.createProfile("main")).toThrow(/already exists/);
+        expect(notify).toHaveBeenCalledTimes(1);
+        expect(notify).toHaveBeenCalledWith({
+            level: "error",
+            message: expect.stringContaining("Profile already exists"),
+        });
+    });
+
+    it("keeps library scan failures out of the toast policy", () => {
+        fs.writeFileSync(path.join(dataDir, "profiles", "main", "0.json"), "{not json");
+
+        const scan = storage.scanLibrary();
+
+        expect(scan.pageErrors).toHaveLength(1);
+        expect(notify).not.toHaveBeenCalled();
     });
 });
 

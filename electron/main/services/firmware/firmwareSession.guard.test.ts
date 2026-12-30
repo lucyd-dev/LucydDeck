@@ -68,14 +68,18 @@ describe("firmware session wiring guards", () => {
         expect(register).toContain(
             'import type { FirmwareSession } from "../services/firmware/FirmwareSession"',
         );
-        expect(register).toContain("data: await firmware.state()");
-        expect(register).toContain("data: await firmware.check(request ?? {})");
-        expect(register).toContain('data: await firmware.start({ kind: "release" })');
+        expect(register).toContain("[channels.firmware.getState]: () => firmware.state()");
+        expect(register).toContain(
+            "[channels.firmware.check]: (request) => firmware.check(request ?? {})",
+        );
+        expect(register).toContain(
+            '[channels.firmware.update]: () => firmware.start({ kind: "release" })',
+        );
         expect(register).toMatch(
             /firmware\.start\(\{\s*\.\.\.\(request \?\? \{\}\),\s*kind: "local"\s*\}\)/,
         );
-        expect(register).toContain("data: await firmware.retry()");
-        expect(register).toContain("data: await firmware.cancel()");
+        expect(register).toContain("[channels.firmware.retry]: () => firmware.retry()");
+        expect(register).toContain("[channels.firmware.cancel]: () => firmware.cancel()");
         expect(register).not.toContain("refreshDeckInfo");
         expect(register).not.toContain("checkForUpdate");
         expect(register).not.toContain("flashLocal(");

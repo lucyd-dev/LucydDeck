@@ -328,6 +328,32 @@ describe("PluginService", () => {
         expect(service.registeredCommands()).toEqual([]);
     });
 
+    it("notifies on failed plugin use cases without notifying list or inspect results", async () => {
+        const notify = vi.fn();
+        const notified = new PluginService({ storage, host, notify });
+        await notified.install({ path: writeSource(root) });
+        expect(notify).not.toHaveBeenCalled();
+
+        await expect(notified.setConfig("hello", { greeting: "" })).rejects.toThrow(
+            "Greeting is required",
+        );
+        expect(notify).toHaveBeenCalledWith({
+            level: "error",
+            message: expect.stringContaining("Greeting is required"),
+        });
+        notify.mockClear();
+
+        await expect(notified.remove("missing")).rejects.toThrow("not installed");
+        expect(notify).toHaveBeenCalledWith({
+            level: "error",
+            message: "This plugin is not installed",
+        });
+        notify.mockClear();
+
+        expect(notified.list()).toEqual(expect.any(Array));
+        expect(notify).not.toHaveBeenCalled();
+    });
+
     it("finds local pages that run a plugin command", async () => {
         storage.createProfile("main");
         storage.savePage("main", "0", {

@@ -2,14 +2,16 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { StorageService } from "./StorageService";
+import { StorageService } from "./StorageService";
 import { crc32Upload } from "@shared/crc32";
 import {
     ICON_SIZE,
     ImagePipelineError,
     ImagePipelineService,
+    decodeImageDataUrl,
     resolveIconName,
     slugifyIconName,
+    validateIconSources,
 } from "./ImagePipelineService";
 
 vi.mock("electron-log/main", () => ({
@@ -124,5 +126,137 @@ describe("ImagePipelineService", () => {
         await expect(pipeline.importImage(path.join(dir, "nope.png"))).rejects.toBeInstanceOf(
             ImagePipelineError,
         );
+    });
+});
+
+describe("ImagePipelineService icon library use cases", () => {
+    function makeStorage() {
+        const dataDir = path.join(tempDir(), "data");
+        const storage = new StorageService({ dataDir });
+        storage.ensureLayout();
+        return storage;
+    }
+
+    it("lists sorted icons with CRC hashes and keeps the cache per instance", () => {
+        const storage = makeStorage();
+        fs.writeFileSync(path.join(storage.iconsDir(), "zeta.png"), Buffer.from([3, 4]));
+        fs.writeFileSync(path.join(storage.iconsDir(), "alpha.png"), Buffer.from([1, 2]));
+        const pipeline = new ImagePipelineService(storage);
+        const readSpy = vi.spyOn(fs, "readFileSync");
+
+        const first = pipeline.listIcons();
+        expect(first).toEqual([
+            { name: "alpha", hash: crc32Upload(Uint8Array.from([1, 2])) },
+            { name: "zeta", hash: crc32Upload(Uint8Array.from([3, 4])) },
+        ]);
+        expect(readSpy).toHaveBeenCalledTimes(2);
+
+        readSpy.mockClear();
+        expect(pipeline.listIcons()).toEqual(first);
+        expect(readSpy).not.toHaveBeenCalled();
+
+        const fresh = new ImagePipelineService(storage);
+        expect(fresh.listIcons()).toEqual(first);
+        expect(readSpy).toHaveBeenCalledTimes(2);
+
+        readSpy.mockClear();
+        fs.writeFileSync(path.join(storage.iconsDir(), "alpha.png"), Buffer.from([1, 2, 5]));
+        expect(pipeline.listIcons()[0]?.hash).toBe(crc32Upload(Uint8Array.from([1, 2, 5])));
+        expect(readSpy).toHaveBeenCalledTimes(1);
+        readSpy.mockRestore();
+    });
+
+    it("previews stored icons as data URLs and returns null for a missing icon", () => {
+        const storage = makeStorage();
+        fs.writeFileSync(path.join(storage.iconsDir(), "github.png"), Buffer.from([9, 8]));
+        const pipeline = new ImagePipelineService(storage);
+
+        expect(pipeline.previewIcon("github.png")).toEqual({
+            name: "github",
+            dataUrl: `data:image/png;base64,${Buffer.from([9, 8]).toString("base64")}`,
+        });
+        expect(pipeline.previewIcon("missing")).toBeNull();
+        expect(Array.from(pipeline.iconBytes("github") ?? [])).toEqual([9, 8]);
+        expect(pipeline.iconBytes("missing")).toBeNull();
+    });
+
+    it("validates import source paths", () => {
+        const dir = tempDir();
+        const good = path.join(dir, "good.PNG");
+        fs.writeFileSync(good, "x");
+        const link = path.join(dir, "link.png");
+        fs.symlinkSync(good, link);
+        const text = path.join(dir, "notes.txt");
+        fs.writeFileSync(text, "x");
+
+        expect(validateIconSources([good])).toEqual([good]);
+        expect(() => validateIconSources([])).toThrow(/Expected 1\.\.20 import paths/);
+        expect(() => validateIconSources(["relative.png"])).toThrow(/Invalid import path/);
+        expect(() => validateIconSources([dir])).toThrow(/Not a regular file/);
+        expect(() => validateIconSources([link])).toThrow(/Not a regular file/);
+        expect(() => validateIconSources([text])).toThrow(/Unsupported image extension/);
+    });
+
+    it("decodes image data URLs and rejects malformed or empty input", () => {
+        const png = Buffer.from([1, 2, 3]);
+        expect(decodeImageDataUrl(`data:image/png;base64,${png.toString("base64")}`)).toEqual(png);
+        expect(() => decodeImageDataUrl(42)).toThrow(/Expected an image data URL/);
+        expect(() => decodeImageDataUrl("data:text/plain;base64,AA==")).toThrow(
+            /Expected a base64 PNG\/JPEG\/WebP data URL/,
+        );
+        expect(() => decodeImageDataUrl("data:image/png;base64,====")).toThrow(/empty/);
+    });
+
+    it("uses the injected picker and returns [] when it is cancelled", async () => {
+        const storage = makeStorage();
+        const pickIconSources = vi.fn(async () => [] as string[]);
+        const pipeline = new ImagePipelineService(storage, { dialogs: { pickIconSources } });
+
+        await expect(pipeline.importIcons()).resolves.toEqual([]);
+        expect(pickIconSources).toHaveBeenCalledOnce();
+    });
+
+    it("imports picked files through the pipeline", async () => {
+        if (!sharpAvailable) {
+            return;
+        }
+        const storage = makeStorage();
+        const dir = tempDir();
+        const src = path.join(dir, "Picked Icon.png");
+        const sharp = (await import("sharp")).default;
+        await sharp({
+            create: { width: 10, height: 10, channels: 3, background: "#112233" },
+        })
+            .png()
+            .toFile(src);
+        const pipeline = new ImagePipelineService(storage, {
+            dialogs: { pickIconSources: async () => [src] },
+        });
+
+        const imported = await pipeline.importIcons();
+        expect(imported).toHaveLength(1);
+        expect(imported[0]?.name).toBe("picked-icon");
+        expect(pipeline.listIcons()).toEqual(imported);
+    });
+
+    it("imports a cropped data URL and leaves no temp file behind", async () => {
+        if (!sharpAvailable) {
+            return;
+        }
+        const storage = makeStorage();
+        const png = Buffer.from(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+            "base64",
+        );
+        const pipeline = new ImagePipelineService(storage);
+        const icon = await pipeline.importIconData(
+            "Cropped Icon",
+            `data:image/png;base64,${png.toString("base64")}`,
+        );
+        expect(icon.name).toBe("cropped-icon");
+        expect(pipeline.previewIcon("cropped-icon")).toMatchObject({
+            name: "cropped-icon",
+            dataUrl: expect.stringMatching(/^data:image\/png;base64,/),
+        });
     });
 });

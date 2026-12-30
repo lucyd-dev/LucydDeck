@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, utilityProcess } from "electron";
+import { app, BrowserWindow, dialog, shell, utilityProcess } from "electron";
 import log from "electron-log/main";
 // import { createRequire } from 'node:module'
 import { fileURLToPath } from "node:url";
@@ -18,6 +18,8 @@ import { DeckSnapshotService } from "./main/services/DeckSnapshotService";
 import { SyncExecutor } from "./main/services/SyncExecutor";
 import { FirmwareSessionController } from "./main/services/firmware/FirmwareSession";
 import { DeleteService } from "./main/services/DeleteService";
+import { DeckService } from "./main/services/DeckService";
+import { SettingsService } from "./main/services/SettingsService";
 import { EsptoolFlasher } from "./main/services/flash/EsptoolFlasher";
 import { RomPortLocator } from "./main/services/flash/RomPortLocator";
 import { QuitGuard } from "./main/services/flash/QuitGuard";
@@ -26,7 +28,9 @@ import { PluginHost } from "./main/plugins/PluginHost";
 import { PluginService } from "./main/plugins/PluginService";
 import { CommandRouter } from "./main/plugins/CommandRouter";
 import { createStorageDialogs } from "./main/ipc/dialogs";
-import { broadcastEvent, registerIpcHandlers } from "./main/ipc/register";
+import { broadcastEvent } from "./main/ipc/broadcast";
+import { bridgeServiceEvents } from "./main/ipc/bridgeEvents";
+import { registerIpcHandlers } from "./main/ipc/register";
 
 // const require = createRequire(import.meta.url)
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -278,9 +282,28 @@ app.on("activate", () => {
     }
 });
 
+const ICON_DIALOG_FILTERS = [
+    { name: "Images", extensions: ["png", "jpg", "jpeg", "webp"] },
+    { name: "All files", extensions: ["*"] },
+];
+
+async function pickIconSources(): Promise<string[]> {
+    const result = await dialog.showOpenDialog({
+        title: "Import icons",
+        properties: ["openFile", "multiSelections"],
+        filters: ICON_DIALOG_FILTERS,
+    });
+    return result.canceled ? [] : result.filePaths;
+}
+
 app.whenReady().then(async () => {
     app.setName("LucydDeck");
-    const storage = new StorageService({ dialogs: createStorageDialogs() });
+    const notify = (toast: { level: "info" | "success" | "warning" | "error"; message: string }) =>
+        broadcastEvent(eventChannels.toast, toast);
+    const storage = new StorageService({
+        dialogs: createStorageDialogs(),
+        notify,
+    });
     storageService = storage;
 
     // Route electron-log into the per-platform data dir before any service
@@ -295,7 +318,9 @@ app.whenReady().then(async () => {
     const deviceLock = new DeviceLock();
     const fileTransfer = new FileTransfer(usb, { lock: deviceLock });
     const device = new DeviceService(usb, fileTransfer);
-    const imagePipeline = new ImagePipelineService(storage);
+    const imagePipeline = new ImagePipelineService(storage, {
+        dialogs: { pickIconSources },
+    });
     const host = new PluginHost({
         launcher: () =>
             utilityProcess.fork(pluginRuntimePath(), [], {
@@ -316,6 +341,7 @@ app.whenReady().then(async () => {
                     : result.filePaths[0];
             },
         },
+        notify,
     });
     pluginService = plugins;
     const commands = new CommandRouter({
@@ -339,6 +365,20 @@ app.whenReady().then(async () => {
         lock: deviceLock,
         isConnected: () => usb.connected,
     });
+    const deck = new DeckService({
+        storage,
+        icons: imagePipeline,
+        usb,
+        device,
+        snapshot,
+        sync,
+        lock: deviceLock,
+    });
+    const settings = new SettingsService({
+        storage,
+        version: () => app.getVersion(),
+        openPath: (folder) => shell.openPath(folder),
+    });
     // The override is a development aid and never applies to a packaged build.
     const manifestUrl = resolveManifestUrl({
         packaged: app.isPackaged,
@@ -360,19 +400,16 @@ app.whenReady().then(async () => {
         onProgress: (progress) => broadcastEvent(eventChannels.flashProgress, progress),
         onTransition: (change) => quitGuard.applyStatusChange(change),
     });
+    bridgeServiceEvents({ usb, fileTransfer, sync, plugins, commands });
     registerIpcHandlers({
         storage,
-        usb,
-        device,
-        fileTransfer,
         imagePipeline,
-        sync,
-        snapshot,
+        deck,
+        settings,
         firmware,
         deletes,
         plugins,
         commands,
-        lock: deviceLock,
     });
     commands.start();
 
