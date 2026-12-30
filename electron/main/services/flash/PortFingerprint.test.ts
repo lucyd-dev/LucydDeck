@@ -16,7 +16,7 @@ function fingerprint(overrides: Partial<DeckUsbFingerprint> = {}): DeckUsbFinger
         product: "LucydDeck",
         bootloaderVendorId: 0x303a,
         bootloaderProductId: 0x1001,
-        preHandoffPaths: [],
+        preHandoffPorts: [],
         ...overrides,
     };
 }
@@ -48,7 +48,7 @@ function windowsFingerprint(overrides: Partial<DeckUsbFingerprint> = {}): DeckUs
     return fingerprint({
         serialNumber: null,
         usbPath: null,
-        preHandoffPaths: [WINDOWS_CDC.path],
+        preHandoffPorts: [{ path: WINDOWS_CDC.path, pnpId: null }],
         ...overrides,
     });
 }
@@ -80,7 +80,7 @@ describe("normalizeUsbPath", () => {
 });
 
 describe("deckUsbFingerprint", () => {
-    it("records the HID serial and the resolved USB path", () => {
+    it("records the HID serial, the resolved USB path and the pre-handoff port identity", () => {
         const recorded = deckUsbFingerprint(
             {
                 vendorId: 0x303a,
@@ -90,7 +90,12 @@ describe("deckUsbFingerprint", () => {
                 product: "LucydDeck",
             },
             () => "1-2",
-            ["/dev/ttyACM0"],
+            [
+                {
+                    path: "/dev/ttyACM0",
+                    pnpId: "usb-Espressif_Systems_LucydDeck_806599A5038C-if01",
+                },
+            ],
             "linux",
         );
         expect(recorded).toEqual({
@@ -99,7 +104,12 @@ describe("deckUsbFingerprint", () => {
             product: "LucydDeck",
             bootloaderVendorId: 0x303a,
             bootloaderProductId: 0x1001,
-            preHandoffPaths: ["/dev/ttyACM0"],
+            preHandoffPorts: [
+                {
+                    path: "/dev/ttyACM0",
+                    pnpId: "usb-Espressif_Systems_LucydDeck_806599A5038C-if01",
+                },
+            ],
         });
     });
 
@@ -113,7 +123,7 @@ describe("deckUsbFingerprint", () => {
                 pnpId: "USB\\VID_303A&PID_1001&MI_00\\7&3B2CBCB7&2&0000",
             },
             () => null,
-            ["COM9"],
+            [{ path: "COM9" }],
             "win32",
         );
         expect(recorded).toMatchObject({
@@ -121,7 +131,7 @@ describe("deckUsbFingerprint", () => {
             usbPath: null,
             bootloaderVendorId: 0x303a,
             bootloaderProductId: 0x1001,
-            preHandoffPaths: ["COM9"],
+            preHandoffPorts: [{ path: "COM9", pnpId: null }],
         });
     });
 
@@ -135,7 +145,7 @@ describe("deckUsbFingerprint", () => {
                 product: "LucydDeck",
             },
             () => null,
-            [WINDOWS_CDC.path],
+            [{ path: WINDOWS_CDC.path }],
             "win32",
         );
 
@@ -153,7 +163,7 @@ describe("deckUsbFingerprint", () => {
                 product: "LucydDeck",
             },
             () => null,
-            ["COM9"],
+            [{ path: "COM9" }],
             "linux",
         );
         expect(recorded).toMatchObject({
@@ -213,6 +223,46 @@ describe("selectRomPort", () => {
         const one = port({ path: "/dev/ttyACM0", serialNumber: "806599A5038C" });
         const two = port({ path: "/dev/ttyACM1", serialNumber: "806599A5038C" });
         expect(selectRomPort(fingerprint({ usbPath: null }), [one, two])).toBeNull();
+    });
+
+    it("ignores the still-listed pre-handoff CDC port on Linux", () => {
+        const appCdc = port({
+            path: "/dev/ttyACM0",
+            serialNumber: "806599A5038C",
+            pnpId: "usb-Espressif_Systems_LucydDeck_806599A5038C-if01",
+        });
+        const romLoader = port({
+            path: "/dev/ttyACM0",
+            serialNumber: "80:65:99:A5:03:8C",
+            pnpId: "usb-Espressif_USB_JTAG_serial_debug_unit_80:65:99:A5:03:8C-if00",
+        });
+        const recorded = fingerprint({
+            usbPath: null,
+            preHandoffPorts: [{ path: appCdc.path, pnpId: appCdc.pnpId! }],
+        });
+
+        expect(selectRomPort(recorded, [appCdc])).toBeNull();
+        expect(selectRomPort(recorded, [romLoader])).toBe(romLoader);
+        expect(selectRomPort(recorded, [appCdc, romLoader])).toBe(romLoader);
+    });
+
+    it("accepts the bootloader on another tty path while the pre-handoff CDC is still listed", () => {
+        const appCdc = port({
+            path: "/dev/ttyACM0",
+            serialNumber: "806599A5038C",
+            pnpId: "usb-Espressif_Systems_LucydDeck_806599A5038C-if01",
+        });
+        const romLoader = port({
+            path: "/dev/ttyACM1",
+            serialNumber: "80:65:99:A5:03:8C",
+            pnpId: "usb-Espressif_USB_JTAG_serial_debug_unit_80:65:99:A5:03:8C-if00",
+        });
+        const recorded = fingerprint({
+            usbPath: null,
+            preHandoffPorts: [{ path: appCdc.path, pnpId: appCdc.pnpId! }],
+        });
+
+        expect(selectRomPort(recorded, [appCdc, romLoader])).toBe(romLoader);
     });
 
     it("selects the new Windows port by VID/PID", () => {

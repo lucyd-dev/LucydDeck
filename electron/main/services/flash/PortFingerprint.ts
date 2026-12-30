@@ -36,6 +36,18 @@ export interface SerialPortInfoLike {
     usbPath?: string;
 }
 
+export interface PreHandoffPort {
+    /** OS path recorded before the handoff (`/dev/ttyACM0`, `COM9`). */
+    path: string;
+    /**
+     * Stable port identity when the platform exposes one. On Linux serialport
+     * reports the `/dev/serial/by-id` link name here; the running app's CDC
+     * port and the ROM bootloader have different by-id names even when they
+     * reuse the same `/dev/ttyACMN` path.
+     */
+    pnpId: string | null;
+}
+
 export interface DeckUsbFingerprint {
     /** Normalized USB serial number; null on Windows, where the COM serial is a PnP id. */
     serialNumber: string | null;
@@ -46,8 +58,8 @@ export interface DeckUsbFingerprint {
     /** USB vendor/product IDs the ROM bootloader re-enumerates with. */
     bootloaderVendorId: number;
     bootloaderProductId: number;
-    /** Serial port paths present before the handoff; never PID candidates. */
-    preHandoffPaths: readonly string[];
+    /** Serial ports present before the handoff, with their stable identity. */
+    preHandoffPorts: readonly PreHandoffPort[];
 }
 
 /** Strip separators and case from a USB serial number. */
@@ -111,12 +123,32 @@ function portMatchesBootloaderIds(
     );
 }
 
+function hadPreHandoffPath(fingerprint: DeckUsbFingerprint, port: SerialPortInfoLike): boolean {
+    return fingerprint.preHandoffPorts.some((pre) => pre.path === port.path);
+}
+
+/**
+ * True while this port still carries the identity recorded before the handoff.
+ * A different by-id name on the same `/dev/ttyACMN` path is a re-enumerated
+ * device (the ROM bootloader), not the disappearing app CDC interface.
+ */
+function isPreHandoffPort(fingerprint: DeckUsbFingerprint, port: SerialPortInfoLike): boolean {
+    return fingerprint.preHandoffPorts.some((pre) => {
+        if (pre.path !== port.path) {
+            return false;
+        }
+        const currentPnpId =
+            typeof port.pnpId === "string" && port.pnpId !== "" ? port.pnpId : null;
+        if (pre.pnpId !== null && currentPnpId !== null) {
+            return pre.pnpId === currentPnpId;
+        }
+        return true;
+    });
+}
+
 /** A PID match is only accepted on a port that was absent before the handoff. */
 function isNewDeckPort(fingerprint: DeckUsbFingerprint, port: SerialPortInfoLike): boolean {
-    return (
-        !fingerprint.preHandoffPaths.includes(port.path) &&
-        portMatchesBootloaderIds(fingerprint, port)
-    );
+    return !hadPreHandoffPath(fingerprint, port) && portMatchesBootloaderIds(fingerprint, port);
 }
 
 const USB_BUS_PORT = /(?:^|\/)(\d+-[\d.]+)(?=\/|$)/g;
@@ -156,7 +188,7 @@ export function resolveLinuxUsbPath(devicePath: string): string | null {
 export function deckUsbFingerprint(
     device: HidDescriptorLike,
     resolveUsbPath: (devicePath: string) => string | null,
-    preHandoffPaths: readonly string[],
+    preHandoffPorts: readonly Pick<SerialPortInfoLike, "path" | "pnpId">[],
     platform: NodeJS.Platform,
 ): DeckUsbFingerprint {
     // A Windows COM port reports a PnP instance id as its serial, never the
@@ -170,7 +202,10 @@ export function deckUsbFingerprint(
         product: device.product ?? null,
         bootloaderVendorId: device.vendorId,
         bootloaderProductId: BOOTLOADER_PID,
-        preHandoffPaths: [...preHandoffPaths],
+        preHandoffPorts: preHandoffPorts.map((port) => ({
+            path: port.path,
+            pnpId: typeof port.pnpId === "string" && port.pnpId !== "" ? port.pnpId : null,
+        })),
     };
 }
 
@@ -227,7 +262,9 @@ export function selectRomPort(
         // A known serial number is authoritative. The path cannot carry the
         // identity across usbipd, and a different serial on the same path is a
         // different device.
-        const serialMatches = candidates.filter((entry) => entry.serialMatch);
+        const serialMatches = candidates.filter(
+            (entry) => entry.serialMatch && !isPreHandoffPort(fingerprint, entry.port),
+        );
         const only = serialMatches.length === 1 ? serialMatches[0] : undefined;
         if (only !== undefined) {
             return only.port;
@@ -239,6 +276,8 @@ export function selectRomPort(
         return null;
     }
 
-    const pathMatches = candidates.filter((entry) => entry.pathMatch);
+    const pathMatches = candidates.filter(
+        (entry) => entry.pathMatch && !isPreHandoffPort(fingerprint, entry.port),
+    );
     return pathMatches.length === 1 ? pathMatches[0].port : null;
 }

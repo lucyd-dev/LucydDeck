@@ -41,6 +41,8 @@ export class RomPortLocator {
     private readonly now: () => number;
     private readonly sleep: (ms: number) => Promise<void>;
     private readonly platform: NodeJS.Platform;
+    /** Pre-handoff ports seen gone or replaced since the fingerprint was taken. */
+    private readonly replacedPreHandoff = new Set<string>();
 
     constructor(options: RomPortLocatorOptions = {}) {
         this.listPorts = options.listPorts ?? listSerialPorts;
@@ -55,12 +57,8 @@ export class RomPortLocator {
     /** Record the deck identity and every serial port present before the handoff. */
     async fingerprintFor(device: HidDescriptorLike): Promise<DeckUsbFingerprint> {
         const ports = await this.listPorts();
-        return deckUsbFingerprint(
-            device,
-            this.resolveUsbPath,
-            ports.map((port) => port.path),
-            this.platform,
-        );
+        this.replacedPreHandoff.clear();
+        return deckUsbFingerprint(device, this.resolveUsbPath, ports, this.platform);
     }
 
     /** Look for the bootloader port once, without waiting. */
@@ -85,10 +83,44 @@ export class RomPortLocator {
 
     private async scan(fingerprint: DeckUsbFingerprint): Promise<SerialPortInfoLike | null> {
         const ports = await this.listPorts();
+        this.trackReplacedPreHandoff(fingerprint, ports);
+        const preHandoffPorts = fingerprint.preHandoffPorts.filter(
+            (port) => !this.replacedPreHandoff.has(port.path),
+        );
+        const activeFingerprint =
+            preHandoffPorts.length === fingerprint.preHandoffPorts.length
+                ? fingerprint
+                : { ...fingerprint, preHandoffPorts };
         const enriched = ports.map((port) => ({
             ...port,
             usbPath: port.usbPath ?? this.resolveUsbPath(port.path) ?? undefined,
         }));
-        return selectRomPort(fingerprint, enriched);
+        return selectRomPort(activeFingerprint, enriched);
+    }
+
+    /**
+     * Drop a pre-handoff port once it has left the bus or re-enumerated with a
+     * new by-id identity. That releases its path for the ROM bootloader, which
+     * commonly reuses the same `/dev/ttyACMN` node after the handoff.
+     */
+    private trackReplacedPreHandoff(
+        fingerprint: DeckUsbFingerprint,
+        ports: readonly SerialPortInfoLike[],
+    ): void {
+        for (const pre of fingerprint.preHandoffPorts) {
+            if (this.replacedPreHandoff.has(pre.path)) {
+                continue;
+            }
+            const current = ports.find((port) => port.path === pre.path);
+            if (current === undefined) {
+                this.replacedPreHandoff.add(pre.path);
+                continue;
+            }
+            const currentPnpId =
+                typeof current.pnpId === "string" && current.pnpId !== "" ? current.pnpId : null;
+            if (pre.pnpId !== null && currentPnpId !== null && currentPnpId !== pre.pnpId) {
+                this.replacedPreHandoff.add(pre.path);
+            }
+        }
     }
 }

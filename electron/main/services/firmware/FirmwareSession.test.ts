@@ -215,7 +215,7 @@ class FakeLocator {
         product: "LucydDeck",
         bootloaderVendorId: 0x303a,
         bootloaderProductId: 0x1001,
-        preHandoffPaths: [],
+        preHandoffPorts: [],
     };
 
     constructor(order: string[] = []) {

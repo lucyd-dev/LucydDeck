@@ -8,7 +8,7 @@ const fingerprint: DeckUsbFingerprint = {
     product: "LucydDeck",
     bootloaderVendorId: 0x303a,
     bootloaderProductId: 0x1001,
-    preHandoffPaths: [],
+    preHandoffPorts: [],
 };
 
 function loaderPort(): SerialPortInfoLike {
@@ -34,7 +34,10 @@ describe("RomPortLocator", () => {
                 serialNumber: "806599A5038C",
                 product: "LucydDeck",
             }),
-        ).resolves.toEqual({ ...fingerprint, preHandoffPaths: ["/dev/ttyACM0"] });
+        ).resolves.toEqual({
+            ...fingerprint,
+            preHandoffPorts: [{ path: "/dev/ttyACM0", pnpId: null }],
+        });
     });
 
     it("excludes the running CDC and finds the new Windows loader", async () => {
@@ -73,7 +76,7 @@ describe("RomPortLocator", () => {
             usbPath: null,
             bootloaderVendorId: 0x303a,
             bootloaderProductId: 0x1001,
-            preHandoffPaths: ["COM9"],
+            preHandoffPorts: [{ path: "COM9", pnpId: null }],
         });
         await expect(locator.find(recorded)).resolves.toMatchObject(com4);
     });
@@ -128,6 +131,105 @@ describe("RomPortLocator", () => {
 
         await expect(locator.waitFor(fingerprint)).resolves.toEqual(loaderPort());
         expect(listPorts).toHaveBeenCalledTimes(2);
+    });
+
+    it("skips the still-listed pre-handoff CDC and finds the ROM port after a gap at the same path", async () => {
+        const appCdc: SerialPortInfoLike = {
+            path: "/dev/ttyACM0",
+            serialNumber: "806599A5038C",
+            pnpId: "usb-Espressif_Systems_LucydDeck_806599A5038C-if01",
+            usbPath: "1-2",
+        };
+        const romLoader: SerialPortInfoLike = {
+            path: "/dev/ttyACM0",
+            serialNumber: "80:65:99:A5:03:8C",
+            pnpId: "usb-Espressif_USB_JTAG_serial_debug_unit_80:65:99:A5:03:8C-if00",
+            usbPath: "1-2",
+        };
+        const responses: SerialPortInfoLike[][] = [[appCdc], [], [romLoader]];
+        let clock = 0;
+        const locator = new RomPortLocator({
+            listPorts: async () => responses.shift() ?? [romLoader],
+            resolveUsbPath: () => null,
+            platform: "linux",
+            pollMs: 100,
+            timeoutMs: 1000,
+            now: () => clock,
+            sleep: async (ms) => {
+                clock += ms;
+            },
+        });
+        const recorded: DeckUsbFingerprint = {
+            ...fingerprint,
+            usbPath: "1-2",
+            preHandoffPorts: [{ path: appCdc.path, pnpId: appCdc.pnpId! }],
+        };
+
+        await expect(locator.waitFor(recorded)).resolves.toEqual(romLoader);
+        // Retry re-checks the retained port with a single find after the write failed.
+        await expect(locator.find(recorded)).resolves.toEqual(romLoader);
+    });
+
+    it("accepts a same-path ROM bootloader when its by-id name replaces the app CDC", async () => {
+        const appCdc: SerialPortInfoLike = {
+            path: "/dev/ttyACM0",
+            serialNumber: "806599A5038C",
+            pnpId: "usb-Espressif_Systems_LucydDeck_806599A5038C-if01",
+            usbPath: "1-2",
+        };
+        const romLoader: SerialPortInfoLike = {
+            path: "/dev/ttyACM0",
+            serialNumber: "80:65:99:A5:03:8C",
+            pnpId: "usb-Espressif_USB_JTAG_serial_debug_unit_80:65:99:A5:03:8C-if00",
+            usbPath: "1-2",
+        };
+        const responses: SerialPortInfoLike[][] = [[appCdc], [romLoader]];
+        const locator = new RomPortLocator({
+            listPorts: async () => responses.shift() ?? [romLoader],
+            resolveUsbPath: () => null,
+            platform: "linux",
+        });
+        const recorded: DeckUsbFingerprint = {
+            ...fingerprint,
+            usbPath: "1-2",
+            preHandoffPorts: [{ path: appCdc.path, pnpId: appCdc.pnpId! }],
+        };
+
+        await expect(locator.find(recorded)).resolves.toBeNull();
+        await expect(locator.find(recorded)).resolves.toEqual(romLoader);
+    });
+
+    it("waits for the pre-handoff path to vanish when no by-id name is available", async () => {
+        const appCdc: SerialPortInfoLike = {
+            path: "/dev/ttyACM0",
+            serialNumber: "806599A5038C",
+            usbPath: "1-2",
+        };
+        const romLoader: SerialPortInfoLike = {
+            path: "/dev/ttyACM0",
+            serialNumber: "80:65:99:A5:03:8C",
+            usbPath: "1-2",
+        };
+        const responses: SerialPortInfoLike[][] = [[appCdc], [], [romLoader]];
+        let clock = 0;
+        const locator = new RomPortLocator({
+            listPorts: async () => responses.shift() ?? [romLoader],
+            resolveUsbPath: () => null,
+            platform: "linux",
+            pollMs: 100,
+            timeoutMs: 1000,
+            now: () => clock,
+            sleep: async (ms) => {
+                clock += ms;
+            },
+        });
+        const recorded: DeckUsbFingerprint = {
+            ...fingerprint,
+            usbPath: "1-2",
+            preHandoffPorts: [{ path: appCdc.path, pnpId: null }],
+        };
+
+        await expect(locator.waitFor(recorded)).resolves.toEqual(romLoader);
     });
 
     it("gives up after the timeout", async () => {
