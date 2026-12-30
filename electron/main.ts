@@ -59,6 +59,7 @@ function pluginRuntimePath(): string {
 
 let win: BrowserWindow | null;
 let storageService: StorageService | null = null;
+let usbService: UsbService | null = null;
 let pluginService: PluginService | null = null;
 let quitting = false;
 const quitGuard = new QuitGuard();
@@ -132,11 +133,10 @@ app.on("before-quit", (event) => {
 
     const finish = (): void => {
         const plugins = pluginService;
-        if (plugins === null) {
-            app.quit();
-            return;
-        }
-        void plugins.stopAll().finally(() => app.quit());
+        const usb = usbService;
+        const stopPlugins = plugins === null ? Promise.resolve() : plugins.stopAll();
+        const stopUsb = usb === null ? Promise.resolve() : usb.shutdown();
+        void Promise.allSettled([stopPlugins, stopUsb]).finally(() => app.quit());
     };
 
     const flush =
@@ -283,6 +283,7 @@ app.whenReady().then(async () => {
     storage.ensureLayout();
 
     const usb = new UsbService();
+    usbService = usb;
     const deviceLock = new DeviceLock();
     const fileTransfer = new FileTransfer(usb, { lock: deviceLock });
     const device = new DeviceService(usb, fileTransfer);

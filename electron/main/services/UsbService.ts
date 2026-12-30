@@ -341,27 +341,44 @@ export class UsbService {
         this.connectToken++;
         this.manualStop = true;
         this.cancelReconnect();
-        this.teardownConnection();
+        void this.teardownConnection();
         this.resetActionStream();
         // Keep the host sequence across disconnects; see `SequenceProvider`.
         this.rejectAll(new UsbError("Device disconnected", UsbErrorCodes.NotConnected));
         this.setStatus({ state: DeviceState.Disconnected, label: "No device connected" });
     }
 
-    private teardownConnection(): void {
+    /**
+     * Close the deck connection and stop every timer; used when the app quits.
+     * The open HID handle otherwise keeps the Electron main process resident
+     * after the last window closes.
+     */
+    async shutdown(): Promise<void> {
+        this.connectToken++;
+        this.manualStop = true;
+        this.cancelReconnect();
+        this.resetActionStream();
+        this.rejectAll(new UsbError("Device disconnected", UsbErrorCodes.NotConnected));
+        // Keep the host sequence across disconnects; see `SequenceProvider`.
+        await this.teardownConnection();
+        this.setStatus({ state: DeviceState.Disconnected, label: "No device connected" });
+    }
+
+    private teardownConnection(): Promise<void> {
         const connection = this.connection;
         this.connection = null;
-        if (connection) {
-            void connection.close().catch((error: unknown) => {
-                log.warn(`[usb] close failed: ${String(error)}`);
-            });
+        if (!connection) {
+            return Promise.resolve();
         }
+        return connection.close().catch((error: unknown) => {
+            log.warn(`[usb] close failed: ${String(error)}`);
+        });
     }
 
     private handleTransportError(error: unknown): void {
         const message = error instanceof Error ? error.message : String(error);
         log.error(`[usb] transport error: ${message}`);
-        this.teardownConnection();
+        void this.teardownConnection();
         this.resetActionStream();
         this.rejectAll(new UsbError(`USB transport error: ${message}`, UsbErrorCodes.Transport));
         this.setStatus({ state: DeviceState.Error, label: "Device disconnected" });

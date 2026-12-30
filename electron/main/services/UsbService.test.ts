@@ -398,3 +398,31 @@ describe("UsbService.resumeScanning", () => {
         expect(usb.connected).toBe(true);
     });
 });
+
+describe("UsbService.shutdown", () => {
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    it("closes the open handle, rejects pending work and clears timers", async () => {
+        vi.useFakeTimers();
+        const { usb, connection } = makeService({
+            autoReconnect: true,
+            reconnectBackoffMs: [10],
+        });
+        await usb.connect();
+        const pending = usb.command(HostCommand.Ping, new Uint8Array(), DeviceResponse.Ack);
+        usb.resumeScanning();
+        expect(vi.getTimerCount()).toBeGreaterThan(0);
+
+        await usb.shutdown();
+
+        await expect(pending).rejects.toMatchObject({ code: UsbErrorCodes.NotConnected });
+        expect(connection.closed).toBe(true);
+        expect(usb.connected).toBe(false);
+        expect(usb.status().state).toBe("disconnected");
+        expect(vi.getTimerCount()).toBe(0);
+        await vi.advanceTimersByTimeAsync(50);
+        expect(usb.connected).toBe(false);
+    });
+});
