@@ -19,8 +19,6 @@ export const APP_RETURN_TIMEOUT_MS = 20000;
 export const FLASH_TIMEOUT_MS = 120000;
 export const RECOVERY_TIMEOUT_MS = 20000;
 export const RECOVERY_PORT_TIMEOUT_MS = 15000;
-export const RECOVERY_DISAPPEAR_TIMEOUT_MS = 5000;
-export const RECOVERY_SETTLE_MS = 300;
 export const BOOT_RESET_TIMEOUT_MS = 20000;
 
 export const ROM_BY_ID_DIR = "/dev/serial/by-id";
@@ -353,80 +351,25 @@ export async function waitForRomSelection({
 }
 
 /**
- * Identify a device node so a re-enumerated port at the same path (new dev/ino
- * or timestamps) is not mistaken for the stale pre-reset node.
- */
-export function readPortIdentity(port, stat = fs.statSync) {
-    try {
-        const info = stat(port);
-        const parts = [info.dev, info.ino, info.rdev, info.mtimeMs, info.ctimeMs];
-        if (parts.every((value) => value === undefined)) {
-            return null;
-        }
-        return parts.map((value) => String(value ?? "")).join(":");
-    } catch {
-        return null;
-    }
-}
-
-/**
- * Wait for the ROM port to vanish and come back after an OpenOCD reset.
+ * Wait for the ROM port to be available after a successful OpenOCD reset.
  *
- * A node that still exists right after the reset with the same identity is
- * stale and must not be reused. A fresh node that re-enumerated at the same
- * path (different identity) is accepted without waiting for it to disappear
- * again. When the by-id identity is known, the fresh entry is re-resolved from
+ * The port often stays present across the reset (same device node and
+ * identity), so a present port is reused immediately without waiting for it
+ * to disappear or re-enumerate. When the port is absent, wait briefly for it
+ * to appear. When the by-id identity is known, resolve the candidate through
  * `/dev/serial/by-id` so a new `/dev/ttyACMN` path is picked up as well.
  */
 export async function waitForRomPortAfterReset({
     port,
     name = null,
     serial = null,
-    wasPresent = true,
-    previousIdentity = null,
     exists = fs.existsSync,
-    readIdentity = (pathToRead) => readPortIdentity(pathToRead),
     listCandidates = () => [],
     timeoutMs = RECOVERY_PORT_TIMEOUT_MS,
-    disappearTimeoutMs = RECOVERY_DISAPPEAR_TIMEOUT_MS,
-    settleMs = RECOVERY_SETTLE_MS,
     pollMs = 100,
     now = Date.now,
     sleep = defaultSleep,
 }) {
-    if (wasPresent) {
-        const currentIdentity = () => {
-            try {
-                return readIdentity(port) ?? null;
-            } catch {
-                return null;
-            }
-        };
-        const gone = await pollUntil(
-            () => {
-                if (!exists(port)) {
-                    return "gone";
-                }
-                if (previousIdentity !== null) {
-                    const current = currentIdentity();
-                    if (current !== null && current !== previousIdentity) {
-                        return "replaced";
-                    }
-                }
-                return null;
-            },
-            {
-                timeoutMs: disappearTimeoutMs,
-                pollMs,
-                now,
-                sleep,
-            },
-        );
-        if (!gone.ok) {
-            return { ok: false, reason: "stale", port };
-        }
-    }
-
     const wantedSerial = normalizeSerial(serial);
     if (name !== null || wantedSerial !== null) {
         const deadline = now() + timeoutMs;
@@ -453,12 +396,7 @@ export async function waitForRomPortAfterReset({
                     };
                 }
                 if (exists(entry.port)) {
-                    if (settleMs > 0) {
-                        await sleep(settleMs);
-                    }
-                    if (exists(entry.port)) {
-                        return { ok: true, port: entry.port, entry };
-                    }
+                    return { ok: true, port: entry.port, entry };
                 }
             }
             if (now() >= deadline) {
@@ -468,6 +406,9 @@ export async function waitForRomPortAfterReset({
         }
     }
 
+    if (exists(port)) {
+        return { ok: true, port, entry: null };
+    }
     const back = await pollUntil(() => (exists(port) ? port : null), {
         timeoutMs,
         pollMs,
@@ -475,12 +416,6 @@ export async function waitForRomPortAfterReset({
         sleep,
     });
     if (!back.ok) {
-        return { ok: false, reason: "missing", port };
-    }
-    if (settleMs > 0) {
-        await sleep(settleMs);
-    }
-    if (!exists(port)) {
         return { ok: false, reason: "missing", port };
     }
     return { ok: true, port, entry: null };

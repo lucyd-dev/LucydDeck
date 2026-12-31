@@ -49,7 +49,6 @@ import {
     parseArgs,
     parseHidFrame,
     pollUntil,
-    readPortIdentity,
     selectDeckHid,
     selectRomCandidate,
     tailLines,
@@ -508,8 +507,6 @@ async function confirmRomPortInteractive(entry, deps) {
 
 function recoveryWaitError(result, port) {
     switch (result.reason) {
-        case "stale":
-            return `Serial port ${port} did not disappear after the OpenOCD reset; refusing to reuse a possibly stale node.`;
         case "ambiguous":
             return (
                 "Multiple ROM bootloader candidates appeared after the OpenOCD reset: " +
@@ -524,7 +521,7 @@ function recoveryWaitError(result, port) {
             );
         default:
             return (
-                "The ROM bootloader port did not reappear after OpenOCD reset. " +
+                `The ROM bootloader port ${port} was not available after the OpenOCD reset. ` +
                 "Check usbipd auto-attach for the bootloader device (303A:1001) and retry."
             );
     }
@@ -543,13 +540,6 @@ async function recoverWithOpenOcd({ port, entry, deckSerial, deps, log, listCand
             `OpenOCD scripts directory not found: ${scriptsDir}. Set OPENOCD_SCRIPTS=/path/to/scripts.`,
         );
     }
-
-    // Sample presence and identity before the reset: the ESP32-S3 can
-    // re-enumerate and udev can recreate the same /dev/ttyACMN path before
-    // OpenOCD has even exited, so sampling afterwards would misclassify the
-    // fresh node as stale.
-    const wasPresent = deps.existsSync(port);
-    const previousIdentity = wasPresent ? deps.readPortIdentity(port) : null;
 
     log("[recovery] resetting the ESP32-S3 through OpenOCD...");
     const args = buildOpenOcdArgs({ scriptsDir });
@@ -581,12 +571,9 @@ async function recoverWithOpenOcd({ port, entry, deckSerial, deps, log, listCand
         port,
         name: entry?.name ?? null,
         serial: entry?.serial ?? deckSerial ?? null,
-        wasPresent,
-        previousIdentity,
         timeoutMs: RECOVERY_PORT_TIMEOUT_MS,
         pollMs: 100,
         exists: deps.existsSync,
-        readIdentity: deps.readPortIdentity,
         listCandidates,
     });
     if (!waited.ok) {
@@ -701,7 +688,6 @@ export function createDefaultDeps(overrides = {}) {
         openHidDevice: async (hidPath) => loadNodeHid().HIDAsync.open(hidPath),
         listRomCandidates: () => findRomPortCandidates(),
         existsSync: (filePath) => fs.existsSync(filePath),
-        readPortIdentity: (filePath) => readPortIdentity(filePath),
         ...overrides,
     };
     deps.logger = {
@@ -748,7 +734,6 @@ export function createDefaultDeps(overrides = {}) {
                 now: deps.now,
                 sleep: deps.sleep,
                 exists: options.exists ?? deps.existsSync,
-                readIdentity: options.readIdentity ?? deps.readPortIdentity,
                 listCandidates: options.listCandidates ?? deps.listRomCandidates,
             });
     }

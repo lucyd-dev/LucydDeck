@@ -12,6 +12,7 @@ import {
     HID_HOST_RESET_SEQUENCE,
     HID_REPORT_ID,
     OPENOCD_BOARD_CONFIG,
+    RECOVERY_PORT_TIMEOUT_MS,
     buildOpenOcdBootArgs,
 } from "./lib/flashDeck.mjs";
 
@@ -445,7 +446,6 @@ function createMainHarness(overrides = {}) {
         bootResetResult: { exitCode: 0, output: "" },
         openocdResult: { exitCode: 0, output: "" },
         openocdBootResult: { exitCode: 0, output: "" },
-        recoverPort: ROM_ENTRY.port,
         ...overrides.state,
     };
     const deps = {
@@ -487,11 +487,6 @@ function createMainHarness(overrides = {}) {
             }
             throw new Error(`unexpected command ${command}`);
         },
-        waitForRomPortAfterReset: async () => ({
-            ok: true,
-            port: state.recoverPort,
-            entry: { ...ROM_ENTRY, port: state.recoverPort },
-        }),
         ...overrides.deps,
     };
     return { deps, state, stdout, stderr, clock, calls };
@@ -528,10 +523,10 @@ describe("flash runner main", () => {
         expect(stdout.text).toContain("[recovery] ROM bootloader port ready: /dev/ttyACM0");
     });
 
-    it("samples the port identity before OpenOCD and passes it to the post-reset wait", async () => {
-        const { deps, state } = createMainHarness();
+    it("reuses a still-present ROM port with unchanged identity after OpenOCD reset", async () => {
+        const { deps, state, calls, stdout } = createMainHarness();
         state.flashResults = [
-            { exitCode: 1, output: "A fatal error occurred: Failed to connect to ESP32-S3" },
+            { exitCode: 1, output: "Write timeout" },
             { exitCode: 0, output: "Wrote...\nHash of data verified." },
         ];
         const events = [];
@@ -540,21 +535,33 @@ describe("flash runner main", () => {
             events.push(`run:${options.label}`);
             return originalRunProcess(command, args, options);
         };
-        deps.readPortIdentity = (port) => {
-            events.push(`identity:${port}`);
-            return "old-identity";
-        };
-        deps.waitForRomPortAfterReset = async (options) => {
-            events.push(`wait:${options.previousIdentity}`);
-            return { ok: true, port: options.port, entry: { ...ROM_ENTRY } };
+        deps.existsSync = (port) => {
+            events.push(`exists:${port}`);
+            return true;
         };
         const code = await main(["/tmp/fw.bin"], deps);
         expect(code).toBe(0);
-        const identityIndex = events.indexOf("identity:/dev/ttyACM0");
         const openocdIndex = events.indexOf("run:openocd");
-        expect(identityIndex).toBeGreaterThanOrEqual(0);
-        expect(identityIndex).toBeLessThan(openocdIndex);
-        expect(events).toContain("wait:old-identity");
+        const existsIndex = events.indexOf("exists:/dev/ttyACM0");
+        expect(openocdIndex).toBeGreaterThanOrEqual(0);
+        expect(existsIndex).toBeGreaterThan(openocdIndex);
+        const flashCalls = calls.filter((call) => call.options.label === "esptool");
+        expect(flashCalls).toHaveLength(2);
+        expect(flashCalls[1].args).toContain("/dev/ttyACM0");
+        expect(stdout.text).toContain("[recovery] ROM bootloader port ready: /dev/ttyACM0");
+    });
+
+    it("waits for a missing ROM port after OpenOCD reset and reports the timeout", async () => {
+        const { deps, state, stderr, clock, calls } = createMainHarness();
+        state.flashResults = [{ exitCode: 1, output: "Write timeout" }];
+        deps.existsSync = (filePath) => filePath !== "/dev/ttyACM0";
+        const code = await main(["/tmp/fw.bin"], deps);
+        expect(code).toBe(1);
+        expect(calls.filter((call) => call.options.label === "esptool")).toHaveLength(1);
+        expect(clock.value).toBeGreaterThanOrEqual(RECOVERY_PORT_TIMEOUT_MS);
+        expect(stderr.text).toContain(
+            "The ROM bootloader port /dev/ttyACM0 was not available after the OpenOCD reset",
+        );
     });
 
     it("runs one OpenOCD recovery and retries when esptool exits 2 on a connect error", async () => {
@@ -730,14 +737,21 @@ describe("flash runner main", () => {
     });
 
     it("re-resolves an explicit --port through its by-id entry during recovery", async () => {
-        const { deps, state, calls } = createMainHarness({
-            state: { recoverPort: "/dev/ttyACM1" },
-        });
+        const moved = { ...ROM_ENTRY, port: "/dev/ttyACM1" };
+        const { deps, state, calls } = createMainHarness();
         state.romCandidates = [ROM_ENTRY];
         state.flashResults = [
             { exitCode: 1, output: "Failed to connect" },
             { exitCode: 0, output: "Hash of data verified" },
         ];
+        const originalRunProcess = deps.runProcess;
+        deps.runProcess = async (command, args, options) => {
+            const result = await originalRunProcess(command, args, options);
+            if (options.label === "openocd") {
+                state.romCandidates = [moved];
+            }
+            return result;
+        };
         const code = await main(["/tmp/fw.bin", "--port", "/dev/ttyACM0"], deps);
         expect(code).toBe(0);
         const flashCalls = calls.filter((call) => call.options.label === "esptool");

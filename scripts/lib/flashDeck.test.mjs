@@ -37,7 +37,6 @@ import {
     parseHidFrame,
     pickRomByIdName,
     pollUntil,
-    readPortIdentity,
     resolveRomPortFromNames,
     romCandidatesFromNames,
     romSerialFromByIdName,
@@ -290,6 +289,7 @@ describe("OpenOCD port reappearance wait", () => {
     const fakeClock = () => {
         const state = { clock: 0 };
         return {
+            state,
             now: () => state.clock,
             sleep: async (ms) => {
                 state.clock += ms;
@@ -297,53 +297,54 @@ describe("OpenOCD port reappearance wait", () => {
         };
     };
 
-    it("waits for the stale node to disappear before accepting the port", async () => {
-        const { now, sleep } = fakeClock();
-        let checks = 0;
+    it("accepts a still-present port with unchanged identity after a successful reset", async () => {
+        const { state, now, sleep } = fakeClock();
         const result = await waitForRomPortAfterReset({
             port: "/dev/ttyACM0",
             name: romJtag,
             serial: entry.serial,
-            wasPresent: true,
-            // stale node exists twice, then disappears, then reappears
-            exists: () => {
-                checks++;
-                return checks <= 2 || checks >= 5;
-            },
+            exists: () => true,
             listCandidates: () => [entry],
             timeoutMs: 5000,
-            disappearTimeoutMs: 2000,
-            settleMs: 100,
             pollMs: 50,
             now,
             sleep,
         });
         expect(result).toEqual({ ok: true, port: "/dev/ttyACM0", entry });
-        expect(checks).toBeGreaterThanOrEqual(5);
+        expect(state.clock).toBe(0);
     });
 
-    it("re-resolves a new ttyACM path through the by-id entry", async () => {
-        const { now, sleep } = fakeClock();
-        let gone = false;
-        const moved = { ...entry, port: "/dev/ttyACM1" };
-        let existsCalls = 0;
+    it("waits for an absent port to appear after reset", async () => {
+        const { state, now, sleep } = fakeClock();
         const result = await waitForRomPortAfterReset({
             port: "/dev/ttyACM0",
             name: romJtag,
             serial: entry.serial,
-            wasPresent: true,
-            exists: (port) => {
-                existsCalls++;
-                if (port === "/dev/ttyACM0") {
-                    if (existsCalls >= 2) gone = true;
-                    return !gone;
-                }
-                return gone;
-            },
-            listCandidates: () => (gone ? [moved] : []),
+            exists: () => state.clock >= 100,
+            listCandidates: () => [entry],
             timeoutMs: 5000,
-            disappearTimeoutMs: 2000,
-            settleMs: 100,
+            pollMs: 50,
+            now,
+            sleep,
+        });
+        expect(result).toEqual({ ok: true, port: "/dev/ttyACM0", entry });
+        expect(state.clock).toBeGreaterThanOrEqual(100);
+    });
+
+    it("re-resolves a new ttyACM path through the by-id entry", async () => {
+        const { now, sleep } = fakeClock();
+        const moved = { ...entry, port: "/dev/ttyACM1" };
+        let polls = 0;
+        const result = await waitForRomPortAfterReset({
+            port: "/dev/ttyACM0",
+            name: romJtag,
+            serial: entry.serial,
+            exists: (port) => port === "/dev/ttyACM1",
+            listCandidates: () => {
+                polls++;
+                return polls >= 2 ? [moved] : [];
+            },
+            timeoutMs: 5000,
             pollMs: 50,
             now,
             sleep,
@@ -351,82 +352,51 @@ describe("OpenOCD port reappearance wait", () => {
         expect(result).toEqual({ ok: true, port: "/dev/ttyACM1", entry: moved });
     });
 
-    it("accepts a fresh node that re-enumerated at the same path after reset", async () => {
-        const { now, sleep } = fakeClock();
-        let identityReads = 0;
+    it("reuses a still-present custom port without by-id identity", async () => {
+        const { state, now, sleep } = fakeClock();
+        const result = await waitForRomPortAfterReset({
+            port: "/dev/ttyUSB9",
+            exists: () => true,
+            listCandidates: () => [],
+            timeoutMs: 1000,
+            pollMs: 50,
+            now,
+            sleep,
+        });
+        expect(result).toEqual({ ok: true, port: "/dev/ttyUSB9", entry: null });
+        expect(state.clock).toBe(0);
+    });
+
+    it("waits for an absent custom port to appear", async () => {
+        const { state, now, sleep } = fakeClock();
+        const result = await waitForRomPortAfterReset({
+            port: "/dev/ttyUSB9",
+            exists: () => state.clock >= 150,
+            listCandidates: () => [],
+            timeoutMs: 1000,
+            pollMs: 50,
+            now,
+            sleep,
+        });
+        expect(result).toEqual({ ok: true, port: "/dev/ttyUSB9", entry: null });
+        expect(state.clock).toBeGreaterThanOrEqual(150);
+    });
+
+    it("fails when the port does not appear before the timeout", async () => {
+        const { state, now, sleep } = fakeClock();
         const result = await waitForRomPortAfterReset({
             port: "/dev/ttyACM0",
             name: romJtag,
             serial: entry.serial,
-            wasPresent: true,
-            previousIdentity: "1:100:0:1000:1000",
-            exists: () => true,
-            readIdentity: () => {
-                identityReads++;
-                return "1:101:0:2000:2000";
-            },
+            exists: () => false,
             listCandidates: () => [entry],
-            timeoutMs: 5000,
-            disappearTimeoutMs: 300,
-            settleMs: 0,
+            timeoutMs: 300,
             pollMs: 100,
             now,
             sleep,
         });
-        expect(result).toEqual({ ok: true, port: "/dev/ttyACM0", entry });
-        expect(identityReads).toBeGreaterThanOrEqual(1);
-    });
-
-    it("fails on a stale port that never disappears", async () => {
-        const { now, sleep } = fakeClock();
-        const result = await waitForRomPortAfterReset({
-            port: "/dev/ttyACM0",
-            exists: () => true,
-            timeoutMs: 5000,
-            disappearTimeoutMs: 300,
-            settleMs: 0,
-            pollMs: 100,
-            now,
-            sleep,
-        });
-        expect(result).toMatchObject({ ok: false, reason: "stale" });
-    });
-
-    it("rejects an unchanged node when its identity matches the pre-reset port", async () => {
-        const { now, sleep } = fakeClock();
-        const result = await waitForRomPortAfterReset({
-            port: "/dev/ttyACM0",
-            name: romJtag,
-            serial: entry.serial,
-            wasPresent: true,
-            previousIdentity: "1:100:0:1000:1000",
-            exists: () => true,
-            readIdentity: () => "1:100:0:1000:1000",
-            listCandidates: () => [entry],
-            timeoutMs: 5000,
-            disappearTimeoutMs: 300,
-            settleMs: 0,
-            pollMs: 100,
-            now,
-            sleep,
-        });
-        expect(result).toMatchObject({ ok: false, reason: "stale" });
-    });
-
-    it("extracts a stable identity from stat data and returns null when missing", () => {
-        const identity = readPortIdentity("/dev/ttyACM0", () => ({
-            dev: 6,
-            ino: 42,
-            rdev: 10,
-            mtimeMs: 1000,
-            ctimeMs: 1000,
-        }));
-        expect(identity).toBe("6:42:10:1000:1000");
-        expect(
-            readPortIdentity("/dev/ttyACM0", () => {
-                throw new Error("ENOENT");
-            }),
-        ).toBeNull();
+        expect(result).toMatchObject({ ok: false, reason: "missing", port: "/dev/ttyACM0" });
+        expect(state.clock).toBeGreaterThanOrEqual(300);
     });
 
     it("rejects multiple candidates and a different serial", async () => {
@@ -440,11 +410,9 @@ describe("OpenOCD port reappearance wait", () => {
         const ambiguous = await waitForRomPortAfterReset({
             port: "/dev/ttyACM0",
             serial: entry.serial,
-            wasPresent: false,
             exists: () => true,
             listCandidates: () => [entry, other],
             timeoutMs: 1000,
-            settleMs: 0,
             pollMs: 50,
             now,
             sleep,
@@ -454,43 +422,14 @@ describe("OpenOCD port reappearance wait", () => {
         const mismatch = await waitForRomPortAfterReset({
             port: "/dev/ttyACM0",
             serial: entry.serial,
-            wasPresent: false,
             exists: () => true,
             listCandidates: () => [other],
             timeoutMs: 1000,
-            settleMs: 0,
             pollMs: 50,
             now,
             sleep,
         });
         expect(mismatch).toMatchObject({ ok: false, reason: "mismatch" });
-    });
-
-    it("uses the path cycle for a custom port without by-id identity", async () => {
-        const { now, sleep } = fakeClock();
-        let phase = "present";
-        const result = await waitForRomPortAfterReset({
-            port: "/dev/ttyUSB9",
-            wasPresent: true,
-            exists: () => {
-                if (phase === "present") {
-                    phase = "gone";
-                    return true;
-                }
-                if (phase === "gone") {
-                    phase = "back";
-                    return false;
-                }
-                return true;
-            },
-            timeoutMs: 1000,
-            disappearTimeoutMs: 1000,
-            settleMs: 50,
-            pollMs: 50,
-            now,
-            sleep,
-        });
-        expect(result).toMatchObject({ ok: true, port: "/dev/ttyUSB9" });
     });
 });
 
