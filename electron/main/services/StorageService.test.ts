@@ -909,6 +909,114 @@ describe("StorageService page use case and notices", () => {
     });
 });
 
+describe("StorageService page names and duplication", () => {
+    let dataDir = "";
+    let storage: StorageService;
+
+    beforeEach(() => {
+        dataDir = tempDataDir();
+        storage = new StorageService({ dataDir });
+        storage.ensureLayout();
+        storage.createProfile("main");
+    });
+
+    afterEach(() => {
+        fs.rmSync(dataDir, { recursive: true, force: true });
+    });
+
+    it("round-trips a page name through save, list, scan and references", () => {
+        storage.savePageFromEditor("main", "0", {
+            name: "  Focus\nRoom  ",
+            buttons: { "0": { label: "Go", click: ["PAGE:2"] } },
+        });
+        storage.savePage("main", "2", { name: "Media", buttons: {} });
+        storage.savePage("main", "3", { buttons: { "0": { label: "Back", click: ["PAGE:0"] } } });
+
+        expect(storage.loadPage("main", "0").name).toBe("Focus Room");
+        const listed = storage.listPages("main");
+        expect(listed.find((page) => page.id === "0")?.name).toBe("Focus Room");
+        expect(listed.find((page) => page.id === "2")?.name).toBe("Media");
+        expect(listed.find((page) => page.id === "3")?.name).toBeUndefined();
+
+        const artifact = storage.loadPageArtifact("main", "0");
+        expect(new TextDecoder().decode(artifact.bytes)).toContain('"name":"Focus Room"');
+
+        const scan = storage.scanLibrary();
+        const pages = scan.inventory.profiles[0]!.pages;
+        expect(pages.find((page) => page.id === "0")?.name).toBe("Focus Room");
+        expect(pages.find((page) => page.id === "3")?.name).toBeUndefined();
+
+        expect(storage.scanReferences({ kind: "page", profile: "main", id: "2" })).toEqual({
+            hits: [{ profile: "main", pageId: "0", pageName: "Focus Room" }],
+            partial: false,
+        });
+        expect(storage.scanReferences({ kind: "page", profile: "main", id: "0" }).hits).toEqual([
+            { profile: "main", pageId: "3" },
+        ]);
+    });
+
+    it("copies a page byte for byte into the smallest free id", () => {
+        storage.savePage("main", "1", { buttons: {} });
+        const raw =
+            '{"name":"Focus","extra":true,"buttons":{"0":{"click":["NOPE:x","PAGE:2"],"label":"Go"}}}\n';
+        const sourceFile = path.join(dataDir, "profiles", "main", "0.json");
+        fs.writeFileSync(sourceFile, raw);
+
+        const meta = storage.duplicatePage("main", "0");
+
+        expect(meta.id).toBe("2");
+        expect(meta.name).toBe("Focus");
+        expect(meta.hash).toBe(storage.loadPageArtifact("main", "2").crc32);
+        const duplicateFile = path.join(dataDir, "profiles", "main", "2.json");
+        expect(fs.readFileSync(duplicateFile, "utf8")).toBe(raw);
+        expect(fs.readFileSync(sourceFile, "utf8")).toBe(raw);
+        expect(meta.mtimeMs).toEqual(expect.any(Number));
+    });
+
+    it("refuses a missing or invalid source without writing another page", () => {
+        const before = fs.readdirSync(path.join(dataDir, "profiles", "main"));
+        expect(() => storage.duplicatePage("main", "5")).toThrow(/Page not found/);
+        expect(fs.readdirSync(path.join(dataDir, "profiles", "main"))).toEqual(before);
+
+        fs.writeFileSync(path.join(dataDir, "profiles", "main", "6.json"), "{not json");
+        expect(() => storage.duplicatePage("main", "6")).toThrow(/not valid JSON/);
+        fs.writeFileSync(path.join(dataDir, "profiles", "main", "7.json"), '{"buttons":[]}');
+        expect(() => storage.duplicatePage("main", "7")).toThrow(/invalid shape/);
+        expect(fs.existsSync(path.join(dataDir, "profiles", "main", "8.json"))).toBe(false);
+    });
+
+    it("refuses to duplicate when all 256 page ids are used", () => {
+        for (let id = 0; id < 256; id++) {
+            fs.writeFileSync(
+                path.join(dataDir, "profiles", "main", `${id}.json`),
+                '{"buttons":{}}',
+            );
+        }
+        expect(() => storage.duplicatePage("main", "0")).toThrow(
+            "This profile already has 256 pages, the maximum.",
+        );
+    });
+
+    it("keeps a page name through export and import", async () => {
+        const exporting = new StorageService({
+            dataDir,
+            dialogs: {
+                async pickExportDirectory() {
+                    return path.join(dataDir, "exported");
+                },
+                async pickImportDirectory() {
+                    return path.join(dataDir, "exported");
+                },
+            },
+        });
+        exporting.savePage("main", "0", { name: "Focus", buttons: {} });
+        await exporting.exportProfile("main");
+        const imported = await exporting.importProfile();
+        expect(imported?.name).toBe("exported");
+        expect(storage.listPages("exported")[0]?.name).toBe("Focus");
+    });
+});
+
 describe("PAGE_FILE_PATTERN", () => {
     it("extracts the leading digits as the id", () => {
         expect(PAGE_FILE_PATTERN.exec("0.json")?.[1]).toBe("0");

@@ -337,6 +337,63 @@ describe("DeviceView sections and copy", () => {
         wrapper.unmount();
     });
 
+    it("shows local page names and the Page N fallback with delete labels", async () => {
+        const rows: InventoryRow[] = [
+            {
+                key: "profile:main",
+                kind: "profile",
+                name: "main",
+                state: "in-sync",
+                localHash: "1",
+                deviceHash: "1",
+            },
+            {
+                key: "page:main:0",
+                kind: "page",
+                name: "Focus",
+                profile: "main",
+                pageId: "0",
+                state: "out-of-sync",
+                localHash: "2",
+                deviceHash: "3",
+            },
+            {
+                key: "page:main:4",
+                kind: "page",
+                name: "Page 5",
+                profile: "main",
+                pageId: "4",
+                state: "device-only",
+                localHash: null,
+                deviceHash: "4",
+            },
+        ];
+        mocks.snapshot.mockResolvedValue({
+            ok: true,
+            data: snapshot({
+                inventory: rows,
+                library: {
+                    profiles: [{ name: "main", pages: [{ id: "0", name: "Focus", hash: 2 }] }],
+                    icons: [],
+                },
+                plan: {
+                    ...emptyDiffPlan(),
+                    pagesToUpload: [{ profile: "main", id: "0" }],
+                },
+            }),
+        });
+        const wrapper = await mountAt("files");
+        const text = wrapper.text();
+        expect(text).toContain("Focus");
+        expect(text).toContain("Page 5");
+        expect(wrapper.find('button[aria-label="Delete Page 5 from deck"]').exists()).toBe(true);
+        wrapper.unmount();
+
+        const reviewWrapper = await mountAt("review");
+        expect(reviewWrapper.text()).toContain("main / Focus");
+        reviewWrapper.unmount();
+    });
+
     it("shows a loading state before the first deck information arrives", async () => {
         let resolveSnapshot: (value: { ok: true; data: DeckSnapshot }) => void = () => {};
         mocks.snapshot.mockReturnValueOnce(

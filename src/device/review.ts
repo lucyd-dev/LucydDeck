@@ -3,7 +3,7 @@
 // next sync, plus the review empty state. Pure; the view renders this model.
 // ---------------------------------------------------------------------------
 
-import type { InventorySummary } from "@shared/inventory";
+import type { InventorySummary, LocalInventory } from "@shared/inventory";
 import { pageLabel } from "@shared/pages";
 import { diffPlanDeletions, diffPlanOperations } from "@shared/sync";
 import type { DiffPlan, SyncIconRef, SyncPageRef } from "@shared/sync";
@@ -60,6 +60,8 @@ export interface ReviewInput {
     planError: string | null;
     /** Inventory summary from the same snapshot. */
     summary: InventorySummary;
+    /** Local library listing, for page display names where a local page exists. */
+    library?: LocalInventory;
 }
 
 export function reviewEmptyState(planError: string | null | undefined): ReviewEmptyCopy {
@@ -72,12 +74,17 @@ export function reviewEmptyState(planError: string | null | undefined): ReviewEm
     };
 }
 
-function pageName(ref: SyncPageRef): string {
-    return `${ref.profile} / ${pageLabel(ref.id)}`;
+function localPageName(library: LocalInventory | undefined, ref: SyncPageRef): string | undefined {
+    const profile = library?.profiles.find((item) => item.name === ref.profile);
+    return profile?.pages.find((page) => page.id === ref.id)?.name;
+}
+
+function pageName(ref: SyncPageRef, library: LocalInventory | undefined): string {
+    return `${ref.profile} / ${pageLabel(ref.id, localPageName(library, ref))}`;
 }
 
 function names(items: readonly (SyncPageRef | SyncIconRef)[]): string[] {
-    return items.map((item) => ("id" in item ? pageName(item) : item.name));
+    return items.map((item) => ("id" in item ? pageName(item, undefined) : item.name));
 }
 
 function group(id: ReviewGroup["id"], label: string, rows: readonly ReviewRow[]): ReviewGroup {
@@ -122,7 +129,7 @@ export function reviewRows(input: ReviewInput): ReviewProjection {
             "Pages to send",
             plan.pagesToUpload.map((page) => ({
                 key: `${page.profile}/${page.id}`,
-                text: pageName(page),
+                text: pageName(page, input.library),
             })),
         ),
         group(
@@ -133,7 +140,7 @@ export function reviewRows(input: ReviewInput): ReviewProjection {
         group("removals", "Files and profiles to remove", [
             ...plan.pagesToDelete.map((page) => ({
                 key: `page:${page.profile}/${page.id}`,
-                text: pageName(page),
+                text: pageName(page, input.library),
             })),
             ...plan.iconsToDelete.map((icon) => ({
                 key: `icon:${icon.name}`,

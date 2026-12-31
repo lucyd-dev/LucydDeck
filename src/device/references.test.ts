@@ -55,6 +55,30 @@ describe("referenceSentence", () => {
         );
     });
 
+    it("shows reference locations by page name when the referencing page has one", () => {
+        expect(
+            referenceSentence(
+                "icon",
+                [{ profile: "main", pageId: "0", pageName: "Focus" }],
+                "main",
+            ),
+        ).toBe("1 page still uses this icon: main / Focus.");
+        expect(
+            referenceSentence(
+                "page",
+                [{ profile: "main", pageId: "4", pageName: "Focus" }],
+                "main",
+            ),
+        ).toBe("1 page still steps to this page: Focus.");
+        expect(
+            referenceSentence(
+                "profile",
+                [{ profile: "work", pageId: "4", pageName: "Focus" }],
+                "main",
+            ),
+        ).toBe("1 page still switches to this profile: work / Focus.");
+    });
+
     it("stays silent with no hits", () => {
         expect(referenceSentence("page", [], "main")).toBeNull();
     });
@@ -138,7 +162,7 @@ describe("deleteOutcome", () => {
         ).toEqual({ level: "success", message: "Deleted page 4" });
     });
 
-    it("lower-cases a capitalised noun that follows the verb", () => {
+    it("lower-cases a capitalised fallback designation that follows the verb", () => {
         expect(
             deleteOutcome("Icon “github”", {
                 deck: { status: "deleted" },
@@ -146,6 +170,34 @@ describe("deleteOutcome", () => {
                 remaining: "none",
             }),
         ).toEqual({ level: "success", message: "Deleted icon “github”" });
+    });
+
+    it("keeps a user-chosen page name literal in outcomes", () => {
+        expect(
+            deleteOutcome(
+                "Focus",
+                {
+                    deck: { status: "deleted" },
+                    library: { status: "deleted" },
+                    remaining: "none",
+                },
+                { literal: true },
+            ),
+        ).toEqual({ level: "success", message: "Deleted Focus" });
+        expect(
+            deleteOutcome(
+                "Focus",
+                {
+                    deck: { status: "failed", error: "refused" },
+                    library: { status: "skipped" },
+                    remaining: "both",
+                },
+                { literal: true },
+            ),
+        ).toEqual({
+            level: "error",
+            message: "Could not delete Focus from the deck: refused. Nothing was deleted.",
+        });
     });
 
     it("names the library copy that stayed after a partial delete", () => {

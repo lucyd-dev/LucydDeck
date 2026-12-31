@@ -147,6 +147,18 @@ describe("DeleteService.deletePage", () => {
         expect(fs.existsSync(libraryFile())).toBe(false);
     });
 
+    it("keeps deleting by page identity when the page has a display name", async () => {
+        storage.savePage("main", "1", { name: "Focus", buttons: {} });
+
+        const result = await service.deletePage("main", "1");
+
+        expect(result.remaining).toBe("none");
+        expect(deck.calls).toEqual([
+            { profile: "main", id: "1", allowMissing: true, libraryFilePresent: true },
+        ]);
+        expect(fs.existsSync(libraryFile())).toBe(false);
+    });
+
     it("counts a missing deck file as success", async () => {
         deck.missing = true;
 

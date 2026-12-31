@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
     loadPage: vi.fn(),
     listPages: vi.fn(),
     listProfiles: vi.fn(),
+    duplicatePage: vi.fn(),
     createProfile: vi.fn(),
     renameProfile: vi.fn(),
     setDefaultProfile: vi.fn(),
@@ -21,6 +22,7 @@ vi.mock("@/ipc/events", () => ({
     eventChannels: { toast: "toast", usb: "usb" },
 }));
 
+import { COALESCE_WINDOW_MS } from "@/editor/pageDocument";
 import { useAppStore } from "./appStore";
 import { useProfileStore } from "./profileStore";
 
@@ -635,6 +637,10 @@ describe("profileStore selection and editor intents", () => {
         mocks.savePage.mockResolvedValue({ ok: true, data: undefined });
     });
 
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
     it("adds keys to the selection without toggling them off", async () => {
         const { store } = await seed();
         store.intents.selectKey("0");
@@ -761,10 +767,211 @@ describe("profileStore selection and editor intents", () => {
         store.intents.setImageName("bar");
         expect(store.editor.page.buttons["1"]?.backgroundColor).toBe("#445566");
         expect(store.editor.page.buttons["1"]?.imageName).toBe("bar");
+        store.intents.setLabel("Shared");
+        expect(store.editor.page.buttons["0"]?.label).toBe("Shared");
+        expect(store.editor.page.buttons["1"]?.label).toBe("Shared");
+        store.intents.setLabel("");
+        expect(store.editor.page.buttons["0"]?.label).toBeUndefined();
+        expect(store.editor.page.buttons["1"]?.label).toBeUndefined();
 
         store.intents.clearKeys();
         expect(store.editor.page.buttons["0"]).toBeUndefined();
         expect(store.editor.page.buttons["1"]).toBeUndefined();
+    });
+
+    it("cuts, clears selection, selects all filled keys and moves the selection", async () => {
+        const { store } = await seed({
+            files: {
+                "main/0": {
+                    buttons: {
+                        "0": { label: "A", click: [] },
+                        "1": { label: "B", click: [] },
+                        "4": { click: [] },
+                    },
+                },
+            },
+        });
+        expect(store.intents.selectAllKeys()).toBeUndefined();
+        expect(store.editor.selection.keys).toEqual(["0", "1"]);
+        expect(store.editor.selection.canCut).toBe(true);
+        expect(store.editor.selection.canClear).toBe(true);
+
+        expect(store.intents.cutSelection()).toBe(true);
+        expect(store.editor.selection.keys).toEqual(["0", "1"]);
+        expect(store.editor.selection.canPaste).toBe(true);
+        expect(store.editor.page.buttons["0"]).toBeUndefined();
+        expect(store.editor.page.buttons["1"]).toBeUndefined();
+        store.intents.undo();
+        expect(store.editor.page.buttons["0"]?.label).toBe("A");
+
+        store.intents.selectAllKeys();
+        expect(store.intents.moveSelection("right")).toBe(true);
+        expect(store.editor.selection.keys).toEqual(["1", "2"]);
+        expect(store.editor.page.buttons["1"]?.label).toBe("A");
+        expect(store.editor.page.buttons["2"]?.label).toBe("B");
+
+        expect(store.intents.moveSelection("right")).toBe(true);
+        expect(store.editor.selection.keys).toEqual(["2", "3"]);
+        expect(store.intents.moveSelection("up")).toBe(false);
+        expect(store.editor.selection.keys).toEqual(["2", "3"]);
+        expect(useAppStore().toasts).toContainEqual(
+            expect.objectContaining({ level: "warning", message: "Those keys do not fit there." }),
+        );
+
+        store.intents.clearSelection();
+        expect(store.editor.selection.keys).toEqual([]);
+        expect(store.editor.selection.canCut).toBe(false);
+
+        store.intents.selectAllKeys();
+        store.intents.clearKeys();
+        expect(store.editor.page.buttons["1"]).toBeUndefined();
+        store.intents.selectAllKeys();
+        expect(store.editor.selection.keys).toEqual([]);
+    });
+
+    it("renames the active page through the document intent", async () => {
+        const { store } = await seed();
+        store.intents.setPageName("  Focus  ");
+        expect(store.editor.page.name).toBe("Focus");
+        expect(store.editor.save.dirty).toBe(true);
+        store.intents.setPageName("");
+        expect(store.editor.page.name).toBeUndefined();
+    });
+
+    it("cancels and commits inline page-name bursts through intents", async () => {
+        vi.useFakeTimers();
+        const { store } = await seed({
+            files: { "main/0": { name: "Focus", buttons: { "0": { click: [] } } } },
+        });
+        store.intents.beginPageNameEdit();
+        store.intents.setPageName("Temporary");
+        await vi.advanceTimersByTimeAsync(COALESCE_WINDOW_MS + 1);
+        expect(mocks.savePage).not.toHaveBeenCalled();
+        store.intents.cancelPageNameEdit();
+        expect(store.editor.page.name).toBe("Focus");
+        expect(store.editor.save.dirty).toBe(false);
+        expect(store.editor.history.canUndo).toBe(false);
+        expect(store.editor.history.canRedo).toBe(false);
+        store.intents.undo();
+        expect(store.editor.page.name).toBe("Focus");
+        store.intents.redo();
+        expect(store.editor.page.name).toBe("Focus");
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(mocks.savePage).not.toHaveBeenCalled();
+
+        store.intents.beginPageNameEdit();
+        store.intents.setPageName("Media");
+        store.intents.endPageNameEdit();
+        store.intents.beginPageNameEdit();
+        store.intents.setPageName("Room");
+        store.intents.endPageNameEdit();
+        store.intents.undo();
+        expect(store.editor.page.name).toBe("Media");
+        store.intents.undo();
+        expect(store.editor.page.name).toBe("Focus");
+    });
+
+    it("duplicates the active page after flushing and opens the copy", async () => {
+        const { store, files, pagesByProfile } = await seed({
+            files: {
+                "main/0": { name: "Focus", buttons: { "0": { label: "A", click: [] } } },
+                "main/1": { buttons: {} },
+            },
+        });
+        mocks.duplicatePage.mockImplementation(async (profile: string, sourceId: string) => {
+            const source = files[`${profile}/${sourceId}`]!;
+            const newId = "2";
+            files[`${profile}/${newId}`] = clone(source);
+            pagesByProfile[profile]!.push({ id: newId, name: source.name, mtimeMs: 9000 });
+            return {
+                ok: true,
+                data: { id: newId, name: source.name, mtimeMs: 9000 },
+            };
+        });
+        store.intents.selectKey("0");
+        store.intents.setLabel("Changed");
+
+        await expect(store.intents.duplicatePage()).resolves.toBe(true);
+
+        expect(mocks.savePage).toHaveBeenCalled();
+        expect(mocks.duplicatePage).toHaveBeenCalledWith("main", "0");
+        expect(store.session.currentPageId).toBe("2");
+        expect(store.editor.page.name).toBe("Focus");
+        expect(store.editor.page.buttons["0"]?.label).toBe("Changed");
+        expect(store.editor.selection.keys).toEqual([]);
+        expect(store.editor.history.canUndo).toBe(false);
+        expect(useAppStore().toasts).toContainEqual(
+            expect.objectContaining({ level: "success", message: "Duplicated “Focus”" }),
+        );
+    });
+
+    it("names an unnamed duplicate toast with its page label", async () => {
+        const { store, files, pagesByProfile } = await seed({
+            files: { "main/0": { buttons: {} } },
+        });
+        mocks.duplicatePage.mockImplementation(async (profile: string, sourceId: string) => {
+            const newId = "1";
+            files[`${profile}/${newId}`] = clone(files[`${profile}/${sourceId}`]!);
+            pagesByProfile[profile]!.push({ id: newId, mtimeMs: 9000 });
+            return { ok: true, data: { id: newId, mtimeMs: 9000 } };
+        });
+        await expect(store.intents.duplicatePage("0")).resolves.toBe(true);
+        expect(useAppStore().toasts).toContainEqual(
+            expect.objectContaining({ level: "success", message: "Duplicated Page 1" }),
+        );
+    });
+
+    it("uses the live cleared name for the duplicate toast instead of stale metadata", async () => {
+        const { store, files, pagesByProfile } = await seed({
+            files: { "main/0": { name: "Focus", buttons: {} } },
+        });
+        pagesByProfile.main![0]!.name = "Focus";
+        mocks.listPages.mockImplementation(async () => ({
+            ok: true,
+            data: clone(pagesByProfile.main ?? []),
+        }));
+        store.intents.setPageName("");
+        mocks.duplicatePage.mockImplementation(async (profile: string, sourceId: string) => {
+            const source = files[`${profile}/${sourceId}`]!;
+            const newId = "1";
+            files[`${profile}/${newId}`] = clone(source);
+            pagesByProfile[profile]!.push({ id: newId, name: source.name, mtimeMs: 9000 });
+            return { ok: true, data: { id: newId, name: source.name, mtimeMs: 9000 } };
+        });
+        await expect(store.intents.duplicatePage("0")).resolves.toBe(true);
+        expect(useAppStore().toasts).toContainEqual(
+            expect.objectContaining({ level: "success", message: "Duplicated Page 1" }),
+        );
+    });
+
+    it("does not duplicate when the active page cannot be saved", async () => {
+        const { store } = await seed({
+            files: {
+                "main/0": { buttons: { "0": { label: "A", click: ["NOPE:x"] } } },
+            },
+        });
+        store.intents.selectKey("0");
+        store.intents.setLabel("Broken");
+        await expect(store.intents.duplicatePage()).resolves.toBe(false);
+        expect(mocks.duplicatePage).not.toHaveBeenCalled();
+        expect(store.session.currentPageId).toBe("0");
+        expect(useAppStore().toasts).toContainEqual(expect.objectContaining({ level: "warning" }));
+    });
+
+    it("reports a host duplicate failure and leaves the page open", async () => {
+        const { store } = await seed();
+        mocks.duplicatePage.mockResolvedValue({
+            ok: false,
+            error: "This profile already has 256 pages, the maximum.",
+        });
+        await expect(store.intents.duplicatePage()).resolves.toBe(false);
+        expect(store.session.currentPageId).toBe("0");
+        expect(useAppStore().toasts).toContainEqual(
+            expect.objectContaining({
+                level: "error",
+                message: "This profile already has 256 pages, the maximum.",
+            }),
+        );
     });
 
     it("adds, updates, moves and removes steps with coalescing and undo", async () => {

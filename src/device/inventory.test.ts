@@ -83,6 +83,41 @@ describe("device inventory", () => {
         });
     });
 
+    it("shows local page names with a Page N fallback for device-only pages", () => {
+        const rows = buildInventory(
+            {
+                profiles: [
+                    {
+                        name: "main",
+                        pages: [
+                            { id: "0", name: "Focus", hash: 111 },
+                            { id: "1", hash: 222 },
+                        ],
+                    },
+                ],
+                icons: [],
+            },
+            {
+                profiles: [
+                    {
+                        name: "main",
+                        pages: [
+                            { id: "0", hash: 111 },
+                            { id: "1", hash: 222 },
+                            { id: "3", hash: 777 },
+                        ],
+                    },
+                ],
+                icons: [],
+            },
+        );
+        const byKey = new Map(rows.map((row) => [row.key, row]));
+        expect(byKey.get("page:main:0")?.name).toBe("Focus");
+        expect(byKey.get("page:main:1")?.name).toBe("Page 2");
+        expect(byKey.get("page:main:3")?.name).toBe("Page 4");
+        expect(byKey.get("page:main:0")?.state).toBe("in-sync");
+    });
+
     it("treats an unreadable device hash as absent", () => {
         const rows = buildInventory(local, {
             ...device,

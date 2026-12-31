@@ -9,6 +9,8 @@ export interface ProfileMeta {
 
 export interface PageMeta {
     id: string;
+    /** Optional display name; absent for unnamed pages and on device lists. */
+    name?: string;
     /** File mtime (ms) for external-edit detection; optional on the wire. */
     mtimeMs?: number;
     /** CRC-32 of the canonical upload bytes; absent when the page is invalid. */
@@ -23,5 +25,7 @@ export interface ButtonConfig {
 }
 
 export interface PageConfig {
+    /** Optional display name, at most 40 Unicode codepoints. */
+    name?: string;
     buttons: Record<string, ButtonConfig>;
 }

@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+    DUPLICATE_PAGE_BLOCKED_MESSAGE,
+    MOVE_SELECTION_BLOCKED_MESSAGE,
     defaultMoveTarget,
+    duplicatedPageMessage,
     iconReplaceConfirm,
     moveKeyDialogView,
     moveKeyOptions,
@@ -42,6 +45,15 @@ describe("editor confirmation copy", () => {
             confirmLabel: "Replace",
             cancelLabel: "Cancel",
         });
+    });
+
+    it("owns the move/duplicate warnings and duplicate success copy", () => {
+        expect(MOVE_SELECTION_BLOCKED_MESSAGE).toBe("Those keys do not fit there.");
+        expect(DUPLICATE_PAGE_BLOCKED_MESSAGE).toBe(
+            "Fix or save the current page first, then duplicate it.",
+        );
+        expect(duplicatedPageMessage("Focus", "3")).toBe("Duplicated “Focus”");
+        expect(duplicatedPageMessage(undefined, "3")).toBe("Duplicated Page 4");
     });
 });
 

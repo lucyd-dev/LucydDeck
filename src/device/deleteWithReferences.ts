@@ -11,7 +11,7 @@
 import type { DeleteResult } from "@shared/delete";
 import type { InventoryRow } from "@shared/inventory";
 import type { IpcResponse, ReferenceQuery, ReferenceScanResult } from "@shared/ipc";
-import { pageLabel } from "@shared/pages";
+import { normalizePageName, pageLabel } from "@shared/pages";
 import {
     deleteConfirmation,
     deleteCopy,
@@ -26,7 +26,7 @@ import {
 } from "./references";
 
 export type DeleteTarget =
-    | { kind: "page"; profile: string; id: string }
+    | { kind: "page"; profile: string; id: string; name?: string }
     | { kind: "icon"; name: string }
     | { kind: "profile"; name: string }
     | { kind: "plugin"; handle: string; name: string }
@@ -116,14 +116,16 @@ interface TargetIdentity {
 
 function targetIdentity(target: DeleteTarget): TargetIdentity {
     switch (target.kind) {
-        case "page":
+        case "page": {
+            const display = pageLabel(target.id, target.name);
             return {
                 query: { kind: "page", profile: target.profile, id: target.id },
-                noun: pageLabel(target.id),
+                noun: display,
                 title: deleteCopy.page.title,
                 confirmLabel: deleteCopy.page.confirmLabel,
-                message: (context) => deleteConfirmation(pageLabel(target.id), context.connected),
+                message: (context) => deleteConfirmation(display, context.connected),
             };
+        }
         case "icon":
             return {
                 query: { kind: "icon", name: target.name },
@@ -248,7 +250,8 @@ export function deleteReport(target: DeleteTarget, execution: DeleteExecution): 
         return failureReport(execution.response.error);
     }
     const data = execution.response.data;
-    const outcome = deleteOutcome(deleteTargetNoun(target), data);
+    const literal = target.kind === "page" && normalizePageName(target.name) !== undefined;
+    const outcome = deleteOutcome(deleteTargetNoun(target), data, { literal });
     const libraryGone = data.library.status === "deleted";
     const deckGone = data.deck.status === "deleted" || data.deck.status === "missing";
     return {

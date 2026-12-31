@@ -31,6 +31,8 @@ export interface InventoryRow {
 
 export interface LocalPageSummary {
     id: string;
+    /** Optional display name from the page's canonical artifact. */
+    name?: string;
     mtimeMs?: number;
     /** Absent when the page is unreadable or invalid. */
     hash?: Crc32;
@@ -156,7 +158,9 @@ export function buildInventory(local: LocalInventory, device: DeckInventory): In
             deviceHash: null,
         });
 
-        const localPages = new Map((localProfile?.pages ?? []).map((page) => [page.id, page.hash]));
+        const localPages = new Map(
+            (localProfile?.pages ?? []).map((page) => [page.id, page] as const),
+        );
         const devicePages = new Map(
             (deviceProfile?.pages ?? []).map((page) => [page.id, page.hash]),
         );
@@ -164,14 +168,15 @@ export function buildInventory(local: LocalInventory, device: DeckInventory): In
             compareIds,
         );
         for (const id of pageIds) {
+            const localPage = localPages.get(id);
             rows.push(
                 row({
                     key: pageInventoryKey(name, id),
                     kind: "page",
-                    name: pageLabel(id),
+                    name: pageLabel(id, localPage?.name),
                     profile: name,
                     pageId: id,
-                    localHash: localPages.get(id),
+                    localHash: localPage?.hash,
                     deviceHash: devicePages.get(id),
                 }),
             );

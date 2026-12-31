@@ -102,6 +102,7 @@ function fakeServices() {
         listPages: vi.fn(() => [PAGE_META]),
         loadPage: vi.fn(() => PAGE),
         savePageFromEditor: vi.fn(() => undefined),
+        duplicatePage: vi.fn(() => PAGE_META),
         exportProfile: vi.fn(async () => ({ path: "/tmp/exported" })),
         importProfile: vi.fn(async () => PROFILE),
         getDefaultProfile: vi.fn(() => "Gaming"),
@@ -240,6 +241,12 @@ function channelCases(parts: ReturnType<typeof fakeServices>): Record<SuccessCha
             data: undefined,
             spy: storage.savePageFromEditor,
             args: ["Gaming", "3", PAGE],
+        },
+        [channels.storage.duplicatePage]: {
+            payload: { profile: "Gaming", id: "3" },
+            data: PAGE_META,
+            spy: storage.duplicatePage,
+            args: ["Gaming", "3"],
         },
         [channels.storage.exportProfile]: {
             payload: { name: "Gaming" },

@@ -2,12 +2,14 @@
 import { computed } from "vue";
 import type { ActionTypeDef } from "@/actions/registry";
 import { describeStep, parseStep, stepValues } from "@/editor/actionSteps";
+import type { PageMeta } from "@shared/types";
 import Input from "@/components/ui/Input.vue";
 import ActionFields from "./ActionFields.vue";
 
 const props = defineProps<{
     raw: string;
     types: readonly ActionTypeDef[];
+    pages: readonly PageMeta[];
 }>();
 
 const emit = defineEmits<{ (event: "update", raw: string): void }>();
@@ -52,6 +54,7 @@ function onFieldChange(key: string, value: string): void {
             v-if="editable && type && type.fields.length > 0"
             :fields="type.fields"
             :values="values ?? {}"
+            :pages="props.pages"
             @change="onFieldChange"
         />
         <p v-else-if="editable" class="step-editor__note">

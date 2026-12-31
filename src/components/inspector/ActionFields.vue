@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { ActionFieldDef } from "@/actions/registry";
 import { pageLabel } from "@shared/pages";
+import type { PageMeta } from "@shared/types";
 import { useProfileStore } from "@/stores/profileStore";
 import Field from "@/components/ui/Field.vue";
 import Input from "@/components/ui/Input.vue";
@@ -10,6 +11,8 @@ import Textarea from "@/components/ui/Textarea.vue";
 const props = defineProps<{
     fields: readonly ActionFieldDef[];
     values: Record<string, string>;
+    /** Active profile pages with the open page's live name applied. */
+    pages: readonly PageMeta[];
 }>();
 
 const emit = defineEmits<{ (event: "change", key: string, value: string): void }>();
@@ -31,9 +34,9 @@ function optionsFor(field: ActionFieldDef): Array<{ value: string; label: string
     if (field.optionsSource !== "profilePages") {
         return field.options ?? [];
     }
-    const options = profile.session.pages.map((page) => ({
+    const options = props.pages.map((page) => ({
         value: page.id,
-        label: pageLabel(page.id),
+        label: pageLabel(page.id, page.name),
     }));
     if (current !== "" && !options.some((option) => option.value === current)) {
         options.push({

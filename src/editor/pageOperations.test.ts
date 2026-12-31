@@ -2,10 +2,14 @@ import { describe, expect, it } from "vitest";
 import type { PageConfig } from "@shared/types";
 import {
     assignIconToKey,
+    clearKeys,
     copyKeys,
+    cutKeys,
     duplicateKeys,
     isKeyOccupied,
     moveKey,
+    moveKeyTarget,
+    moveKeys,
     pasteKeys,
     pasteTargets,
 } from "./pageOperations";
@@ -166,5 +170,85 @@ describe("page operations", () => {
 
         const cleared = assignIconToKey(withIcon, "0", "")!;
         expect(cleared.buttons["0"]?.imageName).toBeUndefined();
+    });
+
+    it("clears selected keys in one page copy and returns null for none", () => {
+        const page: PageConfig = {
+            buttons: { "0": key({ label: "A" }), "1": key({ label: "B" }), "2": key() },
+        };
+        const cleared = clearKeys(page, ["0", "2"])!;
+        expect(cleared.buttons["0"]).toBeUndefined();
+        expect(cleared.buttons["2"]).toBeUndefined();
+        expect(cleared.buttons["1"]?.label).toBe("B");
+        expect(page.buttons["0"]?.label).toBe("A");
+        expect(clearKeys(page, ["5"])).toBeNull();
+    });
+
+    it("cuts occupied keys into a clipboard and clears them", () => {
+        const page: PageConfig = {
+            buttons: {
+                "0": key({ label: "A" }),
+                "1": key({ label: "B" }),
+                "5": key({ label: "C" }),
+            },
+        };
+        const cut = cutKeys(page, ["0", "5", "2"])!;
+        expect(cut.clipboard.cells).toEqual([
+            { row: 0, col: 0, button: key({ label: "A" }) },
+            { row: 1, col: 0, button: key({ label: "C" }) },
+        ]);
+        expect(cut.page.buttons["0"]).toBeUndefined();
+        expect(cut.page.buttons["5"]).toBeUndefined();
+        expect(cut.page.buttons["1"]?.label).toBe("B");
+        expect(cutKeys(page, ["2", "3"])).toBeNull();
+    });
+
+    it("moves a selected group into free cells keeping its layout", () => {
+        const page: PageConfig = {
+            buttons: {
+                "0": key({ label: "A" }),
+                "1": key({ label: "B" }),
+                "6": key({ label: "C" }),
+            },
+        };
+        const moved = moveKeys(page, ["0", "1"], "right")!;
+        expect(moved.buttons["0"]).toBeUndefined();
+        expect(moved.buttons["1"]?.label).toBe("A");
+        expect(moved.buttons["2"]?.label).toBe("B");
+        expect(moved.buttons["6"]?.label).toBe("C");
+        expect(moveKeyTarget("0", "up")).toBeNull();
+        expect(moveKeyTarget("0", "right")).toBe("1");
+    });
+
+    it("allows a group to move into cells its own keys occupy", () => {
+        const page: PageConfig = {
+            buttons: { "0": key({ label: "A" }), "1": key({ label: "B" }) },
+        };
+        const moved = moveKeys(page, ["0", "1"], "right")!;
+        expect(moved.buttons["0"]).toBeUndefined();
+        expect(moved.buttons["1"]?.label).toBe("A");
+        expect(moved.buttons["2"]?.label).toBe("B");
+    });
+
+    it("refuses a group move at the edge or into a key outside the selection", () => {
+        const edge: PageConfig = { buttons: { "4": key({ label: "A" }) } };
+        expect(moveKeys(edge, ["4"], "right")).toBeNull();
+        expect(moveKeys(edge, ["4"], "up")).toBeNull();
+        expect(moveKeys(edge, ["4"], "left")).not.toBeNull();
+
+        const blocked: PageConfig = {
+            buttons: { "0": key({ label: "A" }), "1": key({ label: "Blocked" }) },
+        };
+        expect(moveKeys(blocked, ["0"], "right")).toBeNull();
+
+        const mixed: PageConfig = {
+            buttons: {
+                "0": key({ label: "A" }),
+                "1": key({ label: "B" }),
+                "2": key({ label: "C" }),
+            },
+        };
+        // Key 2 is occupied and outside the selection, so the shift right is blocked.
+        expect(moveKeys(mixed, ["0", "1"], "right")).toBeNull();
     });
 });

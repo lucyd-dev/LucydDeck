@@ -146,6 +146,8 @@ export type UsbDeleteFileRequest = (
 export interface ReferenceHit {
     profile: string;
     pageId: string;
+    /** Local display name of the referencing page, when it has one. */
+    pageName?: string;
 }
 
 export type ReferenceKind = "icon" | "page" | "profile" | "plugin";
@@ -364,6 +366,10 @@ export const channelMap = {
                 id,
                 page,
             }),
+        ),
+        duplicatePage: defineChannel<PageMeta>()(
+            "storage:duplicatePage",
+            (profile: string, id: string): PageRefRequest => ({ profile, id }),
         ),
         exportProfile: defineChannel<{ path: string } | null>()(
             "storage:exportProfile",

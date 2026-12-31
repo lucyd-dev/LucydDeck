@@ -258,3 +258,114 @@ export function assignIconToKey(
     next.buttons[key] = button;
     return next;
 }
+
+/** Remove keys from a page (empty shell entries included). */
+export function clearKeys(page: PageConfig, keys: readonly string[]): PageConfig | null {
+    const next = clonePageConfig(page);
+    let changed = false;
+    for (const key of new Set(keys)) {
+        if (next.buttons[key] !== undefined) {
+            delete next.buttons[key];
+            changed = true;
+        }
+    }
+    return changed ? next : null;
+}
+
+export interface CutResult {
+    clipboard: KeyClipboard;
+    page: PageConfig;
+}
+
+/**
+ * Copy the occupied selection and clear those keys in one step. Returns the
+ * clipboard and the page without the cut keys, or `null` without occupied keys.
+ */
+export function cutKeys(page: PageConfig, keys: readonly string[]): CutResult | null {
+    const clipboard = copyKeys(page, keys);
+    if (clipboard === null) {
+        return null;
+    }
+    const cut = [...new Set(keys)].filter((key) => isKeyOccupied(page, key));
+    const next = clearKeys(page, cut);
+    if (next === null) {
+        return null;
+    }
+    return { clipboard, page: next };
+}
+
+export type MoveDirection = "up" | "down" | "left" | "right";
+
+interface CellDelta {
+    row: number;
+    col: number;
+}
+
+function directionDelta(direction: MoveDirection): CellDelta {
+    switch (direction) {
+        case "up":
+            return { row: -1, col: 0 };
+        case "down":
+            return { row: 1, col: 0 };
+        case "left":
+            return { row: 0, col: -1 };
+        case "right":
+            return { row: 0, col: 1 };
+    }
+}
+
+/** Target key one cell in a direction, or `null` off the board. */
+export function moveKeyTarget(key: string, direction: MoveDirection): string | null {
+    if (!isValidBoardIndex(key)) {
+        return null;
+    }
+    const index = Number(key);
+    const delta = directionDelta(direction);
+    const row = Math.floor(index / BOARD_COLS) + delta.row;
+    const col = (index % BOARD_COLS) + delta.col;
+    if (row < 0 || row >= BOARD_ROWS || col < 0 || col >= BOARD_COLS) {
+        return null;
+    }
+    return String(row * BOARD_COLS + col);
+}
+
+/**
+ * Move every occupied selected key one cell in `direction`, keeping their
+ * relative layout. The move is refused unless every target is on the board
+ * and either free or part of the moved selection; there is no swap.
+ */
+export function moveKeys(
+    page: PageConfig,
+    keys: readonly string[],
+    direction: MoveDirection,
+): PageConfig | null {
+    const sources = [...new Set(keys)].filter(
+        (key) => isValidBoardIndex(key) && isKeyOccupied(page, key),
+    );
+    if (sources.length === 0) {
+        return null;
+    }
+    const moves: Array<{ from: string; to: string }> = [];
+    for (const from of sources) {
+        const to = moveKeyTarget(from, direction);
+        if (to === null) {
+            return null;
+        }
+        moves.push({ from, to });
+    }
+    const sourceSet = new Set(sources);
+    for (const move of moves) {
+        if (isKeyOccupied(page, move.to) && !sourceSet.has(move.to)) {
+            return null;
+        }
+    }
+    const next = clonePageConfig(page);
+    for (const move of moves) {
+        delete next.buttons[move.from];
+        delete next.buttons[move.to];
+    }
+    for (const move of moves) {
+        next.buttons[move.to] = cloneButton(page.buttons[move.from]!);
+    }
+    return next;
+}

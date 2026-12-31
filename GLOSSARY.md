@@ -25,11 +25,19 @@ One screen of 15 keys inside a profile, identified by a number from 0 to 255.
 _Avoid_: Screen, view, sheet
 
 **Page label**:
-The one-based name a page is shown under in the app, so the page with id 0 reads "Page 1".
+The display label of a page in the app: its page name when one is set, otherwise the one-based label of its stable id, so the page with id 0 reads "Page 1".
 _Avoid_: Page number, page id
 
+**Page name**:
+The optional top-level `name` on a page file, at most 40 Unicode codepoints, shown as the page label. It is a display name only: the numeric id stays the page identity, duplicate names are allowed, the firmware ignores the field, and unnamed pages fall back to `Page N`.
+_Avoid_: Slug, filename, unique name
+
+**Page duplicate**:
+A library page copied byte for byte into the smallest free page id by `StorageService.duplicatePage`. The copy keeps keys, actions, icon references, the page name and unknown fields, is a normal page for sync and delete, and starts with an empty undo history.
+_Avoid_: Clone, copy page
+
 **Page artifact**:
-A page's identity, canonical upload bytes and CRC-32, built once by `createPageArtifact` in `shared/artifact.ts`. The bytes are what the deck receives; the CRC covers their zero-padded stream and is the hash the library lists.
+A page's identity, canonical upload bytes and CRC-32, built once by `createPageArtifact` in `shared/artifact.ts`. The bytes are what the deck receives and include the optional page name when set; the CRC covers their zero-padded stream and is the hash the library lists.
 _Avoid_: Page payload, serialized page, blob
 
 **Page document**:

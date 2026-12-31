@@ -10,7 +10,12 @@ import {
 import type { EditorProjection, KeyView, SessionProjection } from "@/editor/projections";
 import { nextPageId } from "@/editor/pageIds";
 import { isKeyOccupied } from "@/editor/pageOperations";
-import type { KeyClipboard } from "@/editor/pageOperations";
+import type { KeyClipboard, MoveDirection } from "@/editor/pageOperations";
+import {
+    DUPLICATE_PAGE_BLOCKED_MESSAGE,
+    MOVE_SELECTION_BLOCKED_MESSAGE,
+    duplicatedPageMessage,
+} from "@/editor/editorDialogs";
 import { BOARD_SIZE, isValidBoardIndex } from "@shared/schema";
 import type { PageConfig, PageMeta, ProfileMeta } from "@shared/types";
 
@@ -133,6 +138,8 @@ export const useProfileStore = defineStore("profile", () => {
                 count: keys.length,
                 isMulti: keys.length > 1,
                 canCopy,
+                canCut: canCopy,
+                canClear: canCopy,
                 canPaste,
                 canDuplicate: canCopy,
                 pasteConflicts: Object.freeze(conflicts),
@@ -346,6 +353,47 @@ export const useProfileStore = defineStore("profile", () => {
         await loadPageIntoDocument(activeProfile.value, id, {
             mtimeMs: meta?.mtimeMs ?? null,
         });
+    }
+
+    async function duplicatePage(sourceId?: string): Promise<boolean> {
+        const profileName = activeProfile.value;
+        if (profileName === "") {
+            useAppStore().pushToast("warning", "Select a profile first");
+            return false;
+        }
+        const id = sourceId ?? currentPageId.value;
+        if (id === null) {
+            return false;
+        }
+        const flushed = await document.flushPending();
+        if (!flushed) {
+            useAppStore().pushToast("warning", DUPLICATE_PAGE_BLOCKED_MESSAGE);
+            return false;
+        }
+        const sourceMeta = pages.value.find((page) => page.id === id);
+        const sourceName =
+            currentPageId.value === id ? documentProjection.value.page.name : sourceMeta?.name;
+        const result = await storageClient.duplicatePage(profileName, id);
+        if (!result.ok) {
+            useAppStore().pushToast("error", result.error);
+            return false;
+        }
+        const created = result.data;
+        await refreshPages(profileName);
+        if (activeProfile.value !== profileName) {
+            return false;
+        }
+        const meta = pages.value.find((page) => page.id === created.id) ?? created;
+        document.prepareNewPage(profileName, created.id);
+        const opened = await loadPageIntoDocument(profileName, created.id, {
+            fromDisk: true,
+            mtimeMs: meta.mtimeMs ?? null,
+        });
+        if (!opened) {
+            return false;
+        }
+        useAppStore().pushToast("success", duplicatedPageMessage(sourceName, id));
+        return true;
     }
 
     async function applyPageDeleted(profileName: string, id: string): Promise<void> {
@@ -568,11 +616,31 @@ export const useProfileStore = defineStore("profile", () => {
     }
 
     function setLabel(value: string): void {
-        const key = activeSelectedKey();
-        if (key === null) {
+        const keys = selectedKeys.value;
+        if (keys.length === 0) {
             return;
         }
-        document.setKeyLabel(key, value);
+        const coalesce =
+            keys.length === 1
+                ? `key:${keys[0]}:label`
+                : `bulk:${[...keys].sort((a, b) => Number(a) - Number(b)).join(",")}:label`;
+        document.setKeysLabel(keys, value, coalesce);
+    }
+
+    function setPageName(value: string): void {
+        document.setPageName(value);
+    }
+
+    function beginPageNameEdit(): void {
+        document.beginPageNameEdit();
+    }
+
+    function endPageNameEdit(): void {
+        document.endPageNameEdit();
+    }
+
+    function cancelPageNameEdit(): void {
+        document.cancelPageNameEdit();
     }
 
     function setBackgroundColor(value: string): void {
@@ -601,6 +669,57 @@ export const useProfileStore = defineStore("profile", () => {
             return;
         }
         document.clearKeys(keys);
+    }
+
+    function selectAllKeys(): void {
+        const occupied = editor.value.board.filter((cell) => cell.occupied).map((cell) => cell.key);
+        const previous = selectedKeys.value;
+        if (
+            occupied.length === previous.length &&
+            occupied.every((key, index) => key === previous[index])
+        ) {
+            return;
+        }
+        selectedKeys.value = occupied;
+        document.breakCoalescing();
+    }
+
+    function clearSelection(): void {
+        if (selectedKeys.value.length === 0) {
+            return;
+        }
+        selectedKeys.value = [];
+        document.breakCoalescing();
+    }
+
+    function cutSelection(): boolean {
+        if (selectedKeys.value.length === 0) {
+            return false;
+        }
+        const cut = document.cutKeys(selectedKeys.value);
+        if (cut === null) {
+            return false;
+        }
+        clipboard.value = cut;
+        return true;
+    }
+
+    function moveSelection(direction: MoveDirection): boolean {
+        const keys = selectedKeys.value;
+        if (keys.length === 0) {
+            return false;
+        }
+        const hasOccupied = keys.some((key) => isKeyOccupied(editor.value.page, key));
+        if (!hasOccupied) {
+            return false;
+        }
+        const placed = document.moveKeys(keys, direction);
+        if (placed === null) {
+            useAppStore().pushToast("warning", MOVE_SELECTION_BLOCKED_MESSAGE);
+            return false;
+        }
+        selectedKeys.value = placed;
+        return true;
     }
 
     function addStep(action: string, mode: "append" | "replace"): void {
@@ -723,6 +842,7 @@ export const useProfileStore = defineStore("profile", () => {
         selectProfile,
         selectPage,
         createPage,
+        duplicatePage,
         createProfile,
         renameProfile,
         setDefaultProfile,
@@ -739,9 +859,17 @@ export const useProfileStore = defineStore("profile", () => {
         selectKey,
         addKeyToSelection,
         setLabel,
+        setPageName,
+        beginPageNameEdit,
+        endPageNameEdit,
+        cancelPageNameEdit,
         setBackgroundColor,
         setImageName,
         clearKeys,
+        selectAllKeys,
+        clearSelection,
+        cutSelection,
+        moveSelection,
         addStep,
         updateStep,
         removeStep,

@@ -35,6 +35,8 @@ export interface EditorProjection {
         count: number;
         isMulti: boolean;
         canCopy: boolean;
+        canCut: boolean;
+        canClear: boolean;
         canPaste: boolean;
         canDuplicate: boolean;
         pasteConflicts: readonly string[];

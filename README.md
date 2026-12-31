@@ -69,8 +69,8 @@ The app checks for the latest stable firmware release when it starts and on **Ch
 
 ### Desktop App (Vue + Electron)
 
-- **Key editor:** Edit each key's label, background colour and icon, and reorder its action steps by dragging. Undo and redo cover page edits.
-- **Page Management:** Organize keys across multiple pages in each profile.
+- **Key editor:** Edit each key's label, background colour and icon, and reorder its action steps by dragging. Undo and redo cover page edits; multi-select keys to set their label, colour or icon together, cut, clear, select all filled keys, move the selection with Ctrl/Cmd+Arrow, and use the keyboard shortcuts shown in the toolbar and sidebar tooltips (Delete/Backspace clears, Esc deselects, Ctrl/Cmd+A selects all filled keys, Ctrl/Cmd+PageUp/PageDown switches pages and Ctrl/Cmd+Shift+N creates a page).
+- **Page Management:** Organize keys across multiple pages in each profile. Name a page inline in the sidebar (up to 40 characters), duplicate it into the next free page id, and switch or delete pages; unnamed pages keep their `Page N` label.
 - **Plugins:** Install, configure and test host-side plugins in the Plugins view. Start with [Build your first plugin](docs/plugin-development.md); the full reference is [docs/plugin-api.md](docs/plugin-api.md).
 - **Device Management:** Compare profiles, pages and icons with the deck, review and sync pending changes, and delete local and deck copies together. Firmware versions and in-app updates from the latest stable release live in Device → Firmware; a local firmware image for development lives in Settings → Advanced.
 

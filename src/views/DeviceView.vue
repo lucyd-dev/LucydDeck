@@ -66,6 +66,7 @@ const review = computed(() =>
         plan: device.plan,
         planError: device.planError,
         summary: device.summary,
+        library: device.snapshot?.library ?? { profiles: [], icons: [] },
     }),
 );
 function rowIcon(kind: InventoryKind): Component {

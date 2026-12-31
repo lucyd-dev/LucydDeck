@@ -173,6 +173,61 @@ describe("DeckSnapshotService", () => {
         expect(scan).toHaveBeenCalledTimes(1);
     });
 
+    it("carries local page names into the inventory without changing the plan or CRCs", async () => {
+        storage.createProfile("main");
+        const unnamed = { buttons: {} };
+        const named = { name: "Focus", buttons: {} };
+        storage.savePage("main", "0", unnamed);
+        storage.savePage("main", "1", named);
+        const namedHash = pageHash("main", "1", named);
+        const unnamedHash = pageHash("main", "0", unnamed);
+        device.profiles = [
+            deviceProfile("main", [
+                { id: 0, hash: unnamedHash },
+                { id: 1, hash: namedHash },
+            ]),
+        ];
+
+        const result = await service().snapshot();
+
+        expect(result.plan?.pagesToUpload).toEqual([]);
+        expect(result.inventory.find((row) => row.key === "page:main:0")).toMatchObject({
+            name: "Page 1",
+            state: "in-sync",
+        });
+        expect(result.inventory.find((row) => row.key === "page:main:1")).toMatchObject({
+            name: "Focus",
+            state: "in-sync",
+        });
+        expect(result.library.profiles[0]?.pages.find((page) => page.id === "1")).toMatchObject({
+            name: "Focus",
+            hash: namedHash,
+        });
+    });
+
+    it("plans a renamed page for upload once its artifact CRC differs from the deck", async () => {
+        storage.createProfile("main");
+        const unnamed = { buttons: { "0": { label: "Home", click: [] } } };
+        storage.savePage("main", "0", unnamed as never);
+        const oldHash = pageHash("main", "0", unnamed);
+        device.profiles = [deviceProfile("main", [{ id: 0, hash: oldHash }])];
+        const before = await service().snapshot();
+        expect(before.plan?.pagesToUpload).toEqual([]);
+        expect(before.inventory.find((row) => row.key === "page:main:0")?.state).toBe("in-sync");
+
+        const named = { name: "Focus", ...unnamed };
+        storage.savePage("main", "0", named as never);
+        const namedHash = pageHash("main", "0", named);
+        expect(namedHash).not.toBe(oldHash);
+
+        const after = await service().snapshot();
+        expect(after.plan?.pagesToUpload).toEqual([{ profile: "main", id: "0" }]);
+        expect(after.inventory.find((row) => row.key === "page:main:0")).toMatchObject({
+            name: "Focus",
+            state: "out-of-sync",
+        });
+    });
+
     it("discards and logs invalid deck entries one by one while keeping valid ones", async () => {
         storage.createProfile("main");
         storage.savePage("main", "0", { buttons: {} });

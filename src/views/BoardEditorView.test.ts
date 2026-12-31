@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
     loadPage: vi.fn(),
     listPages: vi.fn(),
     listProfiles: vi.fn(),
+    duplicatePage: vi.fn(),
     iconsList: vi.fn(),
     iconsPreview: vi.fn(),
     pushToast: vi.fn(),
@@ -19,6 +20,7 @@ vi.mock("@/ipc/client", () => ({
         loadPage: mocks.loadPage,
         listPages: mocks.listPages,
         listProfiles: mocks.listProfiles,
+        duplicatePage: mocks.duplicatePage,
     },
     iconsClient: { list: mocks.iconsList, preview: mocks.iconsPreview },
     usbClient: { status: vi.fn(), connect: vi.fn(), disconnect: vi.fn() },
@@ -77,10 +79,57 @@ function findButton(root: ParentNode, text: string): HTMLButtonElement {
     return button;
 }
 
+function pressEvent(
+    target: EventTarget,
+    key: string,
+    modifiers: KeyboardEventInit = {},
+): KeyboardEvent {
+    const event = new KeyboardEvent("keydown", {
+        key,
+        bubbles: true,
+        cancelable: true,
+        ...modifiers,
+    });
+    target.dispatchEvent(event);
+    return event;
+}
+
 function pressShortcut(target: EventTarget, key: string, modifiers: KeyboardEventInit = {}): void {
-    target.dispatchEvent(
-        new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...modifiers }),
+    pressEvent(target, key, modifiers);
+}
+
+async function setupPagesStore(
+    files: Record<
+        string,
+        { name?: string; buttons: Record<string, { label?: string; click: string[] }> }
+    >,
+    pages: Array<{ id: string; mtimeMs?: number; name?: string }>,
+) {
+    mocks.listProfiles.mockResolvedValue({
+        ok: true,
+        data: [{ name: "main", isDefault: true }],
+    });
+    mocks.listPages.mockImplementation(async () => ({ ok: true, data: pages }));
+    mocks.loadPage.mockImplementation(async (_profile: string, id: string) => ({
+        ok: true,
+        data: JSON.parse(JSON.stringify(files[id] ?? { buttons: {} })),
+    }));
+    mocks.savePage.mockImplementation(
+        async (
+            _profile: string,
+            id: string,
+            page: { buttons: Record<string, unknown>; name?: string },
+        ) => {
+            files[id] = JSON.parse(JSON.stringify(page));
+            if (!pages.some((item) => item.id === id)) {
+                pages.push({ id, mtimeMs: 5000 });
+            }
+            return { ok: true, data: undefined };
+        },
     );
+    const profile = useProfileStore();
+    await profile.intents.init();
+    return profile;
 }
 
 describe("BoardEditorView interactions", () => {
@@ -90,6 +139,7 @@ describe("BoardEditorView interactions", () => {
         mocks.loadPage.mockReset().mockResolvedValue({ ok: true, data: { buttons: {} } });
         mocks.listPages.mockReset().mockResolvedValue({ ok: true, data: [] });
         mocks.listProfiles.mockReset().mockResolvedValue({ ok: true, data: [] });
+        mocks.duplicatePage.mockReset();
         mocks.iconsList.mockReset().mockResolvedValue({ ok: true, data: [] });
         mocks.iconsPreview.mockReset().mockResolvedValue({ ok: true, data: null });
         mocks.pushToast.mockReset();
@@ -210,5 +260,275 @@ describe("BoardEditorView interactions", () => {
         confirm.answer(true);
         await flushPromises();
         expect(profile.editor.page.buttons["1"]?.label).toBe("Source");
+    });
+
+    it("handles Delete, Backspace, Escape and Ctrl/Cmd+A only with a valid board state", async () => {
+        const profile = await setupPagesStore(
+            {
+                "0": {
+                    buttons: {
+                        "0": { label: "A", click: [] },
+                        "1": { label: "B", click: [] },
+                        "2": { click: [] },
+                    },
+                },
+            },
+            [{ id: "0", mtimeMs: 1000 }],
+        );
+        wrapper = mount(BoardEditorView, { attachTo: document.body });
+
+        // No selection: Delete, Backspace and Escape are not handled.
+        expect(pressEvent(document.body, "Delete").defaultPrevented).toBe(false);
+        expect(pressEvent(document.body, "Backspace").defaultPrevented).toBe(false);
+        expect(pressEvent(document.body, "Escape").defaultPrevented).toBe(false);
+
+        const selectAll = pressEvent(document.body, "a", { ctrlKey: true });
+        await flushPromises();
+        expect(selectAll.defaultPrevented).toBe(true);
+        expect(profile.editor.selection.keys).toEqual(["0", "1"]);
+
+        const away = pressEvent(document.body, "Escape");
+        await flushPromises();
+        expect(away.defaultPrevented).toBe(true);
+        expect(profile.editor.selection.keys).toEqual([]);
+
+        profile.intents.selectAllKeys();
+        await flushPromises();
+        const remove = pressEvent(document.body, "Delete");
+        await flushPromises();
+        expect(remove.defaultPrevented).toBe(true);
+        expect(profile.editor.page.buttons["0"]).toBeUndefined();
+        expect(profile.editor.page.buttons["1"]).toBeUndefined();
+
+        profile.intents.undo();
+        await flushPromises();
+        expect(profile.editor.page.buttons["0"]?.label).toBe("A");
+        profile.intents.selectAllKeys();
+        const backspace = pressEvent(document.body, "Backspace");
+        await flushPromises();
+        expect(backspace.defaultPrevented).toBe(true);
+        expect(profile.editor.page.buttons["0"]).toBeUndefined();
+    });
+
+    it("cuts with Ctrl+X and the toolbar button, keeping the selection", async () => {
+        const profile = await setupStore();
+        profile.intents.selectKey("0");
+        wrapper = mount(BoardEditorView, { attachTo: document.body });
+        const cut = findButton(wrapper.element, "Cut");
+        expect(cut.disabled).toBe(false);
+        expect(cut.title).toBe("Cut (Ctrl+X)");
+
+        const event = pressEvent(document.body, "x", { ctrlKey: true });
+        await flushPromises();
+        expect(event.defaultPrevented).toBe(true);
+        expect(profile.editor.selection.keys).toEqual(["0"]);
+        expect(profile.editor.selection.canPaste).toBe(true);
+        expect(profile.editor.page.buttons["0"]).toBeUndefined();
+        expect(profile.editor.page.buttons["1"]?.label).toBe("Target");
+
+        profile.intents.selectKey(null);
+        await flushPromises();
+        expect(findButton(wrapper.element, "Cut").disabled).toBe(true);
+        expect(findButton(wrapper.element, "Clear").disabled).toBe(true);
+    });
+
+    it("moves the selection with Ctrl/Cmd+Arrow and warns when it does not fit", async () => {
+        const profile = await setupPagesStore(
+            {
+                "0": {
+                    buttons: {
+                        "0": { label: "Source", click: [] },
+                        "1": { label: "Target", click: [] },
+                        "4": { label: "Edge", click: [] },
+                        "5": { label: "Block", click: [] },
+                    },
+                },
+            },
+            [{ id: "0", mtimeMs: 1000 }],
+        );
+        profile.intents.addKeyToSelection("0");
+        profile.intents.addKeyToSelection("1");
+        wrapper = mount(BoardEditorView, { attachTo: document.body });
+
+        const moved = pressEvent(document.body, "ArrowRight", { ctrlKey: true });
+        await flushPromises();
+        expect(moved.defaultPrevented).toBe(true);
+        expect(profile.editor.page.buttons["1"]?.label).toBe("Source");
+        expect(profile.editor.page.buttons["2"]?.label).toBe("Target");
+        expect(profile.editor.selection.keys).toEqual(["1", "2"]);
+
+        profile.intents.selectKey("4");
+        await flushPromises();
+        const blocked = pressEvent(document.body, "ArrowRight", { metaKey: true });
+        await flushPromises();
+        expect(blocked.defaultPrevented).toBe(true);
+        expect(profile.editor.page.buttons["4"]?.label).toBe("Edge");
+        expect(mocks.pushToast).toHaveBeenCalledWith("warning", "Those keys do not fit there.");
+    });
+
+    it("moves the selected group with Ctrl/Cmd+Arrow while a key button has focus", async () => {
+        const profile = await setupPagesStore(
+            {
+                "0": {
+                    buttons: {
+                        "0": { label: "Source", click: [] },
+                        "1": { label: "Target", click: [] },
+                    },
+                },
+            },
+            [{ id: "0", mtimeMs: 1000 }],
+        );
+        profile.intents.addKeyToSelection("0");
+        profile.intents.addKeyToSelection("1");
+        wrapper = mount(BoardEditorView, { attachTo: document.body });
+        const keyButton = wrapper.find('[data-key-index="0"]').element as HTMLElement;
+        keyButton.focus();
+        expect(document.activeElement).toBe(keyButton);
+
+        const moved = pressEvent(keyButton, "ArrowRight", { ctrlKey: true });
+        await flushPromises();
+        expect(moved.defaultPrevented).toBe(true);
+        expect(profile.editor.page.buttons["1"]?.label).toBe("Source");
+        expect(profile.editor.page.buttons["2"]?.label).toBe("Target");
+        expect(profile.editor.selection.keys).toEqual(["1", "2"]);
+
+        profile.intents.selectKey("1");
+        await flushPromises();
+        const focused = wrapper.find('[data-key-index="1"]').element as HTMLElement;
+        focused.focus();
+        await wrapper.find('[data-key-index="1"]').trigger("keydown", { key: "ArrowRight" });
+        await flushPromises();
+        expect(profile.editor.selection.keys).toEqual(["2"]);
+        expect((document.activeElement as HTMLElement)?.dataset.keyIndex).toBe("2");
+    });
+
+    it("switches pages with Ctrl/Cmd+PageUp/PageDown without wrapping and creates a page", async () => {
+        const profile = await setupPagesStore(
+            {
+                "0": { buttons: { "0": { label: "Zero", click: [] } } },
+                "1": { buttons: { "0": { label: "One", click: [] } } },
+            },
+            [
+                { id: "0", mtimeMs: 1000 },
+                { id: "1", mtimeMs: 2000 },
+            ],
+        );
+        wrapper = mount(BoardEditorView, { attachTo: document.body });
+
+        expect(pressEvent(document.body, "PageUp", { ctrlKey: true }).defaultPrevented).toBe(false);
+        const next = pressEvent(document.body, "PageDown", { ctrlKey: true });
+        await flushPromises();
+        expect(next.defaultPrevented).toBe(true);
+        expect(profile.session.currentPageId).toBe("1");
+        expect(profile.editor.page.buttons["0"]?.label).toBe("One");
+
+        expect(pressEvent(document.body, "PageDown", { ctrlKey: true }).defaultPrevented).toBe(
+            false,
+        );
+        const previous = pressEvent(document.body, "PageUp", { metaKey: true });
+        await flushPromises();
+        expect(previous.defaultPrevented).toBe(true);
+        expect(profile.session.currentPageId).toBe("0");
+
+        mocks.listPages.mockResolvedValue({
+            ok: true,
+            data: [
+                { id: "0", mtimeMs: 1000 },
+                { id: "1", mtimeMs: 2000 },
+            ],
+        });
+        mocks.loadPage.mockImplementation(async () => ({
+            ok: true,
+            data: { buttons: {} },
+        }));
+        const created = pressEvent(document.body, "N", { ctrlKey: true, shiftKey: true });
+        await flushPromises();
+        expect(created.defaultPrevented).toBe(true);
+        expect(mocks.savePage).toHaveBeenCalledWith("main", "2", { buttons: {} });
+        expect(profile.session.currentPageId).toBe("2");
+    });
+
+    it("ignores held-key repeats for cut, duplicate, new page and page switching", async () => {
+        const profile = await setupPagesStore(
+            {
+                "0": { buttons: { "0": { label: "A", click: [] } } },
+                "1": { buttons: {} },
+            },
+            [
+                { id: "0", mtimeMs: 1000 },
+                { id: "1", mtimeMs: 2000 },
+            ],
+        );
+        profile.intents.selectKey("0");
+        wrapper = mount(BoardEditorView, { attachTo: document.body });
+
+        expect(
+            pressEvent(document.body, "x", { ctrlKey: true, repeat: true }).defaultPrevented,
+        ).toBe(false);
+        expect(
+            pressEvent(document.body, "d", { ctrlKey: true, repeat: true }).defaultPrevented,
+        ).toBe(false);
+        expect(
+            pressEvent(document.body, "PageDown", { ctrlKey: true, repeat: true }).defaultPrevented,
+        ).toBe(false);
+        expect(
+            pressEvent(document.body, "n", { ctrlKey: true, shiftKey: true, repeat: true })
+                .defaultPrevented,
+        ).toBe(false);
+        await flushPromises();
+        expect(profile.editor.page.buttons["0"]?.label).toBe("A");
+        expect(profile.editor.selection.canPaste).toBe(false);
+        expect(profile.session.currentPageId).toBe("0");
+        expect(mocks.duplicatePage).not.toHaveBeenCalled();
+        expect(mocks.savePage).not.toHaveBeenCalledWith("main", "2", { buttons: {} });
+    });
+
+    it("leaves inputs, dialogs, menus, listboxes and comboboxes their native keys", async () => {
+        const profile = await setupStore();
+        wrapper = mount(BoardEditorView, { attachTo: document.body });
+        const selectors = [
+            "input",
+            "[role='dialog']",
+            "[role='alertdialog']",
+            "[role='menu']",
+            "[role='listbox']",
+            "[role='combobox']",
+        ];
+        for (const selector of selectors) {
+            const element = document.createElement(selector.startsWith("[role") ? "div" : selector);
+            if (selector.startsWith("[role")) {
+                const role = selector.match(/'([^']+)'/)?.[1] ?? "";
+                element.setAttribute("role", role);
+            }
+            const child = document.createElement("button");
+            element.appendChild(child);
+            document.body.appendChild(element);
+            const event = pressEvent(child, "a", { ctrlKey: true });
+            expect(event.defaultPrevented, selector).toBe(false);
+            expect(profile.editor.selection.keys).toEqual(["0"]);
+            element.remove();
+        }
+
+        // An open dialog or alert dialog anywhere blocks board shortcuts even
+        // when the target is body.
+        for (const role of ["dialog", "alertdialog"]) {
+            const dialog = document.createElement("div");
+            dialog.setAttribute("role", role);
+            document.body.appendChild(dialog);
+            const blocked = pressEvent(document.body, "Delete");
+            expect(blocked.defaultPrevented, role).toBe(false);
+            expect(profile.editor.page.buttons["0"]?.label, role).toBe("Source");
+            dialog.remove();
+        }
+
+        // A defaultPrevented event stays handled by its original handler.
+        const preHandled = new KeyboardEvent("keydown", {
+            key: "Delete",
+            bubbles: true,
+            cancelable: true,
+        });
+        preHandled.preventDefault();
+        document.body.dispatchEvent(preHandled);
+        expect(profile.editor.page.buttons["0"]?.label).toBe("Source");
     });
 });

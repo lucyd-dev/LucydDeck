@@ -52,16 +52,29 @@ export function profileDeleteConfirmation(name: string, connected: boolean): str
     return `Profile “${name}” and all its pages are deleted from the library. The deck is disconnected, so its copy stays, and the next sync removes it.`;
 }
 
+export interface DeleteOutcomeOptions {
+    /**
+     * Keep the noun verbatim, e.g. a user-chosen page name ("Deleted Focus").
+     * Only fallback designations ("Page 4", "Icon “github”") are lower-cased.
+     */
+    literal?: boolean;
+}
+
 /**
  * Report a delete result. Success and the offline deck copy are informative;
  * a library copy that stayed is a partial delete; a deck failure left both
  * copies in place. On failure the item stays visible so a retry is just the
  * same action again.
  */
-export function deleteOutcome(noun: string, result: DeleteResult): DeleteOutcome {
-    // The noun opens the confirmation but follows a verb here, so its capital
-    // would read as a new sentence ("Deleted Icon “github”").
-    const deleted = lowerFirst(noun);
+export function deleteOutcome(
+    noun: string,
+    result: DeleteResult,
+    options: DeleteOutcomeOptions = {},
+): DeleteOutcome {
+    // The noun opens the confirmation but follows a verb here, so a fallback
+    // designation starts in lower case ("Deleted page 4"). A user-chosen name
+    // keeps its spelling and capitalisation.
+    const deleted = options.literal === true ? noun : lowerFirst(noun);
     if (result.remaining === "none") {
         return { level: "success", message: `Deleted ${deleted}` };
     }
@@ -152,7 +165,7 @@ function verbFor(kind: ReferenceKind, count: number): string {
 }
 
 function locationLabel(kind: ReferenceKind, hit: ReferenceHit, activeProfile: string): string {
-    const page = pageLabel(hit.pageId);
+    const page = pageLabel(hit.pageId, hit.pageName);
     // A page reference inside the active profile needs no profile prefix; every
     // other reference names its profile so the location is unambiguous.
     return kind === "page" && hit.profile === activeProfile ? page : `${hit.profile} / ${page}`;

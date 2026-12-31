@@ -276,14 +276,24 @@ export const useDeviceStore = defineStore("device", () => {
      */
     async function deletePage(id: string): Promise<boolean> {
         const profileName = profile.session.activeProfile;
-        if (profileName === "" || !profile.session.pages.some((page) => page.id === id)) {
+        const pageMeta = profile.session.pages.find((page) => page.id === id);
+        if (profileName === "" || pageMeta === undefined) {
             return false;
         }
+        const displayName =
+            id === profile.session.currentPageId
+                ? (profile.editor.page.name ?? pageMeta.name)
+                : pageMeta.name;
         deletingPageId.value = id;
         try {
             const result = await runDeleteWithReferences(
                 {
-                    target: { kind: "page", profile: profileName, id },
+                    target: {
+                        kind: "page",
+                        profile: profileName,
+                        id,
+                        ...(displayName === undefined ? {} : { name: displayName }),
+                    },
                     context: deleteContext,
                     blockedReason: deckWriteBlockedReason.value,
                     settle: () => profile.intents.flushPending(),
