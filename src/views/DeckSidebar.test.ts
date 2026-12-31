@@ -55,7 +55,8 @@ let wrapper: VueWrapper | null = null;
 
 describe("DeckSidebar thumbnails", () => {
     beforeEach(() => {
-        vi.clearAllMocks();
+        vi.resetAllMocks();
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
         setActivePinia(createPinia());
         mocks.listProfiles.mockResolvedValue({
             ok: true,
@@ -85,8 +86,9 @@ describe("DeckSidebar thumbnails", () => {
     afterEach(() => {
         wrapper?.unmount();
         wrapper = null;
-        document.body.innerHTML = "";
+        vi.clearAllTimers();
         vi.useRealTimers();
+        document.body.innerHTML = "";
     });
 
     it("renders thumbnails from the document, keeps the open page live and reuses previews", async () => {
@@ -245,7 +247,6 @@ describe("DeckSidebar thumbnails", () => {
     });
 
     it("cancels inline rename cleanly within and after the coalescing window", async () => {
-        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
         mocks.listPages.mockResolvedValue({
             ok: true,
             data: [{ id: "0", name: "Focus", mtimeMs: 1000 }],
