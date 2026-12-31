@@ -114,6 +114,34 @@ return window.lucyd.invoke("usb:setActivePage", { id: "0" });
 '
 ```
 
+### Active state check
+
+The snapshot and Device → Info must report the deck's displayed profile and page. This needs the firmware with `0x06`/`0x83`/`0xA1`:
+
+```bash
+node "$MAIN/scripts/cdp.mjs" '
+await new Promise(r => setTimeout(r, 300));
+const snapshot = await window.lucyd.invoke("deck:snapshot", undefined);
+location.hash = "#/device?section=info";
+await new Promise(r => setTimeout(r, 300));
+const text = document.body.innerText;
+return {
+    active: snapshot.ok ? snapshot.data.active : snapshot,
+    label: text.includes("Showing on deck"),
+    value: text.includes("PluginPass · Page 1"),
+};
+'
+```
+
+Expected: `active` is `{ profile: "PluginPass", page: "0" }`, and `label` and `value` are `true`. Then check the live and blank paths:
+
+- Press a key that runs `PAGE:1` or `PROFILE:<name>` on the deck. The row changes without **Refresh**; `deck:snapshot` reports the same state.
+- Disconnect with `usb:disconnect`: the row disappears. Reconnect and refresh: the row comes back with the deck's current state, not the old page.
+- Delete the displayed page from the deck, or empty the active profile: the row shows the lowest remaining page or **Blank**. Delete a non-displayed page: the row stays unchanged.
+- Drop or delete the last page of an active profile (blank deck, `page: null`): the row shows **Blank**, not the previous page.
+- With a 64-byte profile name, `deck:snapshot` still parses the streamed response and shows the full name.
+- After a firmware flash/return, refresh shows the boot selection again (the active profile/page is runtime-only).
+
 Press the top-left key. The app log should show both lines:
 
 ```

@@ -45,8 +45,12 @@ The open page's working copy, undo history, dirty/revision state, save state, ex
 _Avoid_: Editor state, page buffer, store page
 
 **Editor session**:
-The active profile and page, library listings, selection, clipboard, loading/error state and toast policy, owned by the session store (`useProfileStore`). It exposes readonly projections and intents, never raw page buttons.
+The active profile and page, library listings, selection, clipboard, loading/error state and toast policy, owned by the session store (`useProfileStore`). It exposes readonly projections and intents, never raw page buttons. Its active profile is the library selection, distinct from the deck active state.
 _Avoid_: Profile store state, UI state
+
+**Deck active state**:
+The profile and page the deck is currently displaying, reported over the wire (`CMD_GET_ACTIVE_STATE` / `RESP_ACTIVE_STATE` / `EVT_ACTIVE_STATE`) and shown in Device → Info as "Showing on deck". Runtime-only: the firmware does not persist it across reboot or firmware update, and the host clears it while disconnected. A blank deck has no page (`page: null`, shown as "Blank").
+_Avoid_: Active page, current profile (when the deck is meant), deck session
 
 **Entity name**:
 A name that creates a profile directory or an icon file: 1 to 64 bytes of ASCII letters, digits, space, `-` and `_`, with no leading or trailing space. A new name is sanitized to this grammar before it is stored or sent; a name already on the card is only checked for path safety.
