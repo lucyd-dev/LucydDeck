@@ -63,15 +63,7 @@ See the [Firmware Repository](https://github.com/lucyd-dev/LucydDeck-firmware) f
 
 ### Updating the deck firmware
 
-The app checks the latest stable firmware release when it starts and whenever you choose **Check for updates** in **Device → Firmware**. When a newer release exists for your deck, the Device item shows a dot. The section shows the deck's firmware version, the latest release, the release date and a link to the release notes.
-
-**Update** downloads the image, checks its size and SHA-256 against the published manifest, writes only the app slot over USB, and waits for the deck to return on the new version. Profiles, pages, icons and the active page stay on the deck.
-
-A failed write keeps the deck's bootloader port and offers **Retry**, which writes again without a second handoff. Every failure names a next step, and the underlying tool output stays in the app log. On Linux, a USB permission failure names the udev rule to install.
-
-Only stable releases newer than the deck's firmware version are offered. The launch check is quiet if the release server or the network is unavailable; a manual check reports the failure. A deck whose firmware version cannot be read, a release with no entry for the deck's board, and every older release are refused rather than flashed.
-
-The first release with in-app updates has to be flashed once with PlatformIO; the firmware wiki covers the [release process](https://github.com/lucyd-dev/LucydDeck-firmware/wiki/Releasing) and the [manifest reference](https://github.com/lucyd-dev/LucydDeck-firmware/wiki/Firmware-Manifest). From that release onward the app owns updates. Developers can still flash a local `.bin` from **Settings → Advanced**, and can test the update path against a fake release; see [docs/wsl-usb.md](docs/wsl-usb.md).
+The app checks for the latest stable firmware release when it starts and on **Check for updates** in **Device → Firmware**, and installs an update over USB when a newer release exists for your deck. Profiles, pages and icons stay on the deck; after a flash or reboot the deck opens the `default` (or first) profile and its lowest page. The first release with in-app updates needs a one-time flash with PlatformIO from the [Firmware Repository](https://github.com/lucyd-dev/LucydDeck-firmware); the update flow, troubleshooting and developer notes are in [docs/firmware-updates.md](docs/firmware-updates.md).
 
 ## ✨ Features
 
