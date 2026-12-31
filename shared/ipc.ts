@@ -246,6 +246,17 @@ export interface DeviceInfo {
     freeSpaceKb: number;
 }
 
+/**
+ * The profile and page the deck is currently displaying, as reported over the
+ * wire. `profile` is `""` when no profile is selected; `page` is the page id
+ * string or `null` when the deck is blank. Distinct from the editor's active
+ * profile.
+ */
+export interface ActiveState {
+    profile: string;
+    page: string | null;
+}
+
 export interface IconMeta {
     name: string;
     hash: Crc32;
@@ -650,7 +661,14 @@ export interface TransferProgressEvent {
     percent: number;
 }
 
-export type UsbEventPayload = UsbStatusEvent | ActionTriggeredEvent | TransferProgressEvent;
+/** Live deck active-state change (`0xA1`); `null` clears an unknown/malformed state. */
+export interface ActiveStateEvent {
+    type: "active-state";
+    active: ActiveState | null;
+}
+
+export type UsbEventPayload =
+    UsbStatusEvent | ActionTriggeredEvent | TransferProgressEvent | ActiveStateEvent;
 
 export interface EventPayloadMap {
     [eventChannels.usb]: UsbEventPayload;
