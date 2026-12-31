@@ -14,18 +14,27 @@ const mocks = vi.hoisted(() => {
         writeFlashError: null as Error | null,
         loaderCount: 0,
         disconnectCalls: 0,
+        transportConstructorError: null as Error | null,
     };
     const defaultMain = async () => undefined;
+    const defaultDisconnect = async () => {
+        state.disconnectCalls += 1;
+    };
     return {
         state,
         defaultMain,
+        defaultDisconnect,
         transport: {
-            disconnect: vi.fn(async () => {
-                state.disconnectCalls += 1;
-            }),
+            disconnect: vi.fn(defaultDisconnect),
         },
     };
 });
+
+const delayMock = vi.hoisted(() =>
+    vi.fn<(...args: number[]) => Promise<void>>(async () => undefined),
+);
+
+vi.mock("./delay", () => ({ delay: delayMock }));
 
 vi.mock("electron-log/main", () => ({
     default: {
@@ -71,11 +80,15 @@ vi.mock("esptool-js", () => ({
         };
     },
     Transport: class {
-        constructor() {
-            // The transport wraps the adapter; tests only need disconnect.
-        }
-
         disconnect = mocks.transport.disconnect;
+
+        constructor() {
+            if (mocks.state.transportConstructorError !== null) {
+                const error = mocks.state.transportConstructorError;
+                mocks.state.transportConstructorError = null;
+                throw error;
+            }
+        }
     },
 }));
 
@@ -111,6 +124,9 @@ describe("EsptoolFlasher", () => {
         mocks.state.writeFlashError = null;
         mocks.state.loaderCount = 0;
         mocks.state.disconnectCalls = 0;
+        mocks.state.transportConstructorError = null;
+        mocks.transport.disconnect.mockImplementation(mocks.defaultDisconnect);
+        delayMock.mockImplementation(async () => undefined);
     });
 
     it("writes one app image at 0x10000 without erase-all", async () => {
@@ -321,5 +337,177 @@ describe("EsptoolFlasher", () => {
             onProgress: () => undefined,
         });
         await new Promise((resolve) => setTimeout(resolve, 40));
+    });
+
+    it("still closes the adapter when transport disconnect rejects", async () => {
+        const { adapters, createAdapter } = makeAdapters();
+        mocks.transport.disconnect.mockImplementationOnce(async () => {
+            mocks.state.disconnectCalls += 1;
+            throw new Error("disconnect failed");
+        });
+        const flasher = makeFlasher({ createAdapter });
+
+        await flasher.flash(PORT, new Uint8Array([1]), {
+            address: APP_SLOT_ADDRESS,
+            onProgress: () => undefined,
+        });
+
+        expect(adapters).toHaveLength(1);
+        expect(adapters[0].close).toHaveBeenCalledTimes(1);
+    });
+
+    it("times out a hung transport disconnect and still closes the adapter", async () => {
+        vi.useFakeTimers();
+        try {
+            const { adapters, createAdapter } = makeAdapters();
+            mocks.transport.disconnect.mockImplementationOnce(
+                () => new Promise<void>(() => undefined),
+            );
+            const flasher = makeFlasher({ createAdapter });
+
+            const flashing = flasher.flash(PORT, new Uint8Array([1]), {
+                address: APP_SLOT_ADDRESS,
+                onProgress: () => undefined,
+            });
+            await vi.advanceTimersByTimeAsync(0);
+            expect(mocks.transport.disconnect).toHaveBeenCalledTimes(1);
+            expect(adapters[0].close).not.toHaveBeenCalled();
+
+            await vi.advanceTimersByTimeAsync(2_000);
+            await expect(flashing).resolves.toBeUndefined();
+            expect(adapters[0].close).toHaveBeenCalledTimes(1);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("times out a hung adapter close and finishes the flash", async () => {
+        vi.useFakeTimers();
+        try {
+            let closed = 0;
+            const adapter = {
+                path: PORT.path,
+                close: vi.fn(() => {
+                    closed += 1;
+                    return new Promise<void>(() => undefined);
+                }),
+            };
+            const flasher = makeFlasher({
+                createAdapter: () => adapter as unknown as SerialPortAdapter,
+            });
+
+            const flashing = flasher.flash(PORT, new Uint8Array([1]), {
+                address: APP_SLOT_ADDRESS,
+                onProgress: () => undefined,
+            });
+            await vi.advanceTimersByTimeAsync(0);
+            expect(closed).toBe(1);
+
+            await vi.advanceTimersByTimeAsync(2_000);
+            await expect(flashing).resolves.toBeUndefined();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("retries when createAdapter throws before a transport exists", async () => {
+        const adapters: Array<{ close: ReturnType<typeof vi.fn> }> = [];
+        let calls = 0;
+        const createAdapter = (port: { path: string }) => {
+            calls += 1;
+            if (calls === 1) {
+                throw new Error("adapter unavailable");
+            }
+            const adapter = { path: port.path, close: vi.fn(async () => undefined) };
+            adapters.push(adapter);
+            return adapter as unknown as SerialPortAdapter;
+        };
+        const flasher = makeFlasher({
+            createAdapter,
+            connectAttempts: 2,
+            connectTimeoutMs: 100,
+            connectRetryDelayMs: 5,
+        });
+
+        await flasher.flash(PORT, new Uint8Array([1]), {
+            address: APP_SLOT_ADDRESS,
+            onProgress: () => undefined,
+        });
+
+        expect(calls).toBe(2);
+        expect(delayMock).toHaveBeenCalledTimes(1);
+        expect(delayMock).toHaveBeenCalledWith(5);
+        expect(mocks.state.mainCalls).toEqual(["no_reset"]);
+        expect(adapters).toHaveLength(1);
+        expect(adapters[0].close).toHaveBeenCalledTimes(1);
+        expect(mocks.state.disconnectCalls).toBe(1);
+    });
+
+    it("closes the adapter and retries when the Transport constructor throws", async () => {
+        const { adapters, createAdapter } = makeAdapters();
+        mocks.state.transportConstructorError = new Error("transport failed");
+        const flasher = makeFlasher({
+            createAdapter,
+            connectAttempts: 2,
+            connectTimeoutMs: 100,
+            connectRetryDelayMs: 5,
+        });
+
+        await flasher.flash(PORT, new Uint8Array([1]), {
+            address: APP_SLOT_ADDRESS,
+            onProgress: () => undefined,
+        });
+
+        expect(adapters).toHaveLength(2);
+        expect(adapters[0].close).toHaveBeenCalledTimes(1);
+        expect(adapters[1].close).toHaveBeenCalledTimes(1);
+        expect(mocks.state.disconnectCalls).toBe(1);
+        expect(mocks.state.mainCalls).toEqual(["no_reset"]);
+        expect(delayMock).toHaveBeenCalledTimes(1);
+        expect(delayMock).toHaveBeenCalledWith(5);
+    });
+
+    it("applies connectRetryDelayMs between failed attempts in order", async () => {
+        const events: string[] = [];
+        const { createAdapter } = makeAdapters();
+        const flasher = makeFlasher({
+            createAdapter: (port) => {
+                events.push("adapter");
+                return createAdapter(port);
+            },
+            connectAttempts: 4,
+            connectTimeoutMs: 100,
+            connectRetryDelayMs: 25,
+        });
+        mocks.state.mainBehaviors = [1, 2, 3, 4].map((attempt) => async () => {
+            events.push("connect");
+            throw new Error(`attempt ${attempt} failed`);
+        });
+        delayMock.mockImplementation(async (ms: number) => {
+            events.push(`delay:${ms}`);
+        });
+
+        await expect(
+            flasher.flash(PORT, new Uint8Array([1]), {
+                address: APP_SLOT_ADDRESS,
+                onProgress: () => undefined,
+            }),
+        ).rejects.toBeInstanceOf(FlasherError);
+
+        expect(delayMock).toHaveBeenCalledTimes(3);
+        expect(delayMock.mock.calls.map(([ms]) => ms)).toEqual([25, 25, 25]);
+        expect(events).toEqual([
+            "adapter",
+            "connect",
+            "delay:25",
+            "adapter",
+            "connect",
+            "delay:25",
+            "adapter",
+            "connect",
+            "delay:25",
+            "adapter",
+            "connect",
+        ]);
     });
 });

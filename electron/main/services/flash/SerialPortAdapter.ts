@@ -71,11 +71,31 @@ export class SerialPortAdapter {
             baudRate: options.baudRate ?? 115200,
             autoOpen: false,
         });
-        await new Promise<void>((resolve, reject) => {
-            port.open((error) => (error ? reject(error) : resolve()));
-        });
+        // Publish the handle before waiting for open so `close()` can cancel a
+        // pending open (for example when the connect timeout fires).
         this.port = port;
         this.closed = false;
+        try {
+            await new Promise<void>((resolve, reject) => {
+                port.open((error) => (error ? reject(error) : resolve()));
+            });
+        } catch (error) {
+            if (this.port === port) {
+                this.port = null;
+            }
+            throw error;
+        }
+        if (this.closed) {
+            // `close()` ran while the native open was pending. Close the handle
+            // that has just appeared instead of publishing streams for it.
+            if (this.port === port) {
+                this.port = null;
+            }
+            await new Promise<void>((resolve) => {
+                port.close(() => resolve());
+            });
+            return;
+        }
 
         port.on("data", (chunk: Buffer) => this.push(chunk));
         port.on("error", (error: Error) => this.fail(error));

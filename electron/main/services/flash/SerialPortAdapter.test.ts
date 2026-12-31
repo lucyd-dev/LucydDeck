@@ -10,13 +10,28 @@ class FakePort extends EventEmitter {
     baudRate: number | null = null;
     drainCalls = 0;
     writeError: Error | null = null;
+    openError: Error | null = null;
+    deferOpen = false;
+    closeCalls = 0;
+    private pendingOpen: ((error: Error | null) => void) | null = null;
 
     open(callback: (error: Error | null) => void): void {
         this.opened = true;
-        callback(null);
+        if (this.deferOpen) {
+            this.pendingOpen = callback;
+            return;
+        }
+        callback(this.openError);
+    }
+
+    resolveOpen(error: Error | null = null): void {
+        const callback = this.pendingOpen;
+        this.pendingOpen = null;
+        callback?.(error);
     }
 
     close(callback: () => void): void {
+        this.closeCalls += 1;
         this.closed = true;
         callback();
     }
@@ -117,5 +132,51 @@ describe("SerialPortAdapter", () => {
         await expect(pending).resolves.toEqual({ value: undefined, done: true });
         expect(port.closed).toBe(true);
         reader.releaseLock();
+    });
+
+    it("closes a port whose open completes after close()", async () => {
+        const port = new FakePort();
+        port.deferOpen = true;
+        const adapter = new SerialPortAdapter(
+            "/dev/ttyACM1",
+            () => port as unknown as import("serialport").SerialPort,
+        );
+
+        const opening = adapter.open();
+        expect(port.opened).toBe(true);
+
+        // Simulates the connect timeout calling close() while open() hangs.
+        await adapter.close();
+        expect(port.closed).toBe(true);
+
+        port.resolveOpen();
+        await opening;
+
+        expect(port.closed).toBe(true);
+        expect(port.closeCalls).toBeGreaterThanOrEqual(2);
+        expect(adapter.readable).toBeNull();
+        expect(adapter.writable).toBeNull();
+        expect(port.listenerCount("data")).toBe(0);
+    });
+
+    it("rolls back the port when the native open fails", async () => {
+        const first = new FakePort();
+        first.openError = new Error("open failed");
+        const second = new FakePort();
+        const ports = [first, second];
+        const adapter = new SerialPortAdapter(
+            "/dev/ttyACM1",
+            () => ports.shift()! as unknown as import("serialport").SerialPort,
+        );
+
+        await expect(adapter.open()).rejects.toThrow("open failed");
+        expect(adapter.readable).toBeNull();
+        expect(adapter.writable).toBeNull();
+
+        await adapter.open();
+        expect(second.opened).toBe(true);
+        expect(adapter.writable).not.toBeNull();
+        await adapter.close();
+        expect(second.closed).toBe(true);
     });
 });
