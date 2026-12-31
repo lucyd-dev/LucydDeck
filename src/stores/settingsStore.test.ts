@@ -18,7 +18,10 @@ vi.mock("@/stores/appStore", () => ({
 
 import { useSettingsStore } from "./settingsStore";
 
-function snapshot(overrides: Partial<AppSettings> = {}): SettingsSnapshot {
+function snapshot(
+    overrides: Partial<AppSettings> = {},
+    extra: Partial<SettingsSnapshot> = {},
+): SettingsSnapshot {
     return {
         settings: { ...DEFAULT_APP_SETTINGS, ...overrides },
         dataDir: "/data",
@@ -26,6 +29,8 @@ function snapshot(overrides: Partial<AppSettings> = {}): SettingsSnapshot {
         version: "1.0.0",
         repository: "https://example.test",
         license: "MIT",
+        trayAvailable: true,
+        ...extra,
     };
 }
 
@@ -105,6 +110,43 @@ describe("settingsStore theme and accent", () => {
 
         expect(root.dataset.theme).toBe("dark");
         expect(mocks.set).toHaveBeenCalledWith({ theme: "dark" });
+    });
+
+    it("exposes the sign-in default and tray availability from the snapshot", async () => {
+        mocks.get.mockResolvedValue({
+            ok: true,
+            data: snapshot({ launchAtLogin: false }, { trayAvailable: false }),
+        });
+        const store = useSettingsStore();
+        await store.init();
+
+        expect(store.launchAtLogin).toBe(false);
+        expect(store.trayAvailable).toBe(false);
+        expect("closeToTray" in store.settings).toBe(false);
+    });
+
+    it("persists start at sign-in and rolls back with a toast when it fails", async () => {
+        const store = useSettingsStore();
+        await store.init();
+        expect(store.launchAtLogin).toBe(true);
+        mocks.set.mockResolvedValue({
+            ok: true,
+            data: snapshot({ launchAtLogin: false }),
+        });
+
+        await store.setLaunchAtLogin(false);
+
+        expect(mocks.set).toHaveBeenCalledWith({ launchAtLogin: false });
+        expect(store.launchAtLogin).toBe(false);
+
+        mocks.set.mockResolvedValue({ ok: false, error: "Could not update the sign-in setting." });
+        await store.setLaunchAtLogin(true);
+
+        expect(store.launchAtLogin).toBe(false);
+        expect(mocks.pushToast).toHaveBeenCalledWith(
+            "error",
+            "Could not update the sign-in setting.",
+        );
     });
 
     it("restores the previous accent when saving the preference fails", async () => {

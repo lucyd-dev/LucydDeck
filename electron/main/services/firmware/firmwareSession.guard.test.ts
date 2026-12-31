@@ -35,8 +35,9 @@ describe("firmware session wiring guards", () => {
         expect(main).not.toContain(".isBusy(");
         expect(main).not.toContain("FirmwareService");
         expect(main).toContain("onTransition: (change) => quitGuard.applyStatusChange(change)");
-        expect(main).toContain("quitGuard.isBlocking()");
         expect(main).toContain("quitDuringFlashDialog");
+        const coordinator = read("electron/main/desktop/QuitCoordinator.ts");
+        expect(coordinator).toContain("quitGuard.isBlocking()");
 
         const guard = read("electron/main/services/flash/QuitGuard.ts");
         expect(guard).toContain("applyStatusChange");

@@ -38,6 +38,8 @@ export const useSettingsStore = defineStore("settings", () => {
 
     const theme = computed(() => settings.value.theme);
     const accent = computed(() => settings.value.accent);
+    const launchAtLogin = computed(() => settings.value.launchAtLogin);
+    const trayAvailable = computed(() => snapshot.value?.trayAvailable ?? false);
     const dataDir = computed(() => snapshot.value?.dataDir ?? "");
     const logsDir = computed(() => snapshot.value?.logsDir ?? "");
     const version = computed(() => snapshot.value?.version ?? "");
@@ -139,6 +141,10 @@ export const useSettingsStore = defineStore("settings", () => {
         return persist({ accent: next });
     }
 
+    function setLaunchAtLogin(next: boolean): Promise<void> {
+        return persist({ launchAtLogin: next });
+    }
+
     async function revealDataFolder(): Promise<void> {
         const result = await settingsClient.revealDataFolder();
         if (!result.ok) {
@@ -159,6 +165,8 @@ export const useSettingsStore = defineStore("settings", () => {
         ready,
         theme,
         accent,
+        launchAtLogin,
+        trayAvailable,
         dataDir,
         logsDir,
         version,
@@ -168,6 +176,7 @@ export const useSettingsStore = defineStore("settings", () => {
         apply,
         setTheme,
         setAccent,
+        setLaunchAtLogin,
         revealDataFolder,
         openLogsFolder,
     };

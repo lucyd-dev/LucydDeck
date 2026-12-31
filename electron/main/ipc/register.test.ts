@@ -153,6 +153,8 @@ describe("IPC deck ownership guards", () => {
             storage,
             version: () => "0.0.0",
             openPath: async () => "",
+            autostart: { setEnabled: vi.fn() },
+            trayAvailable: () => true,
         });
 
         registerIpcHandlers({

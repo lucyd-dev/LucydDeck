@@ -424,6 +424,7 @@ describe("StorageService app settings", () => {
     it("defaults when settings.json has no app section", () => {
         expect(storage.getAppSettings().theme).toBe("system");
         expect(storage.getAppSettings().accent).toBe("violet");
+        expect(storage.getAppSettings().launchAtLogin).toBe(true);
     });
 
     it("persists appearance and window settings beside defaultProfile", () => {
@@ -432,9 +433,10 @@ describe("StorageService app settings", () => {
         storage.setAppSettings({ theme: "light", accent: "blue" });
         const saved = JSON.parse(fs.readFileSync(path.join(dataDir, "settings.json"), "utf8")) as {
             defaultProfile?: string;
-            app?: { theme?: string; accent?: string };
+            app?: { theme?: string; accent?: string; launchAtLogin?: boolean };
         };
         expect(saved.defaultProfile).toBe("main");
+        expect(saved.app?.launchAtLogin).toBe(true);
         expect(saved.app?.theme).toBe("light");
         expect(saved.app?.accent).toBe("blue");
         expect(storage.getAppSettings().theme).toBe("light");
@@ -449,6 +451,24 @@ describe("StorageService app settings", () => {
         expect(settings.theme).toBe("system");
         expect(settings.accent).toBe("violet");
         expect(settings.window.width).toBe(1024);
+    });
+
+    it("persists the internal tray hint flag once and preserves it across settings writes", () => {
+        expect(storage.hasTrayHintSeen()).toBe(false);
+        storage.markTrayHintSeen();
+        expect(storage.hasTrayHintSeen()).toBe(true);
+        storage.markTrayHintSeen();
+
+        storage.setAppSettings({ theme: "dark", launchAtLogin: false });
+        const saved = JSON.parse(fs.readFileSync(path.join(dataDir, "settings.json"), "utf8")) as {
+            trayHintSeen?: boolean;
+            app?: { theme?: string; launchAtLogin?: boolean; trayHintSeen?: boolean };
+        };
+        expect(saved.trayHintSeen).toBe(true);
+        expect(saved.app?.theme).toBe("dark");
+        expect(saved.app?.launchAtLogin).toBe(false);
+        expect(saved.app?.trayHintSeen).toBeUndefined();
+        expect("closeToTray" in storage.getAppSettings()).toBe(false);
     });
 
     it("lists a page hash that is the artifact CRC of the upload bytes", () => {

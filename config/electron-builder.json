@@ -38,5 +38,11 @@
             "owner": "lucyd-dev",
             "repo": "LucydDeck"
         }
+    ],
+    "extraResources": [
+        {
+            "from": "public/tray.png",
+            "to": "tray.png"
+        }
     ]
 }

@@ -4,6 +4,7 @@ import { FolderOpen, Upload } from "@lucide/vue";
 import { localFlashConfirmation } from "@shared/firmwarePresentation";
 import FirmwareProgress from "@/components/device/FirmwareProgress.vue";
 import Button from "@/components/ui/Button.vue";
+import Switch from "@/components/ui/Switch.vue";
 import { useSectionQuery } from "@/composables/useSectionQuery";
 import { ACCENT_OPTIONS, THEME_OPTIONS, useSettingsStore } from "@/stores/settingsStore";
 import { useConfirmStore } from "@/stores/confirmStore";
@@ -51,12 +52,47 @@ onMounted(() => {
             <div>
                 <h1 class="view-header__title">Settings</h1>
                 <p class="view-header__subtitle">
-                    Appearance, data locations, build information and advanced options.
+                    Window and startup, appearance, data locations, build information and advanced
+                    options.
                 </p>
             </div>
         </header>
 
-        <template v-if="active === 'appearance'">
+        <template v-if="active === 'general'">
+            <div class="card">
+                <div class="card__header">
+                    <h2 class="card__title">Window and startup</h2>
+                </div>
+                <p class="settings-section__intro">
+                    {{
+                        settings.trayAvailable
+                            ? "Closing the window keeps LucydDeck running in the tray."
+                            : "The tray isn't available on this desktop, so closing the window quits LucydDeck."
+                    }}
+                </p>
+                <div class="settings-row">
+                    <div>
+                        <p class="settings-row__label">Start when I sign in</p>
+                        <p class="settings-row__hint">
+                            {{
+                                settings.trayAvailable
+                                    ? "Opens in the tray."
+                                    : "Opens the window when you sign in."
+                            }}
+                        </p>
+                    </div>
+                    <div class="settings-row__actions">
+                        <Switch
+                            :model-value="settings.launchAtLogin"
+                            aria-label="Start when I sign in"
+                            @update:model-value="settings.setLaunchAtLogin($event)"
+                        />
+                    </div>
+                </div>
+            </div>
+        </template>
+
+        <template v-else-if="active === 'appearance'">
             <div class="card">
                 <div class="card__header">
                     <h2 class="card__title">Theme</h2>

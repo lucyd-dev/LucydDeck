@@ -31,6 +31,8 @@ export interface AppSettings {
     theme: ThemePreference;
     accent: AccentPreset;
     window: WindowSettings;
+    /** Register the app to start at sign-in (`--hidden` in the tray). */
+    launchAtLogin: boolean;
 }
 
 export const WINDOW_MIN_WIDTH = 1024;
@@ -48,6 +50,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
         height: WINDOW_DEFAULT_HEIGHT,
         maximized: false,
     },
+    launchAtLogin: true,
 };
 
 const THEME_SET: ReadonlySet<string> = new Set(THEME_PREFERENCES);
@@ -96,6 +99,10 @@ export function sanitizeAppSettings(value: unknown): AppSettings {
         theme: isThemePreference(raw.theme) ? raw.theme : DEFAULT_APP_SETTINGS.theme,
         accent: isAccentPreset(raw.accent) ? raw.accent : DEFAULT_APP_SETTINGS.accent,
         window: sanitizeWindowSettings(raw.window),
+        launchAtLogin:
+            typeof raw.launchAtLogin === "boolean"
+                ? raw.launchAtLogin
+                : DEFAULT_APP_SETTINGS.launchAtLogin,
     };
 }
 
@@ -110,6 +117,7 @@ export function mergeAppSettings(current: AppSettings, patch: unknown): AppSetti
             raw.window === undefined
                 ? current.window
                 : { ...current.window, ...(raw.window as Record<string, unknown>) },
+        launchAtLogin: raw.launchAtLogin ?? current.launchAtLogin,
     });
 }
 

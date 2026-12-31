@@ -6,18 +6,24 @@ import { createMemoryHistory, createRouter } from "vue-router";
 import { nextTick } from "vue";
 import { idleFirmwareState } from "@shared/firmware";
 import type { FirmwareState } from "@shared/firmware";
+import { DEFAULT_APP_SETTINGS } from "@shared/settings";
+import type { AppSettings } from "@shared/settings";
+import type { SettingsSnapshot } from "@shared/ipc";
 import { useFirmwareStore } from "@/stores/firmwareStore";
+import { useSettingsStore } from "@/stores/settingsStore";
 
 const mocks = vi.hoisted(() => ({
     firmwareState: vi.fn(),
     firmwareCancel: vi.fn(),
     firmwareRetry: vi.fn(),
+    settingsGet: vi.fn(),
+    settingsSet: vi.fn(),
 }));
 
 vi.mock("@/ipc/client", () => ({
     settingsClient: {
-        get: vi.fn(),
-        set: vi.fn(),
+        get: mocks.settingsGet,
+        set: mocks.settingsSet,
         revealDataFolder: vi.fn(),
         openLogsFolder: vi.fn(),
     },
@@ -47,7 +53,20 @@ vi.mock("@/stores/appStore", () => ({
 
 import SettingsView from "./SettingsView.vue";
 
+function snapshot(overrides: Partial<AppSettings> = {}, trayAvailable = true): SettingsSnapshot {
+    return {
+        settings: { ...DEFAULT_APP_SETTINGS, ...overrides },
+        dataDir: "/tmp/lucyd",
+        logsDir: "/tmp/lucyd/logs",
+        version: "0.4.0",
+        repository: "https://example.test",
+        license: "MIT",
+        trayAvailable,
+    };
+}
+
 async function mountAt(section: string) {
+    await useSettingsStore().init();
     const router = createRouter({
         history: createMemoryHistory(),
         routes: [{ path: "/settings", component: SettingsView }],
@@ -65,6 +84,8 @@ describe("SettingsView sections", () => {
         mocks.firmwareState.mockReset().mockResolvedValue({ ok: true, data: idleFirmwareState() });
         mocks.firmwareCancel.mockReset().mockResolvedValue({ ok: true, data: idleFirmwareState() });
         mocks.firmwareRetry.mockReset().mockResolvedValue({ ok: true, data: idleFirmwareState() });
+        mocks.settingsGet.mockReset().mockResolvedValue({ ok: true, data: snapshot() });
+        mocks.settingsSet.mockReset().mockResolvedValue({ ok: true, data: snapshot() });
     });
 
     afterEach(() => {
@@ -80,11 +101,59 @@ describe("SettingsView sections", () => {
         wrapper.unmount();
     });
 
-    it("no longer has a Firmware section and falls back for its old link", async () => {
+    it("no longer has a Firmware section and falls back to General for its old link", async () => {
         const wrapper = await mountAt("firmware");
-        expect(wrapper.text()).toContain("Theme");
+        expect(wrapper.text()).toContain("Window and startup");
         expect(wrapper.text()).not.toContain("Deck firmware");
         expect(wrapper.text()).not.toContain("Firmware update");
+        wrapper.unmount();
+    });
+
+    it("renders General with start at sign-in on by default and no close-to-tray toggle", async () => {
+        const wrapper = await mountAt("general");
+
+        expect(wrapper.text()).toContain("Window and startup");
+        expect(wrapper.text()).toContain("Start when I sign in");
+        expect(wrapper.text()).toContain("Opens in the tray.");
+        expect(wrapper.text()).toContain("Closing the window keeps LucydDeck running in the tray.");
+        expect(wrapper.text()).not.toContain("Keep running in the tray when the window is closed");
+        expect(wrapper.text()).not.toContain("Close to tray");
+        const switches = wrapper.findAll('[role="switch"]');
+        expect(switches).toHaveLength(1);
+        expect(switches[0]!.attributes("aria-checked")).toBe("true");
+        expect(switches[0]!.attributes("disabled")).toBeUndefined();
+        wrapper.unmount();
+    });
+
+    it("persists the start at sign-in toggle", async () => {
+        mocks.settingsSet.mockResolvedValue({
+            ok: true,
+            data: snapshot({ launchAtLogin: false }),
+        });
+        const wrapper = await mountAt("general");
+        const toggle = wrapper.find('[role="switch"]');
+        await toggle.trigger("click");
+        await flushPromises();
+
+        expect(mocks.settingsSet).toHaveBeenCalledWith({ launchAtLogin: false });
+        expect(wrapper.find('[role="switch"]').attributes("aria-checked")).toBe("false");
+        wrapper.unmount();
+    });
+
+    it("explains the no-tray fallback without removing the start at sign-in option", async () => {
+        mocks.settingsGet.mockResolvedValue({
+            ok: true,
+            data: snapshot({}, false),
+        });
+        const wrapper = await mountAt("general");
+
+        expect(wrapper.text()).toContain(
+            "The tray isn't available on this desktop, so closing the window quits LucydDeck.",
+        );
+        expect(wrapper.text()).toContain("Opens the window when you sign in.");
+        const switches = wrapper.findAll('[role="switch"]');
+        expect(switches).toHaveLength(1);
+        expect(switches[0]!.attributes("disabled")).toBeUndefined();
         wrapper.unmount();
     });
 

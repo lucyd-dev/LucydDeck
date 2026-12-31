@@ -44,6 +44,8 @@ export interface StorageSettings {
     defaultProfile?: string;
     /** Appearance + window preferences (`shared/settings.ts` shape, untrusted). */
     app?: unknown;
+    /** Whether the one-time background hint has been shown. Main-internal. */
+    trayHintSeen?: boolean;
 }
 
 /** @deprecated Use `PAGE_FILENAME_PATTERN` from `@shared/protocol` (single source). */
@@ -246,9 +248,26 @@ export class StorageService {
         this.writeSettings(settings);
         log.info(
             `[storage] settings updated: theme=${next.theme} accent=${next.accent} ` +
-                `window=${next.window.width}x${next.window.height}`,
+                `window=${next.window.width}x${next.window.height} ` +
+                `launchAtLogin=${next.launchAtLogin}`,
         );
         return next;
+    }
+
+    /** Whether the one-time tray hint notification has already been shown. */
+    hasTrayHintSeen(): boolean {
+        return this.readSettings().trayHintSeen === true;
+    }
+
+    /** Persist that the one-time tray hint notification was shown. */
+    markTrayHintSeen(): void {
+        const settings = this.readSettings();
+        if (settings.trayHintSeen === true) {
+            return;
+        }
+        settings.trayHintSeen = true;
+        this.writeSettings(settings);
+        log.info("[storage] tray hint marked as seen");
     }
 
     /** Absolute path of the `logs/` directory. */

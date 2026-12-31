@@ -176,6 +176,8 @@ export interface SettingsSnapshot {
     version: string;
     repository: string;
     license: string;
+    /** Whether the main process could create a tray icon for this session. */
+    trayAvailable: boolean;
 }
 
 export interface PluginSetEnabledRequest {
