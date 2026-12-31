@@ -657,6 +657,46 @@ describe("PluginService", () => {
         expect(messages.join("\n")).not.toContain("tail-of-same-line");
     });
 
+    it("caps after the line limit without splitting a multiline secret", async () => {
+        const secret = "SECRET-ONE\nSECRET-TWO";
+        const fields = [
+            {
+                key: "token",
+                label: "Token",
+                kind: "secret",
+                default: secret,
+                required: false,
+            },
+        ];
+        await service.install({ path: writeSource(root, { configFields: fields }) });
+        vi.mocked(log.info).mockClear();
+
+        host.emit({
+            type: "log",
+            handle: "hello",
+            level: "info",
+            source: "stdout",
+            message: `${"x".repeat(2005)}${secret}${"y".repeat(5000)}\nnext line\n`,
+        });
+        host.emit({ type: "stream-end", handle: "hello", source: "stdout" });
+
+        const messages = service.logs("hello").entries.map((entry) => entry.message);
+        const capped = messages.find((message) => message.startsWith("x".repeat(100)));
+        expect(capped?.endsWith("… (truncated)")).toBe(true);
+        expect(capped?.length).toBeLessThanOrEqual(2000);
+        expect(messages).toContain("next line");
+        const all = JSON.stringify([
+            ...messages,
+            ...vi.mocked(log.info).mock.calls,
+            ...vi.mocked(log.warn).mock.calls,
+            ...vi.mocked(log.error).mock.calls,
+            ...vi.mocked(log.debug).mock.calls,
+        ]);
+        expect(all).not.toContain("SEC");
+        expect(all).not.toContain("CRET");
+        expect(all).not.toContain("TWO");
+    });
+
     it("refreshes the secret mask when a replace adds or changes secret fields", async () => {
         const initialFields = [
             {

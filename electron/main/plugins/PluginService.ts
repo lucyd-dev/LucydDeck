@@ -123,14 +123,19 @@ interface StreamState {
     pending: string;
     /** The rest of an already truncated physical line is being dropped. */
     discarding: boolean;
+    /** Recent discarded text, kept to recognise a secret crossing a chunk boundary. */
+    discardTail: string;
+}
+
+function maxSecretLength(secrets: readonly string[]): number {
+    return secrets.reduce((max, secret) => Math.max(max, secret.length), 0);
 }
 
 /**
- * Last newline in `text` that can be emitted without cutting through an
- * occurrence of a secret (complete, or a suffix that may continue in the next
- * chunk). `-1` when no boundary is safe yet.
+ * Ranges of `text` occupied by a complete secret occurrence or by a suffix
+ * that matches the start of a secret and may continue in the next chunk.
  */
-function lastSafeStreamNewline(text: string, secrets: readonly string[]): number {
+function secretIntervals(text: string, secrets: readonly string[]): Array<[number, number]> {
     const intervals: Array<[number, number]> = [];
     for (const secret of secrets) {
         if (secret === "") {
@@ -153,14 +158,54 @@ function lastSafeStreamNewline(text: string, secrets: readonly string[]): number
             }
         }
     }
+    return intervals;
+}
+
+function insideIntervals(position: number, intervals: readonly [number, number][]): boolean {
+    return intervals.some(([start, end]) => position >= start && position < end);
+}
+
+/**
+ * Last newline in `text` that can be emitted without cutting through an
+ * occurrence of a secret (complete, or a suffix that may continue in the next
+ * chunk). `-1` when no boundary is safe yet.
+ */
+function lastSafeStreamNewline(text: string, secrets: readonly string[]): number {
+    const intervals = secretIntervals(text, secrets);
     let cut = -1;
     for (let index = text.indexOf("\n"); index !== -1; index = text.indexOf("\n", index + 1)) {
-        const inside = intervals.some(([start, end]) => index >= start && index < end);
-        if (!inside) {
+        if (!insideIntervals(index, intervals)) {
             cut = index;
         }
     }
     return cut;
+}
+
+/** First newline in `text` outside every secret interval; `-1` when none is safe. */
+function firstSafeStreamNewline(text: string, secrets: readonly string[]): number {
+    const intervals = secretIntervals(text, secrets);
+    for (let index = text.indexOf("\n"); index !== -1; index = text.indexOf("\n", index + 1)) {
+        if (!insideIntervals(index, intervals)) {
+            return index;
+        }
+    }
+    return -1;
+}
+
+/**
+ * Largest cap position at or below `limit` that does not split a complete or
+ * partial secret occurrence.
+ */
+function safeCapLength(text: string, secrets: readonly string[], limit: number): number {
+    const intervals = secretIntervals(text, secrets);
+    let cut = Math.min(limit, text.length);
+    for (;;) {
+        const containing = intervals.find(([start, end]) => cut > start && cut < end);
+        if (containing === undefined) {
+            return cut;
+        }
+        cut = containing[0];
+    }
 }
 
 function readJsonFile(file: string): unknown {
@@ -457,7 +502,7 @@ export class PluginService {
         const key = `${handle}\0${source}`;
         let state = this.streams.get(key);
         if (state === undefined) {
-            state = { pending: "", discarding: false };
+            state = { pending: "", discarding: false, discardTail: "" };
             this.streams.set(key, state);
         }
         if (chunk === "") {
@@ -465,12 +510,17 @@ export class PluginService {
         }
         let text = chunk;
         if (state.discarding) {
-            const newline = text.indexOf("\n");
+            const secrets = this.secretsFor(handle);
+            const maxSecret = maxSecretLength(secrets);
+            const combined = state.discardTail + text;
+            const newline = firstSafeStreamNewline(combined, secrets);
             if (newline === -1) {
+                state.discardTail = maxSecret > 0 ? combined.slice(-maxSecret) : "";
                 return;
             }
             state.discarding = false;
-            text = text.slice(newline + 1);
+            state.discardTail = "";
+            text = combined.slice(newline + 1);
             if (text === "") {
                 return;
             }
@@ -487,7 +537,7 @@ export class PluginService {
     ): void {
         for (;;) {
             const secrets = this.secretsFor(handle);
-            const maxSecret = secrets.reduce((max, secret) => Math.max(max, secret.length), 0);
+            const maxSecret = maxSecretLength(secrets);
             const window = PLUGIN_LOG_MAX_LINE_LENGTH + maxSecret + 1;
             const cut = lastSafeStreamNewline(state.pending, secrets);
             if (cut !== -1) {
@@ -499,13 +549,18 @@ export class PluginService {
             if (state.pending.length < window) {
                 return;
             }
-            const prefix = state.pending.slice(0, window);
-            const rest = state.pending.slice(window);
+            const cap = safeCapLength(state.pending, secrets, window);
+            if (cap <= 0) {
+                return;
+            }
+            const prefix = state.pending.slice(0, cap);
+            const rest = state.pending.slice(cap);
             this.recordLog(handle, level, prefix, source);
-            const newline = rest.indexOf("\n");
+            const newline = firstSafeStreamNewline(rest, secrets);
             if (newline === -1) {
                 state.pending = "";
                 state.discarding = true;
+                state.discardTail = maxSecret > 0 ? rest.slice(-maxSecret) : "";
                 return;
             }
             state.pending = rest.slice(newline + 1);
