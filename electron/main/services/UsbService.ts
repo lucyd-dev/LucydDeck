@@ -157,6 +157,7 @@ export class UsbService {
     private actionTimer: ReturnType<typeof setTimeout> | null = null;
     /** Independent M-bit accumulator for unsolicited `0xA1` active-state events. */
     private activeStateChunks: Uint8Array[] = [];
+    private activeStateBytes = 0;
     private activeStateTimer: ReturnType<typeof setTimeout> | null = null;
 
     private statusValue: DeviceStatus = {
@@ -636,7 +637,17 @@ export class UsbService {
      * connection stays up and no retry is started.
      */
     private handleActiveStateFrame(frame: ParsedFrame): void {
-        this.activeStateChunks.push(trimTrailingZeros(frame.payload));
+        const chunk = trimTrailingZeros(frame.payload);
+        this.activeStateChunks.push(chunk);
+        this.activeStateBytes += chunk.length;
+        if (this.activeStateBytes > this.maxResponseBytes) {
+            this.resetActiveStateStream();
+            log.warn(
+                `[usb] active state event exceeded ${this.maxResponseBytes} bytes; ignoring it`,
+            );
+            this.emit({ type: "active-state", active: null });
+            return;
+        }
         if (frame.mBit) {
             if (this.activeStateTimer !== null) {
                 clearTimeout(this.activeStateTimer);
@@ -675,6 +686,7 @@ export class UsbService {
 
     private resetActiveStateStream(): void {
         this.activeStateChunks = [];
+        this.activeStateBytes = 0;
         if (this.activeStateTimer !== null) {
             clearTimeout(this.activeStateTimer);
             this.activeStateTimer = null;

@@ -4,12 +4,14 @@ import path from "node:path";
 import log from "electron-log/main";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActiveState, DeviceInfo } from "@shared/ipc";
+import { ErrorCode } from "@shared/protocol";
 import type { DeviceImageEntry, DeviceProfileEntry } from "@shared/protocol";
 import { createPageArtifact } from "@shared/artifact";
 import { crc32Upload } from "@shared/crc32";
 import { DeckSnapshotService } from "./DeckSnapshotService";
 import { DeviceLock } from "./DeviceLock";
 import { StorageService } from "./StorageService";
+import { UsbError } from "./UsbService";
 
 vi.mock("electron-log/main", () => ({
     default: {
@@ -524,6 +526,29 @@ describe("DeckSnapshotService", () => {
 
         expect(result.active).toBeNull();
         expect(result.plan).not.toBeNull();
+    });
+
+    it("treats an unsupported active-state command as unknown without failing the snapshot", async () => {
+        const snapshot = service();
+        device.getActiveState = vi.fn(async () => {
+            throw new UsbError(
+                "GET_ACTIVE_STATE failed: unknown command",
+                "ERR_UNKNOWN_COMMAND",
+                ErrorCode.UnknownCommand,
+            );
+        });
+
+        const result = await snapshot.snapshot();
+
+        expect(result.active).toBeNull();
+        expect(result.plan).not.toBeNull();
+        expect(result.planError).toBeNull();
+        expect(device.calls.info).toBe(1);
+        expect(device.calls.profiles).toBe(1);
+        expect(device.calls.images).toBe(1);
+        expect(vi.mocked(log.warn)).toHaveBeenCalledWith(
+            expect.stringContaining("active state unavailable"),
+        );
     });
 
     it("returns active state null on an offline snapshot", async () => {

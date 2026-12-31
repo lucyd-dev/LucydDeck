@@ -511,6 +511,43 @@ describe("UsbService active-state events", () => {
         expect(events).toEqual([null, { profile: "Live", page: "3" }]);
     });
 
+    it("handles a 0xA1 event between two M-bit chunks of a running 0x83 response", async () => {
+        const { usb, connection } = makeService();
+        await usb.connect();
+        const events = activeEvents(usb);
+
+        const response = usb.command(
+            HostCommand.GetActiveState,
+            new Uint8Array(),
+            DeviceResponse.ActiveState,
+        );
+        connection.respond(DeviceResponse.ActiveState, text('{"profile":"Def'), true, 0);
+        connection.respond(DeviceResponse.ActiveStateEvent, text('{"profile":"Other","page":7}'));
+        connection.respond(DeviceResponse.ActiveState, text('ault","page":1}'), false, 1);
+
+        await expect(response).resolves.toEqual(text('{"profile":"Default","page":1}'));
+        expect(events).toEqual([{ profile: "Other", page: "7" }]);
+    });
+
+    it("clears the active state when an M-bit event exceeds the cap", async () => {
+        vi.useFakeTimers();
+        const { usb, connection } = makeService({ streamTimeoutMs: 25, maxResponseBytes: 24 });
+        await usb.connect();
+        const events = activeEvents(usb);
+
+        connection.respond(
+            DeviceResponse.ActiveStateEvent,
+            text('{"profile":"Default","page":0}'),
+            true,
+            0,
+        );
+        expect(events).toEqual([null]);
+        expect(vi.getTimerCount()).toBe(0);
+
+        connection.respond(DeviceResponse.ActiveStateEvent, text('{"profile":"A","page":3}'));
+        expect(events).toEqual([null, { profile: "A", page: "3" }]);
+    });
+
     it("resets the active-state stream on disconnect and pulls nothing on connect", async () => {
         vi.useFakeTimers();
         const { usb, connection } = makeService({ streamTimeoutMs: 25 });
@@ -628,6 +665,52 @@ describe("UsbService.shutdown", () => {
         expect(vi.getTimerCount()).toBe(0);
         await vi.advanceTimersByTimeAsync(1000);
         expect(actions).toEqual([]);
+    });
+
+    it("clears a partial active-state stream and its timer on shutdown", async () => {
+        vi.useFakeTimers();
+        const { usb, connection } = makeService();
+        await usb.connect();
+        const events: Array<unknown> = [];
+        usb.onEvent((event) => {
+            if (event.type === "active-state") {
+                events.push(event.active);
+            }
+        });
+        connection.emit(
+            buildFrame(
+                DeviceResponse.ActiveStateEvent,
+                deviceSequence(0, true),
+                text('{"profile":"Old'),
+            ),
+        );
+        expect(vi.getTimerCount()).toBeGreaterThan(0);
+
+        await usb.shutdown();
+
+        expect(vi.getTimerCount()).toBe(0);
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(events).toEqual([]);
+    });
+
+    it("clears a partial active-state stream and its timer on a transport error", async () => {
+        vi.useFakeTimers();
+        const { usb, connection } = makeService();
+        await usb.connect();
+        const events: Array<unknown> = [];
+        usb.onEvent((event) => {
+            if (event.type === "active-state") {
+                events.push(event.active);
+            }
+        });
+        connection.respond(DeviceResponse.ActiveStateEvent, text('{"profile":"Old'), true, 0);
+        expect(vi.getTimerCount()).toBeGreaterThan(0);
+
+        connection.emitError(new Error("device gone"));
+
+        expect(vi.getTimerCount()).toBe(0);
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(events).toEqual([]);
     });
 
     it("waits for a close already in flight before shutdown resolves", async () => {

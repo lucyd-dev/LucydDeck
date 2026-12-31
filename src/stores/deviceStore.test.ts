@@ -1139,6 +1139,29 @@ describe("deviceStore active state", () => {
         expect(store.active).toBeNull();
     });
 
+    it("clears the active state when a snapshot refresh fails while connected", async () => {
+        const { store } = await setup();
+        mocks.snapshot.mockResolvedValueOnce(
+            okSnapshot({
+                info: deviceInfo,
+                inventory: [row],
+                active: { profile: "Default", page: "0" },
+            }),
+        );
+        await store.refresh();
+        expect(store.active).toEqual({ profile: "Default", page: "0" });
+
+        mocks.snapshot.mockResolvedValueOnce({
+            ok: false,
+            code: "DEVICE_BUSY",
+            error: "A sync is running. Wait for it to finish, then try again.",
+        });
+        await store.refresh();
+
+        expect(store.active).toBeNull();
+        expect(store.stale).toBe(true);
+    });
+
     it("pulls the fresh active state again after a reconnect", async () => {
         const { store, usb } = await setup();
         mocks.snapshot.mockResolvedValueOnce(

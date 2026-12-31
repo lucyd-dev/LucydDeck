@@ -114,6 +114,19 @@ return window.lucyd.invoke("usb:setActivePage", { id: "0" });
 '
 ```
 
+Press the top-left key. The app log should show both lines:
+
+```
+[usb] action triggered: hello:greet
+[plugin:hello] Hello from the hello plugin
+```
+
+Watch it with:
+
+```bash
+tail -f "$D/logs/main.log"
+```
+
 ### Active state check
 
 The snapshot and Device → Info must report the deck's displayed profile and page. This needs the firmware with `0x06`/`0x83`/`0xA1`:
@@ -140,20 +153,7 @@ Expected: `active` is `{ profile: "PluginPass", page: "0" }`, and `label` and `v
 - Delete the displayed page from the deck, or empty the active profile: the row shows the lowest remaining page or **Blank**. Delete a non-displayed page: the row stays unchanged.
 - Drop or delete the last page of an active profile (blank deck, `page: null`): the row shows **Blank**, not the previous page.
 - With a 64-byte profile name, `deck:snapshot` still parses the streamed response and shows the full name.
-- After a firmware flash/return, refresh shows the boot selection again (the active profile/page is runtime-only).
-
-Press the top-left key. The app log should show both lines:
-
-```
-[usb] action triggered: hello:greet
-[plugin:hello] Hello from the hello plugin
-```
-
-Watch it with:
-
-```bash
-tail -f "$D/logs/main.log"
-```
+- Expected, to confirm on hardware once H3 is verified: after a firmware flash/return, refresh shows the boot selection again (the active profile/page is runtime-only).
 
 ## 5. Delete an icon from both sides
 

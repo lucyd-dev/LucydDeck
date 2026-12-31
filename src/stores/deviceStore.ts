@@ -140,8 +140,9 @@ export const useDeviceStore = defineStore("device", () => {
 
     /**
      * Pull one deck snapshot. The last accepted snapshot stays in place on any
-     * failure; only the newest request may publish, so a late offline answer
-     * cannot overwrite a newer live snapshot after a reconnect.
+     * failure, but the active state is cleared so no stale page is shown; only
+     * the newest request may publish, so a late offline answer cannot
+     * overwrite a newer live snapshot after a reconnect.
      */
     async function refresh(): Promise<void> {
         const request = ++refreshSeq;
@@ -154,6 +155,7 @@ export const useDeviceStore = defineStore("device", () => {
             }
             if (!result.ok) {
                 useAppStore().pushToast("error", result.error);
+                active.value = null;
                 stale.value = inventory.value.length > 0;
                 return;
             }
