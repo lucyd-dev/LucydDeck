@@ -173,6 +173,38 @@ describe("DeckSnapshotService", () => {
         expect(scan).toHaveBeenCalledTimes(1);
     });
 
+    it("carries local page names into the inventory without changing the plan or CRCs", async () => {
+        storage.createProfile("main");
+        const unnamed = { buttons: {} };
+        const named = { name: "Focus", buttons: {} };
+        storage.savePage("main", "0", unnamed);
+        storage.savePage("main", "1", named);
+        const namedHash = pageHash("main", "1", named);
+        const unnamedHash = pageHash("main", "0", unnamed);
+        device.profiles = [
+            deviceProfile("main", [
+                { id: 0, hash: unnamedHash },
+                { id: 1, hash: namedHash },
+            ]),
+        ];
+
+        const result = await service().snapshot();
+
+        expect(result.plan?.pagesToUpload).toEqual([]);
+        expect(result.inventory.find((row) => row.key === "page:main:0")).toMatchObject({
+            name: "Page 1",
+            state: "in-sync",
+        });
+        expect(result.inventory.find((row) => row.key === "page:main:1")).toMatchObject({
+            name: "Focus",
+            state: "in-sync",
+        });
+        expect(result.library.profiles[0]?.pages.find((page) => page.id === "1")).toMatchObject({
+            name: "Focus",
+            hash: namedHash,
+        });
+    });
+
     it("discards and logs invalid deck entries one by one while keeping valid ones", async () => {
         storage.createProfile("main");
         storage.savePage("main", "0", { buttons: {} });

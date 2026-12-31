@@ -55,6 +55,30 @@ describe("referenceSentence", () => {
         );
     });
 
+    it("shows reference locations by page name when the referencing page has one", () => {
+        expect(
+            referenceSentence(
+                "icon",
+                [{ profile: "main", pageId: "0", pageName: "Focus" }],
+                "main",
+            ),
+        ).toBe("1 page still uses this icon: main / Focus.");
+        expect(
+            referenceSentence(
+                "page",
+                [{ profile: "main", pageId: "4", pageName: "Focus" }],
+                "main",
+            ),
+        ).toBe("1 page still steps to this page: Focus.");
+        expect(
+            referenceSentence(
+                "profile",
+                [{ profile: "work", pageId: "4", pageName: "Focus" }],
+                "main",
+            ),
+        ).toBe("1 page still switches to this profile: work / Focus.");
+    });
+
     it("stays silent with no hits", () => {
         expect(referenceSentence("page", [], "main")).toBeNull();
     });

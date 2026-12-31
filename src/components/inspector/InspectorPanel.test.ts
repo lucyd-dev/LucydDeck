@@ -49,12 +49,14 @@ import { useProfileStore } from "@/stores/profileStore";
 
 let wrapper: VueWrapper | null = null;
 
-async function seedProfile(): Promise<ReturnType<typeof useProfileStore>> {
+async function seedProfile(
+    pages: Array<{ id: string; mtimeMs: number; name?: string }> = [{ id: "0", mtimeMs: 1000 }],
+): Promise<ReturnType<typeof useProfileStore>> {
     mocks.listProfiles.mockResolvedValue({
         ok: true,
         data: [{ name: "main", isDefault: true }],
     });
-    mocks.listPages.mockResolvedValue({ ok: true, data: [{ id: "0", mtimeMs: 1000 }] });
+    mocks.listPages.mockResolvedValue({ ok: true, data: pages });
     mocks.loadPage.mockResolvedValue({
         ok: true,
         data: {
@@ -133,8 +135,43 @@ describe("InspectorPanel projection rendering", () => {
             "3 steps · Shift-click or Shift-arrow to select more keys",
         );
         expect(wrapper.find(".bulk__hint").text()).toBe(
-            "Colour and icon changes apply to every selected key. Undo restores the whole apply.",
+            "Label, colour, icon and clearing apply to every selected key. Undo restores the whole apply. Ctrl+A selects all filled keys, Esc clears the selection, Ctrl+Arrow moves the selection.",
         );
+    });
+
+    it("applies a bulk label to every selected key", async () => {
+        const profile = await seedProfile();
+        profile.intents.addKeyToSelection("1");
+        wrapper = mount(InspectorPanel);
+        await flushPromises();
+        await flushPromises();
+
+        const label = wrapper.find<HTMLInputElement>(".bulk__label");
+        expect(label.exists()).toBe(true);
+        expect(label.attributes("placeholder")).toBe("Label for selected keys");
+        await label.setValue("Shared");
+        expect(profile.editor.page.buttons["0"]?.label).toBe("Shared");
+        expect(profile.editor.page.buttons["1"]?.label).toBe("Shared");
+        await label.setValue("");
+        expect(profile.editor.page.buttons["0"]?.label).toBeUndefined();
+        expect(profile.editor.page.buttons["1"]?.label).toBeUndefined();
+    });
+
+    it("lists local page names in the PAGE action picker", async () => {
+        await seedProfile([
+            { id: "0", mtimeMs: 1000 },
+            { id: "1", name: "Focus", mtimeMs: 2000 },
+        ]);
+        wrapper = mount(InspectorPanel);
+        await flushPromises();
+        await flushPromises();
+        await wrapper.find(".sequence-item__main").trigger("click");
+        await flushPromises();
+        const options = wrapper
+            .findAll(".action-fields select option")
+            .map((option) => ({ value: option.attributes("value"), label: option.text() }));
+        expect(options).toContainEqual({ value: "1", label: "Focus" });
+        expect(options).toContainEqual({ value: "0", label: "Page 1" });
     });
 
     it("renders the empty-state copy when no profile exists", async () => {

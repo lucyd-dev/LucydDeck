@@ -11,6 +11,9 @@ import { crc32Upload } from "./crc32";
 const FIXTURE_CANONICAL =
     '{"buttons":{"0":{"click":["PAGE:1"],"imageName":"logo","label":"First"},"2":{"click":["HID_KEY:CTRL+C"],"backgroundColor":"#112233","label":"Second"}}}';
 const FIXTURE_CRC32 = 4089531517;
+const NAMED_FIXTURE_CANONICAL =
+    '{"name":"Focus","buttons":{"0":{"click":["PAGE:1"],"imageName":"logo","label":"First"},"2":{"click":["HID_KEY:CTRL+C"],"backgroundColor":"#112233","label":"Second"}}}';
+const NAMED_FIXTURE_CRC32 = 3311481150;
 
 function fixturePage() {
     return {
@@ -42,6 +45,20 @@ describe("createPageArtifact", () => {
         // The deck hashes the zero-padded HID payloads, so the list hash is the
         // CRC of the padded canonical JSON, not of the unpadded file.
         expect(crc32Upload(artifact.bytes)).toBe(FIXTURE_CRC32);
+    });
+
+    it("includes a page name in the canonical bytes and CRC", () => {
+        const artifact = artifactOf({ ...fixturePage(), name: "Focus" });
+        expect(text(artifact)).toBe(NAMED_FIXTURE_CANONICAL);
+        expect(artifact.crc32).toBe(NAMED_FIXTURE_CRC32);
+        expect(artifact.page.name).toBe("Focus");
+    });
+
+    it("changes the bytes and CRC when a page is renamed", () => {
+        const unnamed = artifactOf();
+        const named = artifactOf({ ...fixturePage(), name: "Home" });
+        expect(text(named)).not.toBe(text(unnamed));
+        expect(named.crc32).not.toBe(unnamed.crc32);
     });
 
     it("carries the page identity the firmware builds the path from", () => {

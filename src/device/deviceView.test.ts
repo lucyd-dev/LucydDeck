@@ -251,6 +251,38 @@ describe("filesView", () => {
         ]);
     });
 
+    it("uses a local page name in the row and the delete label", () => {
+        const view = filesView({
+            inventory: [
+                {
+                    key: "profile:main",
+                    kind: "profile",
+                    name: "main",
+                    state: "in-sync",
+                    localHash: null,
+                    deviceHash: null,
+                },
+                {
+                    key: "page:main:0",
+                    kind: "page",
+                    name: "Focus",
+                    profile: "main",
+                    pageId: "0",
+                    state: "device-only",
+                    localHash: null,
+                    deviceHash: "2",
+                },
+            ],
+            summary: SUMMARY,
+            connected: true,
+            deletingKey: null,
+        });
+        expect(view.profileGroups[0]!.pages[0]).toMatchObject({
+            name: "Focus",
+            deleteLabel: "Delete Focus from deck",
+        });
+    });
+
     it("owns empty-state, blocked delete and device-only note copy", () => {
         const blocked = filesView({
             inventory: ROWS,

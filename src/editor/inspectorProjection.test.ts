@@ -117,7 +117,11 @@ describe("inspectorView", () => {
             title: "2 keys selected",
             clearLabel: "Clear",
             meta: "3 steps · Shift-click or Shift-arrow to select more keys",
-            hint: "Colour and icon changes apply to every selected key. Undo restores the whole apply.",
+            hint: "Label, colour, icon and clearing apply to every selected key. Undo restores the whole apply. Ctrl+A selects all filled keys, Esc clears the selection, Ctrl+Arrow moves the selection.",
+            label: "",
+            labelPlaceholder: "Label for selected keys",
+            labelAriaLabel: "Label for selected keys",
+            labelTitle: "Key label for all selected keys",
             color: "#112233",
             hasColor: true,
             colorTitle: "Background color for all selected keys",
@@ -149,6 +153,62 @@ describe("inspectorView", () => {
                 }),
             ).actions?.appendLabel,
         ).toBe("Switch to page 2");
+    });
+
+    it("shows shared bulk labels and singular/plural bulk titles", () => {
+        const shared = inspectorView(
+            input({
+                page: {
+                    buttons: {
+                        "0": { click: [], label: "Same" },
+                        "1": { click: [], label: "Same" },
+                    },
+                },
+                selection: { keys: ["0", "1"], key: null, count: 2, isMulti: true },
+                selected: { steps: [] },
+            }),
+        );
+        expect(shared.bulk?.label).toBe("Same");
+        const mixed = inspectorView(
+            input({
+                page: {
+                    buttons: {
+                        "0": { click: [], label: "One" },
+                        "1": { click: [], label: "Two" },
+                    },
+                },
+                selection: { keys: ["0", "1"], key: null, count: 2, isMulti: true },
+                selected: { steps: [] },
+            }),
+        );
+        expect(mixed.bulk?.label).toBe("");
+        const one = inspectorView(
+            input({
+                selection: { keys: ["0"], key: null, count: 1, isMulti: true },
+                selected: { steps: [] },
+            }),
+        );
+        expect(one.bulk?.title).toBe("1 key selected");
+    });
+
+    it("uses local page names in PAGE step descriptions", () => {
+        const named = inspectorView(
+            input({
+                pages: [
+                    { id: "0", name: "Home" },
+                    { id: "1", name: "Focus" },
+                ],
+                selected: { button: PAGE.buttons["0"], steps: ["PAGE:1", "PAGE:2"] },
+            }),
+        );
+        expect(named.actions?.rows[0]).toMatchObject({
+            label: "Switch to Focus",
+            detail: "Focus",
+        });
+        expect(named.actions?.rows[1]).toMatchObject({
+            label: "Switch to page 3",
+            detail: "Page 3",
+        });
     });
 
     it("handles missing previews, invalid steps and plugin advisories", () => {

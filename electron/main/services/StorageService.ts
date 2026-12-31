@@ -6,6 +6,7 @@ import type { Crc32, PageConfig, PageMeta, ProfileMeta } from "@shared/types";
 import { PAGE_FILENAME_PATTERN, isValidPageId, pageIdFromFilename } from "@shared/protocol";
 import { emptyPageConfig, serializePageConfig, validatePageConfig } from "@shared/schema";
 import { createPageArtifact, type PageArtifact } from "@shared/artifact";
+import { nextPageId } from "@shared/pages";
 import { iconBaseName } from "@shared/icons";
 import { isPathSafeName, resolveEntityName } from "@shared/names";
 import { mergeAppSettings, sanitizeAppSettings } from "@shared/settings";
@@ -475,13 +476,22 @@ export class StorageService {
             .filter((entry) => entry.isFile())
             .map((entry) => ({ entry, id: pageIdFromFilename(entry.name) }))
             .filter((item) => item.id !== null)
-            .map((item) => ({
-                id: item.id!,
-                mtimeMs: safeMtimeMs(path.join(dir, item.entry.name)),
+            .map((item) => {
                 // An invalid or unreadable page still lists, just without a
                 // hash, so the sync does not mistake it for a device-only page.
-                hash: this.pageArtifactOrNull(profile, item.id!)?.crc32,
-            }))
+                const artifact = this.pageArtifactOrNull(profile, item.id!);
+                const meta: PageMeta = {
+                    id: item.id!,
+                    mtimeMs: safeMtimeMs(path.join(dir, item.entry.name)),
+                };
+                if (artifact !== null) {
+                    meta.hash = artifact.crc32;
+                    if (artifact.page.name !== undefined) {
+                        meta.name = artifact.page.name;
+                    }
+                }
+                return meta;
+            })
             .sort((a, b) => Number(a.id) - Number(b.id));
     }
 
@@ -557,7 +567,15 @@ export class StorageService {
                             }
                         }
                     }
-                    pages.push({ id, mtimeMs, hash: artifact.crc32 });
+                    const summary: LocalPageSummary = {
+                        id,
+                        mtimeMs,
+                        hash: artifact.crc32,
+                    };
+                    if (artifact.page.name !== undefined) {
+                        summary.name = artifact.page.name;
+                    }
+                    pages.push(summary);
                 } catch (error) {
                     const message = error instanceof Error ? error.message : String(error);
                     pageErrors.push({ profile: name, id, message });
@@ -645,7 +663,11 @@ export class StorageService {
                     continue;
                 }
                 if (pageReferences(config, query)) {
-                    hits.push({ profile: profile.name, pageId: page.id });
+                    const hit: ReferenceHit = { profile: profile.name, pageId: page.id };
+                    if (page.name !== undefined) {
+                        hit.pageName = page.name;
+                    }
+                    hits.push(hit);
                 }
             }
         }
@@ -716,6 +738,55 @@ export class StorageService {
         }
         fs.writeFileSync(this.pageFile(profile, id), JSON.stringify(page, null, 2) + "\n");
         log.info(`[storage] page saved: ${profile}/${id}`);
+    }
+
+    /**
+     * Copy one page into the next free page id as an untouched byte copy.
+     * Only the page shape is checked, so keys, labels, colours, actions,
+     * icon references, the page name and unknown top-level fields all carry
+     * over unchanged. The source is never modified; a missing or invalid
+     * source writes nothing.
+     */
+    duplicatePage(profile: string, sourceId: string): PageMeta {
+        return this.runUseCase(() => this.duplicatePageCore(profile, sourceId));
+    }
+
+    private duplicatePageCore(profile: string, sourceId: string): PageMeta {
+        this.assertProfileExists(profile);
+        this.assertPageId(sourceId);
+        const sourceFile = this.pageFile(profile, sourceId);
+        if (!fs.existsSync(sourceFile)) {
+            throw new StorageError(`Page not found: "${profile}/${sourceId}"`);
+        }
+        const bytes = fs.readFileSync(sourceFile);
+        let parsed: unknown;
+        try {
+            parsed = JSON.parse(bytes.toString("utf8"));
+        } catch {
+            throw new StorageError(`Page is not valid JSON: "${profile}/${sourceId}"`);
+        }
+        if (!isPageConfig(parsed)) {
+            throw new StorageError(`Page has an invalid shape: "${profile}/${sourceId}"`);
+        }
+        const newId = nextPageId(this.listPagesCore(profile));
+        if (newId === null) {
+            throw new StorageError("This profile already has 256 pages, the maximum.");
+        }
+        const destFile = this.pageFile(profile, newId);
+        fs.writeFileSync(destFile, bytes);
+        log.info(`[storage] page duplicated: ${profile}/${sourceId} -> ${profile}/${newId}`);
+        const meta: PageMeta = {
+            id: newId,
+            mtimeMs: safeMtimeMs(destFile),
+        };
+        const artifact = this.pageArtifactOrNull(profile, newId);
+        if (artifact !== null) {
+            meta.hash = artifact.crc32;
+            if (artifact.page.name !== undefined) {
+                meta.name = artifact.page.name;
+            }
+        }
+        return meta;
     }
 
     deletePage(profile: string, id: string): void {

@@ -152,7 +152,7 @@ function verbFor(kind: ReferenceKind, count: number): string {
 }
 
 function locationLabel(kind: ReferenceKind, hit: ReferenceHit, activeProfile: string): string {
-    const page = pageLabel(hit.pageId);
+    const page = pageLabel(hit.pageId, hit.pageName);
     // A page reference inside the active profile needs no profile prefix; every
     // other reference names its profile so the location is unambiguous.
     return kind === "page" && hit.profile === activeProfile ? page : `${hit.profile} / ${page}`;

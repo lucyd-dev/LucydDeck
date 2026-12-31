@@ -82,22 +82,49 @@
     cursor: pointer;
 }
 
-.page-card__delete {
+.page-card__actions {
+    display: inline-flex;
     flex: 0 0 auto;
+    align-items: center;
+    gap: 2px;
     opacity: 0;
 }
 
-.page-card:hover .page-card__delete,
-.page-card:focus-within .page-card__delete {
+.page-card:hover .page-card__actions,
+.page-card:focus-within .page-card__actions {
     opacity: 1;
 }
 
+.page-card__action {
+    flex: 0 0 auto;
+}
+
 .page-card__name {
+    display: block;
+    max-width: 140px;
     overflow: hidden;
     font-size: 0.82rem;
     font-weight: 600;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.page-card__rename {
+    width: 140px;
+    max-width: 100%;
+    padding: 2px 4px;
+    border: 1px solid var(--color-border-strong);
+    border-radius: var(--radius-sm);
+    background-color: var(--color-bg-elevated);
+    color: var(--color-text);
+    font: inherit;
+    font-size: 0.82rem;
+    font-weight: 600;
+}
+
+.page-card__rename:focus {
+    border-color: var(--color-accent);
+    outline: none;
 }
 
 .deck-sidebar__hint {

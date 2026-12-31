@@ -4,6 +4,19 @@
 // ---------------------------------------------------------------------------
 
 import { BOARD_SIZE } from "@shared/schema";
+import { pageLabel } from "@shared/pages";
+
+/** Hint when a selected group cannot move one cell (edge or occupied target). */
+export const MOVE_SELECTION_BLOCKED_MESSAGE = "Those keys do not fit there.";
+
+/** Hint when a page duplicate cannot start because the active page is unsaved. */
+export const DUPLICATE_PAGE_BLOCKED_MESSAGE =
+    "Fix or save the current page first, then duplicate it.";
+
+/** Success toast for a duplicated page; unnamed sources use their Page N label. */
+export function duplicatedPageMessage(name: string | undefined, id: string): string {
+    return name !== undefined ? `Duplicated “${name}”` : `Duplicated ${pageLabel(id)}`;
+}
 
 export interface ConfirmCopy {
     title: string;

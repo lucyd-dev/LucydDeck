@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
     loadPage: vi.fn(),
     listPages: vi.fn(),
     listProfiles: vi.fn(),
+    duplicatePage: vi.fn(),
     deletePage: vi.fn(),
     pushToast: vi.fn(),
     toggleInspector: vi.fn(),
@@ -20,6 +21,7 @@ vi.mock("@/ipc/client", () => ({
         loadPage: mocks.loadPage,
         listPages: mocks.listPages,
         listProfiles: mocks.listProfiles,
+        duplicatePage: mocks.duplicatePage,
     },
 }));
 vi.mock("@/ipc/events", () => ({
@@ -126,5 +128,153 @@ describe("DeckSidebar thumbnails", () => {
         expect(deleteButton.exists()).toBe(true);
         await deleteButton.trigger("click");
         expect(mocks.deletePage).toHaveBeenCalledWith("0");
+    });
+
+    it("shows page names, the live active name and rename/duplicate actions", async () => {
+        mocks.listPages.mockResolvedValue({
+            ok: true,
+            data: [
+                { id: "0", name: "Focus", mtimeMs: 1000 },
+                { id: "1", mtimeMs: 2000 },
+            ],
+        });
+        mocks.loadPage.mockImplementation(async (_profile: string, id: string) => ({
+            ok: true,
+            data:
+                id === "0"
+                    ? { name: "Focus", buttons: {} }
+                    : { buttons: { "0": { backgroundColor: "#112233", click: [] } } },
+        }));
+        const profile = useProfileStore();
+        await profile.intents.init();
+        wrapper = mount(DeckSidebar);
+        await flushPromises();
+
+        expect(wrapper.findAll(".page-card__name").map((node) => node.text())).toEqual([
+            "Focus",
+            "Page 2",
+        ]);
+        expect(wrapper.find('button[aria-label="Rename Focus"]').exists()).toBe(true);
+        expect(wrapper.find('button[aria-label="Duplicate Focus"]').exists()).toBe(true);
+        expect(wrapper.find('button[aria-label="Delete Focus"]').exists()).toBe(true);
+        expect(wrapper.find('button[aria-label="Rename Page 2"]').exists()).toBe(true);
+
+        profile.intents.setPageName("Live");
+        await flushPromises();
+        expect(wrapper.findAll(".page-card__name")[0]!.text()).toBe("Live");
+        expect(wrapper.find('button[aria-label="Delete Live"]').exists()).toBe(true);
+    });
+
+    it("renames inline with Enter, Blur, Escape, empty and 40 characters", async () => {
+        mocks.listPages.mockResolvedValue({
+            ok: true,
+            data: [{ id: "0", name: "Focus", mtimeMs: 1000 }],
+        });
+        mocks.loadPage.mockResolvedValue({
+            ok: true,
+            data: { name: "Focus", buttons: {} },
+        });
+        const profile = useProfileStore();
+        await profile.intents.init();
+        wrapper = mount(DeckSidebar);
+        await flushPromises();
+
+        await wrapper.find('button[aria-label="Rename Focus"]').trigger("click");
+        await flushPromises();
+        const input = wrapper.find<HTMLInputElement>("[data-rename-input]");
+        expect(input.exists()).toBe(true);
+        expect(input.element.value).toBe("Focus");
+        expect(input.attributes("maxlength")).toBe("40");
+
+        await input.setValue("  Media  Room  ");
+        expect(profile.editor.page.name).toBe("Media  Room");
+        await input.trigger("keydown", { key: "Enter" });
+        expect(wrapper.find("[data-rename-input]").exists()).toBe(false);
+        expect(wrapper.find(".page-card__name").text()).toBe("Media  Room");
+
+        await wrapper.find('button[aria-label="Rename Media  Room"]').trigger("click");
+        await flushPromises();
+        const escaped = wrapper.find<HTMLInputElement>("[data-rename-input]");
+        await escaped.setValue("Temporary");
+        expect(profile.editor.page.name).toBe("Temporary");
+        await escaped.trigger("keydown", { key: "Escape" });
+        expect(profile.editor.page.name).toBe("Media  Room");
+        expect(wrapper.find("[data-rename-input]").exists()).toBe(false);
+
+        await wrapper.find('button[aria-label="Rename Media  Room"]').trigger("click");
+        await flushPromises();
+        const long = wrapper.find<HTMLInputElement>("[data-rename-input]");
+        await long.setValue("x".repeat(60));
+        expect(profile.editor.page.name).toBe("x".repeat(40));
+        await long.trigger("blur");
+        expect(wrapper.find(".page-card__name").text()).toBe("x".repeat(40));
+
+        await wrapper.find(`button[aria-label="Rename ${"x".repeat(40)}"]`).trigger("click");
+        await flushPromises();
+        const empty = wrapper.find<HTMLInputElement>("[data-rename-input]");
+        await empty.setValue("   ");
+        expect(profile.editor.page.name).toBeUndefined();
+        await empty.trigger("keydown", { key: "Enter" });
+        expect(wrapper.find(".page-card__name").text()).toBe("Page 1");
+    });
+
+    it("selects another page before opening its inline rename", async () => {
+        const profile = useProfileStore();
+        await profile.intents.init();
+        wrapper = mount(DeckSidebar);
+        await flushPromises();
+        expect(profile.session.currentPageId).toBe("0");
+
+        await wrapper.find('button[aria-label="Rename Page 2"]').trigger("click");
+        await flushPromises();
+        expect(profile.session.currentPageId).toBe("1");
+        expect(wrapper.find("[data-rename-input]").exists()).toBe(true);
+        // The rename input belongs to the now-active page 1.
+        expect(profile.editor.page.name).toBeUndefined();
+    });
+
+    it("duplicates a page and reports the source display name", async () => {
+        mocks.listPages.mockResolvedValue({
+            ok: true,
+            data: [{ id: "0", name: "Focus", mtimeMs: 1000 }],
+        });
+        mocks.loadPage.mockImplementation(async (_profile: string, id: string) => ({
+            ok: true,
+            data: id === "2" ? { name: "Focus", buttons: {} } : { name: "Focus", buttons: {} },
+        }));
+        const profile = useProfileStore();
+        await profile.intents.init();
+        wrapper = mount(DeckSidebar);
+        await flushPromises();
+
+        mocks.duplicatePage.mockResolvedValue({
+            ok: true,
+            data: { id: "2", name: "Focus", mtimeMs: 9000 },
+        });
+        mocks.listPages.mockResolvedValue({
+            ok: true,
+            data: [
+                { id: "0", name: "Focus", mtimeMs: 1000 },
+                { id: "2", name: "Focus", mtimeMs: 9000 },
+            ],
+        });
+        await wrapper.find('button[aria-label="Duplicate Focus"]').trigger("click");
+        await flushPromises();
+        await flushPromises();
+
+        expect(mocks.duplicatePage).toHaveBeenCalledWith("main", "0");
+        expect(profile.session.currentPageId).toBe("2");
+        expect(mocks.pushToast).toHaveBeenCalledWith("success", "Duplicated “Focus”");
+    });
+
+    it("shows the new page shortcut in the sidebar tooltip", async () => {
+        const profile = useProfileStore();
+        await profile.intents.init();
+        wrapper = mount(DeckSidebar);
+        await flushPromises();
+        await wrapper.find(".sidebar__section-head .ui-tooltip").trigger("mouseenter");
+        const bubble = wrapper.find(".ui-tooltip__bubble");
+        expect(bubble.exists()).toBe(true);
+        expect(bubble.text()).toBe("New page (Ctrl+Shift+N)");
     });
 });

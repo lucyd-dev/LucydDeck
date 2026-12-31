@@ -21,6 +21,10 @@ const samples: Record<IpcChannel, Sample> = {
         args: ["Gaming", "3", { buttons: {} }],
         payload: { profile: "Gaming", id: "3", page: { buttons: {} } },
     },
+    "storage:duplicatePage": {
+        args: ["Gaming", "3"],
+        payload: { profile: "Gaming", id: "3" },
+    },
     "storage:exportProfile": { args: ["Gaming"], payload: { name: "Gaming" } },
     "storage:importProfile": { args: [], payload: undefined },
     "storage:getDefaultProfile": { args: [], payload: undefined },

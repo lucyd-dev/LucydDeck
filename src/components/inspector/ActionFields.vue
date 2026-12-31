@@ -33,7 +33,7 @@ function optionsFor(field: ActionFieldDef): Array<{ value: string; label: string
     }
     const options = profile.session.pages.map((page) => ({
         value: page.id,
-        label: pageLabel(page.id),
+        label: pageLabel(page.id, page.name),
     }));
     if (current !== "" && !options.some((option) => option.value === current)) {
         options.push({

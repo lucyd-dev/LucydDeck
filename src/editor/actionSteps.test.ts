@@ -67,6 +67,18 @@ describe("describeStep", () => {
         });
     });
 
+    it("describes a PAGE step with the local page name when set", () => {
+        expect(describeStep("PAGE:1", [{ id: "1", name: "Focus" }])).toMatchObject({
+            label: "Switch to Focus",
+            detail: "Focus",
+            category: "deck",
+        });
+        expect(describeStep("PAGE:1", [{ id: "1" }])).toMatchObject({
+            label: "Switch to page 2",
+            detail: "Page 2",
+        });
+    });
+
     it("explains an invalid step and keeps the raw text available", () => {
         const described = describeStep("HID_KEY:CTRL+NOPE");
         expect(described.label).toBe("Invalid step");

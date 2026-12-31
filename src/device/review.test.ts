@@ -95,6 +95,40 @@ describe("reviewRows", () => {
         ]);
     });
 
+    it("shows local page names and keeps Page N for device-only pages", () => {
+        const review = reviewRows({
+            plan: plan({
+                pagesToUpload: [
+                    { profile: "main", id: "0" },
+                    { profile: "main", id: "3" },
+                ],
+                pagesToDelete: [{ profile: "gaming", id: "4" }],
+            }),
+            planError: null,
+            summary: SUMMARY,
+            library: {
+                profiles: [
+                    {
+                        name: "main",
+                        pages: [
+                            { id: "0", name: "Focus", hash: 1 },
+                            { id: "3", hash: 2 },
+                        ],
+                    },
+                ],
+                icons: [],
+            },
+        });
+        expect(review.groups[2]!.rows).toEqual([
+            { key: "main/0", text: "main / Focus" },
+            { key: "main/3", text: "main / Page 4" },
+        ]);
+        expect(review.groups[4]!.rows[0]).toEqual({
+            key: "page:gaming/4",
+            text: "gaming / Page 5",
+        });
+    });
+
     it("uses singular/plural footer copy and exposes the active-profile parts", () => {
         const one = reviewRows({
             plan: plan({

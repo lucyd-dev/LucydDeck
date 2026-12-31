@@ -13,6 +13,7 @@
 
 import { filterValidActions } from "./actions";
 import { normalizeIconName } from "./icons";
+import { normalizePageName } from "./pages";
 import type { ButtonConfig, PageConfig } from "./types";
 
 /** Board geometry: 3 rows x 5 columns = 15 keys. */
@@ -145,6 +146,11 @@ export function validatePageConfig(value: unknown): PageValidation {
         buttons[key] = button;
     }
 
+    // An unknown, non-string or empty name is dropped without blocking the page.
+    const name = normalizePageName((value as { name?: unknown }).name);
+    if (name !== undefined) {
+        return { ok: !fatal, errors, page: { name, buttons } };
+    }
     return { ok: !fatal, errors, page: { buttons } };
 }
 
@@ -173,6 +179,10 @@ export function serializePageConfig(page: PageConfig): PageConfig {
     const buttons: Record<string, ButtonConfig> = {};
     for (const key of Object.keys(sanitized.buttons).sort((a, b) => Number(a) - Number(b))) {
         buttons[key] = sanitized.buttons[key];
+    }
+    if (sanitized.name !== undefined) {
+        // Fixed order: name before buttons.
+        return { name: sanitized.name, buttons };
     }
     return { buttons };
 }

@@ -21,6 +21,10 @@ describe("shared/ipc contract", () => {
 
     it("keeps request builders producing the documented wire payloads", () => {
         expect(channelMap.storage.listPages.request("Gaming")).toEqual({ name: "Gaming" });
+        expect(channelMap.storage.duplicatePage.request("Gaming", "3")).toEqual({
+            profile: "Gaming",
+            id: "3",
+        });
         expect(channelMap.storage.savePage.request("Gaming", "3", { buttons: {} })).toEqual({
             profile: "Gaming",
             id: "3",
@@ -63,6 +67,7 @@ describe("shared/ipc contract", () => {
         expect(channels.storage.listPages).toBe("storage:listPages");
         expect(channels.storage.loadPage).toBe("storage:loadPage");
         expect(channels.storage.savePage).toBe("storage:savePage");
+        expect(channels.storage.duplicatePage).toBe("storage:duplicatePage");
         expect(channels.storage.exportProfile).toBe("storage:exportProfile");
         expect(channels.storage.importProfile).toBe("storage:importProfile");
         expect(channels.storage.scanReferences).toBe("storage:scanReferences");

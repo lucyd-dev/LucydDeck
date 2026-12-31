@@ -65,7 +65,7 @@ Device to host:
 ## Pages and profiles
 
 - Page JSON has a `buttons` object keyed `"0"` to `"14"`, row major. A button holds `imageName` without the extension, `backgroundColor` as `#RRGGBB`, `label`, and `click[]`. Unknown top-level keys are ignored. There is no `longPress`.
-- A page name, when the app writes one, is a top-level `name` key of at most 40 characters. The firmware ignores it, so the wire format is unchanged.
+- A page name, when the app writes one, is a top-level `name` key of at most 40 characters. The host writes and reads it, and it is part of the canonical upload bytes and CRC-32 (the firmware ignores it, so the wire format is unchanged). No firmware change is needed; duplicating a page is host-side and creates a new numeric page id.
 - An action string is `namespace:args`, split on the first colon. Namespaces: `PAGE`, `PROFILE`, `HID_KEY`, `CONTROL_KEY`, `MOUSE_MOVE`, `MOUSE_CLICK`, `DELAY`, `TEXT`, `CMD`. The device drops invalid actions, so validate before upload.
 - Page files are `<id>.json`, where the id is the leading digits, 0 to 255. Order is numeric. No rename and no reorder.
 - Profiles are directories. The device builds its profile list at boot and changes it only through protocol commands.

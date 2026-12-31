@@ -226,10 +226,17 @@ function fakeStorage(initial: Record<string, PageConfig> = {}): FakeStorage {
         const prefix = `${profile}/`;
         const data = [...pages.keys()]
             .filter((key) => key.startsWith(prefix))
-            .map((key) => ({
-                id: key.slice(prefix.length),
-                mtimeMs: mtimes.get(key),
-            }))
+            .map((key) => {
+                const entry: PageMeta = {
+                    id: key.slice(prefix.length),
+                    mtimeMs: mtimes.get(key),
+                };
+                const name = pages.get(key)?.name;
+                if (name !== undefined) {
+                    entry.name = name;
+                }
+                return entry;
+            })
             .sort((a, b) => Number(a.id) - Number(b.id));
         return { ok: true, data };
     });
@@ -485,6 +492,159 @@ describe("PageDocument editing and dirty rules", () => {
         expect(doc.projection().page.buttons["0"]?.label).toBe("In memory");
         expect(doc.projection().saveState).toBe("blocked");
         expect(original.buttons["0"]?.label).toBeUndefined();
+    });
+});
+
+describe("PageDocument page name, bulk label and selection operations", () => {
+    it("normalizes and coalesces a page name into one undo step", async () => {
+        const storage = fakeStorage({ "main/0": pageOf({ "0": { click: [] } }) });
+        const clock = manualClock(1000);
+        const { doc } = makeDocument(storage, {
+            now: clock.now,
+            timers: clock.timers,
+            autosaveDelayMs: 400,
+        });
+        await open(doc, "main", "0");
+
+        expect(doc.setPageName("  Focus\nRoom  ")).toBe(true);
+        expect(doc.projection().page.name).toBe("Focus Room");
+        clock.advance(100);
+        expect(doc.setPageName("Focus Room")).toBe(false);
+        // Typing inside the coalescing window shares one undo entry.
+        expect(doc.setPageName("Focus Room!")).toBe(true);
+        doc.undo();
+        expect(doc.projection().page.name).toBeUndefined();
+        doc.redo();
+        expect(doc.projection().page.name).toBe("Focus Room!");
+
+        clock.advance(COALESCE_WINDOW_MS + 1);
+        expect(doc.setPageName("Focus")).toBe(true);
+        clock.advance(COALESCE_WINDOW_MS + 1);
+        expect(doc.setPageName("x".repeat(50))).toBe(true);
+        expect(doc.projection().page.name).toBe("x".repeat(40));
+
+        doc.undo();
+        expect(doc.projection().page.name).toBe("Focus");
+        doc.undo();
+        expect(doc.projection().page.name).toBe("Focus Room!");
+        doc.undo();
+        expect(doc.projection().page.name).toBeUndefined();
+        expect(doc.projection().page.buttons["0"]).toBeDefined();
+        doc.redo();
+        expect(doc.projection().page.name).toBe("Focus Room!");
+    });
+
+    it("removes the name when cleared and saves the name with the page", async () => {
+        const storage = fakeStorage({
+            "main/0": { name: "Focus", buttons: { "0": { click: [] } } },
+        });
+        const { doc } = makeDocument(storage);
+        await open(doc, "main", "0");
+        expect(doc.projection().page.name).toBe("Focus");
+
+        expect(doc.setPageName("Media")).toBe(true);
+        expect(await doc.saveNow()).toBe(true);
+        expect(storage.pages.get("main/0")?.name).toBe("Media");
+        expect(storage.savePage.mock.calls[0]?.[2]).toEqual({
+            name: "Media",
+            buttons: {},
+        });
+
+        expect(doc.setPageName("   ")).toBe(true);
+        expect(doc.projection().page.name).toBeUndefined();
+        expect("name" in doc.projection().page).toBe(false);
+        await doc.saveNow();
+        const saved = storage.pages.get("main/0")!;
+        expect("name" in saved).toBe(false);
+    });
+
+    it("blocks saving a renamed page while invalid action steps remain", async () => {
+        const storage = fakeStorage({
+            "main/0": pageOf({ "0": { click: ["NOPE:x"] } }),
+        });
+        const { doc } = makeDocument(storage);
+        await open(doc, "main", "0");
+        expect(doc.setPageName("Broken")).toBe(true);
+        expect(doc.projection().saveState).toBe("blocked");
+        expect(await doc.flushPending()).toBe(false);
+        expect(storage.savePage).not.toHaveBeenCalled();
+    });
+
+    it("sets labels on every selected key in one coalesced undo step", async () => {
+        const storage = fakeStorage({
+            "main/0": pageOf({
+                "0": { click: [] },
+                "1": { label: "Old", click: [] },
+            }),
+        });
+        const clock = manualClock(1000);
+        const { doc } = makeDocument(storage, {
+            now: clock.now,
+            timers: clock.timers,
+            autosaveDelayMs: 400,
+        });
+        await open(doc, "main", "0");
+
+        expect(doc.setKeysLabel(["0", "1"], "Bulk", "bulk:0,1:label")).toBe(true);
+        clock.advance(100);
+        expect(doc.setKeysLabel(["0", "1"], "Bulk 2", "bulk:0,1:label")).toBe(true);
+        expect(doc.projection().page.buttons["0"]?.label).toBe("Bulk 2");
+        expect(doc.projection().page.buttons["1"]?.label).toBe("Bulk 2");
+        expect(doc.setKeysLabel(["0", "1"], "Bulk 2", "bulk:0,1:label")).toBe(false);
+
+        doc.undo();
+        expect(doc.projection().page.buttons["0"]?.label).toBeUndefined();
+        expect(doc.projection().page.buttons["1"]?.label).toBe("Old");
+
+        expect(doc.setKeysLabel(["0", "1"], "", "bulk:0,1:label")).toBe(true);
+        expect(doc.projection().page.buttons["1"]?.label).toBeUndefined();
+        expect(doc.projection().page.buttons["0"]).toEqual({ click: [] });
+    });
+
+    it("cuts, clears and moves selected keys with one undo step each", async () => {
+        const storage = fakeStorage({
+            "main/0": pageOf({
+                "0": { label: "A", click: [] },
+                "5": { label: "B", click: [] },
+            }),
+        });
+        const { doc } = makeDocument(storage);
+        await open(doc, "main", "0");
+
+        const clipboard = doc.cutKeys(["0", "5"]);
+        expect(clipboard?.cells).toHaveLength(2);
+        expect(doc.projection().page.buttons["0"]).toBeUndefined();
+        expect(doc.projection().page.buttons["5"]).toBeUndefined();
+        doc.undo();
+        expect(doc.projection().page.buttons["0"]?.label).toBe("A");
+        expect(doc.projection().page.buttons["5"]?.label).toBe("B");
+
+        expect(doc.moveKeys(["0", "5"], "right")).toEqual(["1", "6"]);
+        expect(doc.projection().page.buttons["1"]?.label).toBe("A");
+        expect(doc.projection().page.buttons["6"]?.label).toBe("B");
+        expect(doc.moveKeys(["1", "6"], "right")).toEqual(["2", "7"]);
+        expect(doc.moveKeys(["6"], "down")).toBeNull();
+        doc.undo();
+        doc.undo();
+        expect(doc.projection().page.buttons["0"]?.label).toBe("A");
+        expect(doc.projection().page.buttons["5"]?.label).toBe("B");
+        expect(doc.clearKeys(["0"])).toBe(true);
+        expect(doc.projection().page.buttons["0"]).toBeUndefined();
+    });
+
+    it("starts a prepared new page with an empty history", async () => {
+        const storage = fakeStorage({
+            "main/0": pageOf({ "0": { label: "A", click: [] } }),
+            "main/1": pageOf({ "0": { label: "Copy", click: [] } }),
+        });
+        const { doc } = makeDocument(storage);
+        await open(doc, "main", "0");
+        doc.setKeyLabel("0", "Changed");
+        await open(doc, "main", "1");
+        doc.prepareNewPage("main", "1");
+        await open(doc, "main", "1");
+        expect(doc.projection().canUndo).toBe(false);
+        expect(doc.projection().canRedo).toBe(false);
     });
 });
 

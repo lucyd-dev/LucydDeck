@@ -10,6 +10,7 @@
 
 import { buildActionString, parseActionString, validateActionString } from "@shared/actions";
 import { pageLabel } from "@shared/pages";
+import type { PageMeta } from "@shared/types";
 
 /** Visual grouping the inspector uses for a step. */
 export type StepCategory =
@@ -179,7 +180,7 @@ export function formatStep(step: ActionStep): string {
  * sequence list. Malformed steps stay readable: they report the reason and the
  * original text is kept on `ActionStep.raw`.
  */
-export function describeStep(raw: string): StepDescription {
+export function describeStep(raw: string, pages: readonly PageMeta[] = []): StepDescription {
     const step = parseStep(raw);
     if (step === null) {
         const reason = 'Expected "namespace:args"';
@@ -206,9 +207,11 @@ export function describeStep(raw: string): StepDescription {
 
     switch (namespace) {
         case "PAGE": {
-            const label = pageLabel(args);
+            const name = pages.find((page) => page.id === args)?.name;
+            const label = pageLabel(args, name);
+            const named = label !== pageLabel(args);
             return {
-                label: clip(`Switch to ${label.toLowerCase()}`, MAX_LABEL),
+                label: clip(`Switch to ${named ? label : label.toLowerCase()}`, MAX_LABEL),
                 detail: label,
                 category: "deck",
             };

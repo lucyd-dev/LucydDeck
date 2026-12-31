@@ -179,6 +179,31 @@ describe("deviceStore two-sided delete", () => {
         expect(mocks.snapshot).toHaveBeenCalledTimes(1);
     });
 
+    it("uses a named page in the delete prompt and toast while keeping its id", async () => {
+        const { store } = await setup();
+        const profile = useProfileStore();
+        const confirm = useConfirmStore();
+        const ask = vi.spyOn(confirm, "ask").mockResolvedValue(true);
+        const toast = vi.spyOn(useAppStore(), "pushToast");
+        profile.intents.setPageName("Focus");
+
+        await expect(store.deletePage("0")).resolves.toBe(true);
+
+        expect(ask).toHaveBeenCalledWith(
+            expect.objectContaining({
+                message:
+                    "Focus is deleted from the library and from the deck. This cannot be undone.",
+            }),
+        );
+        expect(mocks.scanReferences).toHaveBeenCalledWith({
+            kind: "page",
+            profile: "main",
+            id: "0",
+        });
+        expect(mocks.deletePageRequest).toHaveBeenCalledWith("main", "0");
+        expect(toast).toHaveBeenCalledWith("success", "Deleted focus");
+    });
+
     it("keeps the page and its editor state when the deck delete fails", async () => {
         const { store } = await setup();
         const profile = useProfileStore();

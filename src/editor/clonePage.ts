@@ -6,6 +6,7 @@
 // types) are rejected; canonicalisation happens only at the write boundary.
 
 import { isValidBoardIndex } from "@shared/schema";
+import { normalizePageName } from "@shared/pages";
 import type { ButtonConfig, PageConfig } from "@shared/types";
 
 /** Deep-copy a page config. JSON works on Vue reactive proxies and the data is plain JSON. */
@@ -66,5 +67,8 @@ export function cloneAndValidatePage(value: unknown): ClonePageResult {
         }
         buttons[key] = button;
     }
-    return { ok: true, page: { buttons } };
+    const name = normalizePageName((value as { name?: unknown }).name);
+    return name === undefined
+        ? { ok: true, page: { buttons } }
+        : { ok: true, page: { name, buttons } };
 }

@@ -115,6 +115,14 @@ describe("deleteWithReferences copy and models", () => {
         });
         expect(deleteScanQuery({ kind: "device-file", row: ROW })).toBeNull();
         expect(deleteTargetNoun({ kind: "page", profile: "main", id: "0" })).toBe("Page 1");
+        expect(deleteTargetNoun({ kind: "page", profile: "main", id: "0", name: "Focus" })).toBe(
+            "Focus",
+        );
+        expect(deleteScanQuery({ kind: "page", profile: "main", id: "4", name: "Focus" })).toEqual({
+            kind: "page",
+            profile: "main",
+            id: "4",
+        });
         expect(deleteTargetNoun({ kind: "icon", name: "github" })).toBe("Icon “github”");
         expect(deleteTargetNoun({ kind: "profile", name: "work" })).toBe("Profile “work”");
     });
@@ -144,6 +152,23 @@ describe("deleteWithReferences copy and models", () => {
         );
         expect(profile.message).toBe(
             "Profile “Gaming Room” and all its pages are deleted from the library and from the deck. This cannot be undone.",
+        );
+
+        const namedPage = buildDeleteDialog(
+            { kind: "page", profile: "main", id: "3", name: "Focus" },
+            { connected: true, activeProfile: "main" },
+        );
+        expect(namedPage.message).toBe(
+            "Focus is deleted from the library and from the deck. This cannot be undone.",
+        );
+        expect(
+            deleteReport(
+                { kind: "page", profile: "main", id: "3", name: "Focus" },
+                { kind: "two-sided", response: { ok: true, data: deletedBoth() } },
+            ).toast,
+        ).toEqual({ level: "success", message: "Deleted focus" });
+        expect(deleteTargetNoun({ kind: "page", profile: "main", id: "3", name: "Focus" })).toBe(
+            "Focus",
         );
     });
 

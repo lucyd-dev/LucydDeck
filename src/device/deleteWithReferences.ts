@@ -26,7 +26,7 @@ import {
 } from "./references";
 
 export type DeleteTarget =
-    | { kind: "page"; profile: string; id: string }
+    | { kind: "page"; profile: string; id: string; name?: string }
     | { kind: "icon"; name: string }
     | { kind: "profile"; name: string }
     | { kind: "plugin"; handle: string; name: string }
@@ -116,14 +116,16 @@ interface TargetIdentity {
 
 function targetIdentity(target: DeleteTarget): TargetIdentity {
     switch (target.kind) {
-        case "page":
+        case "page": {
+            const display = pageLabel(target.id, target.name);
             return {
                 query: { kind: "page", profile: target.profile, id: target.id },
-                noun: pageLabel(target.id),
+                noun: display,
                 title: deleteCopy.page.title,
                 confirmLabel: deleteCopy.page.confirmLabel,
-                message: (context) => deleteConfirmation(pageLabel(target.id), context.connected),
+                message: (context) => deleteConfirmation(display, context.connected),
             };
+        }
         case "icon":
             return {
                 query: { kind: "icon", name: target.name },

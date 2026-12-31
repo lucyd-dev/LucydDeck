@@ -22,6 +22,7 @@ export interface IpcServices {
         | "listPages"
         | "loadPage"
         | "savePageFromEditor"
+        | "duplicatePage"
         | "exportProfile"
         | "importProfile"
         | "getDefaultProfile"
@@ -81,6 +82,7 @@ function createUseCases(services: IpcServices): IpcUseCases {
         [channels.storage.loadPage]: ({ profile, id }) => storage.loadPage(profile, id),
         [channels.storage.savePage]: ({ profile, id, page }) =>
             storage.savePageFromEditor(profile, id, page),
+        [channels.storage.duplicatePage]: ({ profile, id }) => storage.duplicatePage(profile, id),
         [channels.storage.exportProfile]: ({ name }) => storage.exportProfile(name),
         [channels.storage.importProfile]: () => storage.importProfile(),
         [channels.storage.getDefaultProfile]: () => storage.getDefaultProfile(),

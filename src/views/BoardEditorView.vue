@@ -10,6 +10,8 @@ import {
     LayoutGrid,
     Plus,
     Redo2,
+    Scissors,
+    Trash2,
     Undo2,
     Usb,
 } from "@lucide/vue";
@@ -40,14 +42,73 @@ const labels = computed<Record<EditorShortcut, string>>(() => ({
     undo: shortcutLabel("undo", isMac),
     redo: shortcutLabel("redo", isMac),
     copy: shortcutLabel("copy", isMac),
+    cut: shortcutLabel("cut", isMac),
     paste: shortcutLabel("paste", isMac),
     duplicate: shortcutLabel("duplicate", isMac),
+    clear: shortcutLabel("clear", isMac),
+    clearSelection: shortcutLabel("clearSelection", isMac),
+    selectAll: shortcutLabel("selectAll", isMac),
+    moveUp: shortcutLabel("moveUp", isMac),
+    moveDown: shortcutLabel("moveDown", isMac),
+    moveLeft: shortcutLabel("moveLeft", isMac),
+    moveRight: shortcutLabel("moveRight", isMac),
+    previousPage: shortcutLabel("previousPage", isMac),
+    nextPage: shortcutLabel("nextPage", isMac),
+    newPage: shortcutLabel("newPage", isMac),
 }));
 
 const profileName = ref("Default");
 const creatingProfile = ref(false);
 const creatingPage = ref(false);
 const moveDialogOpen = ref(false);
+
+function adjacentPageId(delta: -1 | 1): string | null {
+    const pages = [...profile.session.pages].sort((a, b) => Number(a.id) - Number(b.id));
+    if (pages.length < 2) {
+        return null;
+    }
+    const index = pages.findIndex((page) => page.id === profile.session.currentPageId);
+    if (index < 0) {
+        return null;
+    }
+    return pages[index + delta]?.id ?? null;
+}
+
+function canRunShortcut(shortcut: EditorShortcut): boolean {
+    const canEdit = canEditPage.value;
+    const selection = profile.editor.selection;
+    switch (shortcut) {
+        case "undo":
+            return canEdit && profile.editor.history.canUndo;
+        case "redo":
+            return canEdit && profile.editor.history.canRedo;
+        case "copy":
+            return canEdit && selection.canCopy;
+        case "cut":
+            return canEdit && selection.canCut;
+        case "paste":
+            return canEdit && selection.canPaste;
+        case "duplicate":
+            return canEdit && selection.canDuplicate;
+        case "clear":
+            return canEdit && selection.canClear;
+        case "clearSelection":
+            return canEdit && selection.count > 0;
+        case "selectAll":
+            return canEdit && profile.editor.board.some((cell) => cell.occupied);
+        case "moveUp":
+        case "moveDown":
+        case "moveLeft":
+        case "moveRight":
+            return canEdit && selection.canClear;
+        case "previousPage":
+            return canEdit && adjacentPageId(-1) !== null;
+        case "nextPage":
+            return canEdit && adjacentPageId(1) !== null;
+        case "newPage":
+            return !profile.session.initializing;
+    }
+}
 
 function runShortcut(shortcut: EditorShortcut): void {
     switch (shortcut) {
@@ -60,11 +121,52 @@ function runShortcut(shortcut: EditorShortcut): void {
         case "copy":
             profile.intents.copySelection();
             break;
+        case "cut":
+            profile.intents.cutSelection();
+            break;
         case "paste":
             void pasteFromEditor();
             break;
         case "duplicate":
             profile.intents.duplicateSelection();
+            break;
+        case "clear":
+            profile.intents.clearKeys();
+            break;
+        case "clearSelection":
+            profile.intents.clearSelection();
+            break;
+        case "selectAll":
+            profile.intents.selectAllKeys();
+            break;
+        case "moveUp":
+            profile.intents.moveSelection("up");
+            break;
+        case "moveDown":
+            profile.intents.moveSelection("down");
+            break;
+        case "moveLeft":
+            profile.intents.moveSelection("left");
+            break;
+        case "moveRight":
+            profile.intents.moveSelection("right");
+            break;
+        case "previousPage": {
+            const id = adjacentPageId(-1);
+            if (id !== null) {
+                void profile.intents.selectPage(id);
+            }
+            break;
+        }
+        case "nextPage": {
+            const id = adjacentPageId(1);
+            if (id !== null) {
+                void profile.intents.selectPage(id);
+            }
+            break;
+        }
+        case "newPage":
+            void createFirstPage();
             break;
     }
 }
@@ -76,9 +178,14 @@ function onKeydown(event: KeyboardEvent): void {
         metaKey: event.metaKey,
         shiftKey: event.shiftKey,
         altKey: event.altKey,
+        repeat: event.repeat,
+        defaultPrevented: event.defaultPrevented,
+        dialogOpen:
+            typeof document !== "undefined" &&
+            document.querySelector("[role='dialog'], dialog[open]") !== null,
         target: event.target as HTMLElement | null,
     });
-    if (shortcut === null) {
+    if (shortcut === null || !canRunShortcut(shortcut)) {
         return;
     }
     event.preventDefault();
@@ -193,6 +300,16 @@ function confirmMove(to: string, swap: boolean): void {
                 <Button
                     size="sm"
                     variant="ghost"
+                    :title="`Cut (${labels.cut})`"
+                    :disabled="!canEditPage || !profile.editor.selection.canCut"
+                    @click="profile.intents.cutSelection()"
+                >
+                    <Scissors :size="14" />
+                    <span>Cut</span>
+                </Button>
+                <Button
+                    size="sm"
+                    variant="ghost"
                     :title="`Paste (${labels.paste})`"
                     :disabled="!canEditPage || !profile.editor.selection.canPaste"
                     @click="pasteFromEditor"
@@ -209,6 +326,16 @@ function confirmMove(to: string, swap: boolean): void {
                 >
                     <CopyPlus :size="14" />
                     <span>Duplicate</span>
+                </Button>
+                <Button
+                    size="sm"
+                    variant="ghost"
+                    :title="`Clear (${labels.clear})`"
+                    :disabled="!canEditPage || !profile.editor.selection.canClear"
+                    @click="profile.intents.clearKeys()"
+                >
+                    <Trash2 :size="14" />
+                    <span>Clear</span>
                 </Button>
                 <span class="editor-chrome__divider" aria-hidden="true"></span>
                 <Button

@@ -4,7 +4,7 @@
 // Pure; the view owns only layout, dialog/drag state and the preview fetch.
 // ---------------------------------------------------------------------------
 
-import type { ButtonConfig, PageConfig } from "@shared/types";
+import type { ButtonConfig, PageConfig, PageMeta } from "@shared/types";
 import type { PluginMeta } from "@shared/ipc";
 import { describeStep, parseStep } from "./actionSteps";
 import type { StepCategory } from "./actionSteps";
@@ -35,6 +35,8 @@ export interface InspectorInput {
     preview: InspectorPreviewInput;
     plugins: readonly PluginMeta[];
     version: string;
+    /** Pages of the active profile, for named PAGE step descriptions. */
+    pages?: readonly PageMeta[];
 }
 
 export interface InspectorStepRow {
@@ -69,6 +71,10 @@ export interface InspectorBulkView extends InspectorAppearanceCopy {
     clearLabel: string;
     meta: string;
     hint: string;
+    label: string;
+    labelPlaceholder: string;
+    labelAriaLabel: string;
+    labelTitle: string;
     color: string;
     hasColor: boolean;
 }
@@ -113,9 +119,13 @@ export interface InspectorView {
     footer: { versionLabel: string };
 }
 
-function actionRows(steps: readonly string[], plugins: readonly PluginMeta[]): InspectorStepRow[] {
+function actionRows(
+    steps: readonly string[],
+    plugins: readonly PluginMeta[],
+    pages: readonly PageMeta[] = [],
+): InspectorStepRow[] {
     return steps.map((raw, index) => {
-        const described = describeStep(raw);
+        const described = describeStep(raw, pages);
         const parsed = parseStep(raw);
         let advisory: string | null = null;
         if (parsed !== null && parsed.namespace === "CMD") {
@@ -144,7 +154,7 @@ function actionRows(steps: readonly string[], plugins: readonly PluginMeta[]): I
 
 export function inspectorView(input: InspectorInput): InspectorView {
     const steps = input.selected.steps;
-    const rows = actionRows(steps, input.plugins);
+    const rows = actionRows(steps, input.plugins, input.pages ?? []);
     const selectionMode =
         input.hasPage && input.selection.isMulti
             ? "bulk"
@@ -170,11 +180,19 @@ export function inspectorView(input: InspectorInput): InspectorView {
             (total, key) => total + (input.page.buttons[key]?.click.length ?? 0),
             0,
         );
+        const labels = keys.map((key) => input.page.buttons[key]?.label ?? "");
+        const label =
+            labels.length > 0 && labels.every((value) => value === labels[0]) ? labels[0]! : "";
+        const count = input.selection.count;
         bulk = {
-            title: `${input.selection.count} keys selected`,
+            title: `${count} ${count === 1 ? "key" : "keys"} selected`,
             clearLabel: "Clear",
             meta: `${stepCount} ${stepCount === 1 ? "step" : "steps"} · Shift-click or Shift-arrow to select more keys`,
-            hint: "Colour and icon changes apply to every selected key. Undo restores the whole apply.",
+            hint: "Label, colour, icon and clearing apply to every selected key. Undo restores the whole apply. Ctrl+A selects all filled keys, Esc clears the selection, Ctrl+Arrow moves the selection.",
+            label,
+            labelPlaceholder: "Label for selected keys",
+            labelAriaLabel: "Label for selected keys",
+            labelTitle: "Key label for all selected keys",
             color: firstColor ?? input.fallbackBackground,
             hasColor: keys.some((key) => input.page.buttons[key]?.backgroundColor !== undefined),
             colorTitle: "Background color for all selected keys",

@@ -107,6 +107,29 @@ describe("validatePageConfig", () => {
         expect(result.ok).toBe(false);
         expect(result.errors.length).toBeGreaterThanOrEqual(3);
     });
+
+    it("normalizes a page name non-fatally and drops invalid names", () => {
+        const result = validatePageConfig({
+            name: "  Focus\nRoom  ",
+            buttons: { "0": { label: "A", click: [] } },
+        });
+        expect(result.ok).toBe(true);
+        expect(result.errors).toEqual([]);
+        expect(result.page.name).toBe("Focus Room");
+
+        for (const name of [42, null, {}, "", "   "]) {
+            const invalid = validatePageConfig({ name, buttons: {} });
+            expect(invalid.ok).toBe(true);
+            expect(invalid.errors).toEqual([]);
+            expect(invalid.page).toEqual({ buttons: {} });
+            expect("name" in invalid.page).toBe(false);
+        }
+    });
+
+    it("truncates a page name to 40 codepoints", () => {
+        const result = validatePageConfig({ name: "x".repeat(50), buttons: {} });
+        expect(result.page.name).toBe("x".repeat(40));
+    });
 });
 
 describe("serializePageConfig", () => {
@@ -125,6 +148,22 @@ describe("serializePageConfig", () => {
 
     it("returns an empty page for structurally invalid input", () => {
         expect(serializePageConfig(null as never)).toEqual({ buttons: {} });
+    });
+
+    it("writes a name before buttons and keeps unnamed pages byte-identical", () => {
+        const named = serializePageConfig({ name: "Focus", buttons: { "0": { click: [] } } });
+        expect(Object.keys(named)).toEqual(["name", "buttons"]);
+        expect(JSON.stringify(named)).toBe('{"name":"Focus","buttons":{}}');
+        expect(JSON.stringify(serializePageConfig({ buttons: {} }))).toBe('{"buttons":{}}');
+    });
+
+    it("drops an invalid name without touching the buttons", () => {
+        const serialized = serializePageConfig({
+            name: 42 as never,
+            buttons: { "0": { label: "A", click: [] } },
+        });
+        expect(serialized).toEqual({ buttons: { "0": { click: [], label: "A" } } });
+        expect("name" in serialized).toBe(false);
     });
 });
 

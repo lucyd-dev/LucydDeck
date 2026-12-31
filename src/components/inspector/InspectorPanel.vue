@@ -88,6 +88,11 @@ const view = computed(() => {
         preview: { resolved: previewResolved.value, dataUrl: previewDataUrl.value },
         plugins: pluginState.plugins,
         version: settings.version,
+        pages: profile.session.pages.map((page) =>
+            page.id === profile.session.currentPageId
+                ? { ...page, name: profile.editor.page.name }
+                : page,
+        ),
     });
 });
 
@@ -334,6 +339,15 @@ function onDragEnd(): void {
                         </Button>
                     </div>
                     <p class="bulk__meta">{{ view.bulk.meta }}</p>
+                    <input
+                        class="key-head__title bulk__label"
+                        type="text"
+                        :value="view.bulk.label"
+                        :placeholder="view.bulk.labelPlaceholder"
+                        :aria-label="view.bulk.labelAriaLabel"
+                        :title="view.bulk.labelTitle"
+                        @input="onLabelInput"
+                    />
                     <div class="key-head__appearance">
                         <div
                             class="appearance-control appearance-control--color"
