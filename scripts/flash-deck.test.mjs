@@ -528,6 +528,35 @@ describe("flash runner main", () => {
         expect(stdout.text).toContain("[recovery] ROM bootloader port ready: /dev/ttyACM0");
     });
 
+    it("samples the port identity before OpenOCD and passes it to the post-reset wait", async () => {
+        const { deps, state } = createMainHarness();
+        state.flashResults = [
+            { exitCode: 1, output: "A fatal error occurred: Failed to connect to ESP32-S3" },
+            { exitCode: 0, output: "Wrote...\nHash of data verified." },
+        ];
+        const events = [];
+        const originalRunProcess = deps.runProcess;
+        deps.runProcess = async (command, args, options) => {
+            events.push(`run:${options.label}`);
+            return originalRunProcess(command, args, options);
+        };
+        deps.readPortIdentity = (port) => {
+            events.push(`identity:${port}`);
+            return "old-identity";
+        };
+        deps.waitForRomPortAfterReset = async (options) => {
+            events.push(`wait:${options.previousIdentity}`);
+            return { ok: true, port: options.port, entry: { ...ROM_ENTRY } };
+        };
+        const code = await main(["/tmp/fw.bin"], deps);
+        expect(code).toBe(0);
+        const identityIndex = events.indexOf("identity:/dev/ttyACM0");
+        const openocdIndex = events.indexOf("run:openocd");
+        expect(identityIndex).toBeGreaterThanOrEqual(0);
+        expect(identityIndex).toBeLessThan(openocdIndex);
+        expect(events).toContain("wait:old-identity");
+    });
+
     it("runs one OpenOCD recovery and retries when esptool exits 2 on a connect error", async () => {
         const { deps, state, calls, stdout } = createMainHarness();
         state.flashResults = [

@@ -49,6 +49,7 @@ import {
     parseArgs,
     parseHidFrame,
     pollUntil,
+    readPortIdentity,
     selectDeckHid,
     selectRomCandidate,
     tailLines,
@@ -543,6 +544,13 @@ async function recoverWithOpenOcd({ port, entry, deckSerial, deps, log, listCand
         );
     }
 
+    // Sample presence and identity before the reset: the ESP32-S3 can
+    // re-enumerate and udev can recreate the same /dev/ttyACMN path before
+    // OpenOCD has even exited, so sampling afterwards would misclassify the
+    // fresh node as stale.
+    const wasPresent = deps.existsSync(port);
+    const previousIdentity = wasPresent ? deps.readPortIdentity(port) : null;
+
     log("[recovery] resetting the ESP32-S3 through OpenOCD...");
     const args = buildOpenOcdArgs({ scriptsDir });
     const result = await deps.runProcess(openocd, args, {
@@ -569,15 +577,16 @@ async function recoverWithOpenOcd({ port, entry, deckSerial, deps, log, listCand
         );
     }
 
-    const wasPresent = deps.existsSync(port);
     const waited = await deps.waitForRomPortAfterReset({
         port,
         name: entry?.name ?? null,
         serial: entry?.serial ?? deckSerial ?? null,
         wasPresent,
+        previousIdentity,
         timeoutMs: RECOVERY_PORT_TIMEOUT_MS,
         pollMs: 100,
         exists: deps.existsSync,
+        readIdentity: deps.readPortIdentity,
         listCandidates,
     });
     if (!waited.ok) {
@@ -692,6 +701,7 @@ export function createDefaultDeps(overrides = {}) {
         openHidDevice: async (hidPath) => loadNodeHid().HIDAsync.open(hidPath),
         listRomCandidates: () => findRomPortCandidates(),
         existsSync: (filePath) => fs.existsSync(filePath),
+        readPortIdentity: (filePath) => readPortIdentity(filePath),
         ...overrides,
     };
     deps.logger = {
@@ -738,6 +748,7 @@ export function createDefaultDeps(overrides = {}) {
                 now: deps.now,
                 sleep: deps.sleep,
                 exists: options.exists ?? deps.existsSync,
+                readIdentity: options.readIdentity ?? deps.readPortIdentity,
                 listCandidates: options.listCandidates ?? deps.listRomCandidates,
             });
     }

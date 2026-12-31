@@ -353,10 +353,29 @@ export async function waitForRomSelection({
 }
 
 /**
+ * Identify a device node so a re-enumerated port at the same path (new dev/ino
+ * or timestamps) is not mistaken for the stale pre-reset node.
+ */
+export function readPortIdentity(port, stat = fs.statSync) {
+    try {
+        const info = stat(port);
+        const parts = [info.dev, info.ino, info.rdev, info.mtimeMs, info.ctimeMs];
+        if (parts.every((value) => value === undefined)) {
+            return null;
+        }
+        return parts.map((value) => String(value ?? "")).join(":");
+    } catch {
+        return null;
+    }
+}
+
+/**
  * Wait for the ROM port to vanish and come back after an OpenOCD reset.
  *
- * A node that still exists right after the reset is stale and must not be
- * reused. When the by-id identity is known, the fresh entry is re-resolved from
+ * A node that still exists right after the reset with the same identity is
+ * stale and must not be reused. A fresh node that re-enumerated at the same
+ * path (different identity) is accepted without waiting for it to disappear
+ * again. When the by-id identity is known, the fresh entry is re-resolved from
  * `/dev/serial/by-id` so a new `/dev/ttyACMN` path is picked up as well.
  */
 export async function waitForRomPortAfterReset({
@@ -364,7 +383,9 @@ export async function waitForRomPortAfterReset({
     name = null,
     serial = null,
     wasPresent = true,
+    previousIdentity = null,
     exists = fs.existsSync,
+    readIdentity = (pathToRead) => readPortIdentity(pathToRead),
     listCandidates = () => [],
     timeoutMs = RECOVERY_PORT_TIMEOUT_MS,
     disappearTimeoutMs = RECOVERY_DISAPPEAR_TIMEOUT_MS,
@@ -374,12 +395,33 @@ export async function waitForRomPortAfterReset({
     sleep = defaultSleep,
 }) {
     if (wasPresent) {
-        const gone = await pollUntil(() => (exists(port) ? null : true), {
-            timeoutMs: disappearTimeoutMs,
-            pollMs,
-            now,
-            sleep,
-        });
+        const currentIdentity = () => {
+            try {
+                return readIdentity(port) ?? null;
+            } catch {
+                return null;
+            }
+        };
+        const gone = await pollUntil(
+            () => {
+                if (!exists(port)) {
+                    return "gone";
+                }
+                if (previousIdentity !== null) {
+                    const current = currentIdentity();
+                    if (current !== null && current !== previousIdentity) {
+                        return "replaced";
+                    }
+                }
+                return null;
+            },
+            {
+                timeoutMs: disappearTimeoutMs,
+                pollMs,
+                now,
+                sleep,
+            },
+        );
         if (!gone.ok) {
             return { ok: false, reason: "stale", port };
         }

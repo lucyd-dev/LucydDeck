@@ -37,6 +37,7 @@ import {
     parseHidFrame,
     pickRomByIdName,
     pollUntil,
+    readPortIdentity,
     resolveRomPortFromNames,
     romCandidatesFromNames,
     romSerialFromByIdName,
@@ -350,6 +351,32 @@ describe("OpenOCD port reappearance wait", () => {
         expect(result).toEqual({ ok: true, port: "/dev/ttyACM1", entry: moved });
     });
 
+    it("accepts a fresh node that re-enumerated at the same path after reset", async () => {
+        const { now, sleep } = fakeClock();
+        let identityReads = 0;
+        const result = await waitForRomPortAfterReset({
+            port: "/dev/ttyACM0",
+            name: romJtag,
+            serial: entry.serial,
+            wasPresent: true,
+            previousIdentity: "1:100:0:1000:1000",
+            exists: () => true,
+            readIdentity: () => {
+                identityReads++;
+                return "1:101:0:2000:2000";
+            },
+            listCandidates: () => [entry],
+            timeoutMs: 5000,
+            disappearTimeoutMs: 300,
+            settleMs: 0,
+            pollMs: 100,
+            now,
+            sleep,
+        });
+        expect(result).toEqual({ ok: true, port: "/dev/ttyACM0", entry });
+        expect(identityReads).toBeGreaterThanOrEqual(1);
+    });
+
     it("fails on a stale port that never disappears", async () => {
         const { now, sleep } = fakeClock();
         const result = await waitForRomPortAfterReset({
@@ -363,6 +390,43 @@ describe("OpenOCD port reappearance wait", () => {
             sleep,
         });
         expect(result).toMatchObject({ ok: false, reason: "stale" });
+    });
+
+    it("rejects an unchanged node when its identity matches the pre-reset port", async () => {
+        const { now, sleep } = fakeClock();
+        const result = await waitForRomPortAfterReset({
+            port: "/dev/ttyACM0",
+            name: romJtag,
+            serial: entry.serial,
+            wasPresent: true,
+            previousIdentity: "1:100:0:1000:1000",
+            exists: () => true,
+            readIdentity: () => "1:100:0:1000:1000",
+            listCandidates: () => [entry],
+            timeoutMs: 5000,
+            disappearTimeoutMs: 300,
+            settleMs: 0,
+            pollMs: 100,
+            now,
+            sleep,
+        });
+        expect(result).toMatchObject({ ok: false, reason: "stale" });
+    });
+
+    it("extracts a stable identity from stat data and returns null when missing", () => {
+        const identity = readPortIdentity("/dev/ttyACM0", () => ({
+            dev: 6,
+            ino: 42,
+            rdev: 10,
+            mtimeMs: 1000,
+            ctimeMs: 1000,
+        }));
+        expect(identity).toBe("6:42:10:1000:1000");
+        expect(
+            readPortIdentity("/dev/ttyACM0", () => {
+                throw new Error("ENOENT");
+            }),
+        ).toBeNull();
     });
 
     it("rejects multiple candidates and a different serial", async () => {
