@@ -187,6 +187,26 @@ describe("DeviceView sections and copy", () => {
         wrapper.unmount();
     });
 
+    it("renders the active profile and page in Device → Info", async () => {
+        mocks.snapshot.mockResolvedValue({
+            ok: true,
+            data: snapshot({
+                info: {
+                    firmwareVersion: "0.4.0",
+                    protocolVersion: "1",
+                    board: "WAVESHARE_ESP32_S3_TOUCH_LCD_4_3",
+                    freeSpaceKb: 2048,
+                },
+                active: { profile: "Default", page: "2" },
+            }),
+        });
+        useUsbStore().setStatus({ state: DeviceState.Connected, label: "Connected" });
+        const wrapper = await mountAt("info");
+        expect(wrapper.text()).toContain("Showing on deck");
+        expect(wrapper.text()).toContain("Default · Page 3");
+        wrapper.unmount();
+    });
+
     it("uses user-facing copy for the deck files comparison", async () => {
         mocks.snapshot.mockResolvedValue({
             ok: true,

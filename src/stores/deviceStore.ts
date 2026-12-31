@@ -1,7 +1,8 @@
 import { computed, ref, shallowRef, watch } from "vue";
 import { defineStore } from "pinia";
 import type { DeckSnapshot } from "@shared/deckSnapshot";
-import type { DeviceInfo } from "@shared/ipc";
+import type { ActiveState, DeviceInfo } from "@shared/ipc";
+import { eventChannels, on } from "@/ipc/events";
 import { diffPlanDeletions, diffPlanOperations, planRemovesProfiles } from "@shared/sync";
 import type { DiffPlan } from "@shared/sync";
 import { deckClient, deleteClient, storageClient, usbClient } from "@/ipc/client";
@@ -44,6 +45,8 @@ export const useDeviceStore = defineStore("device", () => {
     // Shallow on purpose: the snapshot is replaced wholesale and goes straight
     // over IPC; a deep ref would turn it into a Proxy Electron cannot clone.
     const snapshot = shallowRef<DeckSnapshot | null>(null);
+    /** Profile and page the deck is displaying; cleared while disconnected or unknown. */
+    const active = ref<ActiveState | null>(null);
     const loading = ref(false);
     const stale = ref(false);
     const deletingKey = ref<string | null>(null);
@@ -115,11 +118,23 @@ export const useDeviceStore = defineStore("device", () => {
     watch(
         () => usb.connected,
         (connected) => {
-            if (!connected && inventory.value.length > 0) {
-                stale.value = true;
+            if (!connected) {
+                active.value = null;
+                if (inventory.value.length > 0) {
+                    stale.value = true;
+                }
             }
         },
     );
+
+    // Live active-state changes arrive unsolicited (`0xA1`); only apply them
+    // while the deck is connected so a late event cannot present a stale page.
+    on(eventChannels.usb, (payload) => {
+        if (payload.type !== "active-state") {
+            return;
+        }
+        active.value = usb.connected ? payload.active : null;
+    });
 
     let refreshSeq = 0;
 
@@ -147,6 +162,7 @@ export const useDeviceStore = defineStore("device", () => {
                 return;
             }
             snapshot.value = result.data;
+            active.value = usb.connected ? (result.data.active ?? null) : null;
             stale.value = usb.connected ? false : inventory.value.length > 0;
         } finally {
             if (request === refreshSeq) {
@@ -359,6 +375,7 @@ export const useDeviceStore = defineStore("device", () => {
     return {
         snapshot,
         info,
+        active,
         inventory,
         plan,
         planError,

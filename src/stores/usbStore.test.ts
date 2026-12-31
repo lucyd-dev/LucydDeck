@@ -87,6 +87,23 @@ describe("usbStore transfer state", () => {
         expect(usb.transferring).toBe(false);
     });
 
+    it("routes active-state events without disturbing status or transfer state", () => {
+        const usb = useUsbStore();
+        const status = { state: DeviceState.Connected, label: "Connected" };
+        emit("usb:event", { type: "status", status });
+        transfer("start");
+
+        emit("usb:event", {
+            type: "active-state",
+            active: { profile: "Default", page: "0" },
+        });
+        emit("usb:event", { type: "active-state", active: null });
+
+        expect(usb.status).toEqual(status);
+        expect(usb.connected).toBe(true);
+        expect(usb.transferring).toBe(true);
+    });
+
     it("applies a status event so a background reconnect is visible", () => {
         const usb = useUsbStore();
         const status = {
