@@ -1,5 +1,5 @@
 import log from "electron-log/main";
-import type { DeviceInfo } from "@shared/ipc";
+import type { ActiveState, DeviceInfo } from "@shared/ipc";
 import type { DeviceImageEntry, DeviceProfileEntry } from "@shared/protocol";
 import { normalizeDeckInventory } from "@shared/deckSnapshot";
 import type { DeckSnapshot } from "@shared/deckSnapshot";
@@ -16,6 +16,7 @@ import type { SyncSources } from "./LibrarySnapshot";
 /** Minimal deck surface `DeckSnapshotService` reads. */
 export interface SnapshotDeviceClient {
     getDeviceInfo(): Promise<DeviceInfo>;
+    getActiveState(): Promise<ActiveState>;
     listProfiles(): Promise<DeviceProfileEntry[]>;
     listImages(): Promise<DeviceImageEntry[]>;
 }
@@ -116,15 +117,31 @@ export class DeckSnapshotService {
         return planId;
     }
 
+    /**
+     * Active state is additive deck status: a timeout, error, unsupported
+     * command or malformed payload leaves it `null` and never fails the
+     * snapshot, inventory or plan.
+     */
+    private async readActiveState(): Promise<ActiveState | null> {
+        try {
+            return (await this.options.device.getActiveState()) ?? null;
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            log.warn(`[snapshot] active state unavailable: ${message}`);
+            return null;
+        }
+    }
+
     async snapshot(): Promise<DeckSnapshot> {
         this.assertIdle();
         if (!this.options.isConnected()) {
             return this.offlineSnapshot();
         }
-        const [info, profiles, images, scan] = await Promise.all([
+        const [info, profiles, images, active, scan] = await Promise.all([
             this.options.device.getDeviceInfo(),
             this.options.device.listProfiles(),
             this.options.device.listImages(),
+            this.readActiveState(),
             Promise.resolve().then(() => this.options.storage.scanLibrary()),
         ]);
         // The lock can be taken while the reads are in flight. Re-check before
@@ -183,6 +200,7 @@ export class DeckSnapshotService {
         this.lastDeckRead = { info, inventory: normalized.inventory };
         return {
             info,
+            active,
             device: normalized.inventory,
             library: scan.inventory,
             inventory,
@@ -197,6 +215,7 @@ export class DeckSnapshotService {
         if (this.lastDeckRead === null) {
             return {
                 info: null,
+                active: null,
                 device: { profiles: [], icons: [] },
                 library: scan.inventory,
                 inventory: [],
@@ -207,6 +226,8 @@ export class DeckSnapshotService {
         }
         return {
             info: this.lastDeckRead.info,
+            // Offline snapshots never present a stale page as live.
+            active: null,
             device: this.lastDeckRead.inventory,
             library: scan.inventory,
             inventory: buildInventory(scan.inventory, this.lastDeckRead.inventory),

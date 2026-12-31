@@ -41,6 +41,8 @@ class FakeConnection implements HidConnection {
 
     close(): Promise<void> {
         this.closed = true;
+        this.dataListeners = [];
+        this.errorListeners = [];
         if (!this.deferClose) {
             return Promise.resolve();
         }
@@ -362,6 +364,170 @@ describe("UsbService failures", () => {
         await usb.disconnect();
         await expect(pending).rejects.toMatchObject({ code: UsbErrorCodes.NotConnected });
         expect(usb.connected).toBe(false);
+    });
+});
+
+describe("UsbService active-state events", () => {
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    function activeEvents(usb: UsbService) {
+        const events: Array<{ profile: string; page: string | null } | null> = [];
+        usb.onEvent((event) => {
+            if (event.type === "active-state") {
+                events.push(event.active);
+            }
+        });
+        return events;
+    }
+
+    it("emits an unsolicited 0xA1 without a pending command and never writes back", async () => {
+        const { usb, connection } = makeService();
+        await usb.connect();
+        const events = activeEvents(usb);
+        const writesBefore = connection.writes.length;
+
+        connection.respond(DeviceResponse.ActiveStateEvent, text('{"profile":"Default","page":0}'));
+
+        expect(events).toEqual([{ profile: "Default", page: "0" }]);
+        expect(connection.writes).toHaveLength(writesBefore);
+    });
+
+    it("handles 0xA1 alongside a pending 0x83 request without touching its stream", async () => {
+        const { usb, connection } = makeService();
+        await usb.connect();
+        const events = activeEvents(usb);
+
+        const response = usb.command(
+            HostCommand.GetActiveState,
+            new Uint8Array(),
+            DeviceResponse.ActiveState,
+        );
+        expect(connection.lastHostFrame().opcode).toBe(HostCommand.GetActiveState);
+
+        connection.respond(DeviceResponse.ActiveStateEvent, text('{"profile":"Other","page":4}'));
+        connection.respond(DeviceResponse.ActiveState, text('{"profile":"Def'), true, 0);
+        connection.respond(DeviceResponse.ActiveState, text('ault","page":1}'), false, 1);
+
+        await expect(response).resolves.toEqual(text('{"profile":"Default","page":1}'));
+        expect(events).toEqual([{ profile: "Other", page: "4" }]);
+    });
+
+    it("delivers an active-state event that arrives before the command ACK", async () => {
+        const { usb, connection } = makeService();
+        await usb.connect();
+        const events = activeEvents(usb);
+        const order: string[] = [];
+        usb.onEvent((event) => {
+            if (event.type === "active-state") {
+                order.push("active");
+            }
+        });
+
+        const rename = usb
+            .command(HostCommand.ProfileRename, text("Default:Renamed"), DeviceResponse.Ack)
+            .then(() => {
+                order.push("ack");
+            });
+        connection.respond(DeviceResponse.ActiveStateEvent, text('{"profile":"Renamed","page":0}'));
+        connection.respond(DeviceResponse.Ack);
+
+        await rename;
+        expect(order).toEqual(["active", "ack"]);
+        expect(events).toEqual([{ profile: "Renamed", page: "0" }]);
+    });
+
+    it("reassembles a multi-frame M-bit active-state event", async () => {
+        const { usb, connection } = makeService();
+        await usb.connect();
+        const events = activeEvents(usb);
+        const payload = text(JSON.stringify({ profile: "P".repeat(64), page: 12 }));
+        expect(payload.length).toBeGreaterThan(60);
+
+        connection.respond(DeviceResponse.ActiveStateEvent, payload.slice(0, 60), true, 0);
+        connection.respond(DeviceResponse.ActiveStateEvent, payload.slice(60), false, 1);
+
+        expect(events).toEqual([{ profile: "P".repeat(64), page: "12" }]);
+    });
+
+    it("rejects malformed events by clearing the state without breaking the link", async () => {
+        const { usb, connection } = makeService();
+        await usb.connect();
+        const events = activeEvents(usb);
+
+        connection.respond(DeviceResponse.ActiveStateEvent, text('{"profile":"Default"}'));
+        connection.respond(DeviceResponse.ActiveStateEvent, text("{not json"));
+
+        expect(events).toEqual([null, null]);
+        expect(usb.connected).toBe(true);
+
+        const ping = usb.command(HostCommand.Ping, new Uint8Array(), DeviceResponse.Ack);
+        connection.respond(DeviceResponse.Ack);
+        await expect(ping).resolves.toBeInstanceOf(Uint8Array);
+    });
+
+    it("keeps 0xA0 action and 0xA1 active-state streams independent and interleaved", async () => {
+        const { usb, connection } = makeService();
+        await usb.connect();
+        const actions: string[] = [];
+        const active = activeEvents(usb);
+        usb.onEvent((event) => {
+            if (event.type === "action-triggered") {
+                actions.push(event.action);
+            }
+        });
+        const longAction = `CMD:${"a".repeat(80)}`;
+
+        const response = usb.command(
+            HostCommand.GetDeviceInfo,
+            new Uint8Array(),
+            DeviceResponse.DeviceInfo,
+        );
+        connection.respond(DeviceResponse.ActionTriggered, text(longAction.slice(0, 60)), true, 0);
+        connection.respond(DeviceResponse.ActiveStateEvent, text('{"profile":"Def'), true, 0);
+        connection.respond(DeviceResponse.ActiveStateEvent, text('ault","page":2}'), false, 1);
+        connection.respond(DeviceResponse.ActionTriggered, text(longAction.slice(60)), false, 1);
+        connection.respond(DeviceResponse.DeviceInfo, text('{"board":"X"}'));
+
+        expect(new TextDecoder().decode(await response)).toBe('{"board":"X"}');
+        expect(actions).toEqual([longAction]);
+        expect(active).toEqual([{ profile: "Default", page: "2" }]);
+    });
+
+    it("clears a truncated active-state stream on its own timeout", async () => {
+        vi.useFakeTimers();
+        const { usb, connection } = makeService({ streamTimeoutMs: 25 });
+        await usb.connect();
+        const events = activeEvents(usb);
+
+        connection.respond(DeviceResponse.ActiveStateEvent, text('{"profile":"Def'), true, 0);
+        await vi.advanceTimersByTimeAsync(24);
+        expect(events).toEqual([]);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(events).toEqual([null]);
+
+        connection.respond(DeviceResponse.ActiveStateEvent, text('{"profile":"Live","page":3}'));
+        expect(events).toEqual([null, { profile: "Live", page: "3" }]);
+    });
+
+    it("resets the active-state stream on disconnect and pulls nothing on connect", async () => {
+        vi.useFakeTimers();
+        const { usb, connection } = makeService({ streamTimeoutMs: 25 });
+        await usb.connect();
+        const events = activeEvents(usb);
+        const connectWrites = connection.writes.map((report) => parseFrame(report).opcode);
+        expect(connectWrites).toEqual([HostCommand.ResetSequence]);
+
+        connection.respond(DeviceResponse.ActiveStateEvent, text('{"profile":"Old'), true, 0);
+        await usb.disconnect();
+        await vi.advanceTimersByTimeAsync(50);
+        expect(events).toEqual([]);
+        expect(vi.getTimerCount()).toBe(0);
+
+        await usb.connect();
+        connection.respond(DeviceResponse.ActiveStateEvent, text('{"profile":"Fresh","page":5}'));
+        expect(events).toEqual([{ profile: "Fresh", page: "5" }]);
     });
 });
 

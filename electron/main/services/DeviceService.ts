@@ -3,11 +3,12 @@ import {
     ErrorCode,
     HostCommand,
     isValidPageId,
+    parseActiveStatePayload,
     type DeviceImageEntry,
     type DeviceInfoPayload,
     type DeviceProfileEntry,
 } from "@shared/protocol";
-import type { DeviceInfo } from "@shared/ipc";
+import type { ActiveState, DeviceInfo } from "@shared/ipc";
 import type { DeckDeleteStatus } from "@shared/delete";
 import type { PageArtifact } from "@shared/artifact";
 import { iconBaseName } from "@shared/icons";
@@ -131,6 +132,30 @@ export class DeviceService {
             protocolVersion: String(raw.protocol_version ?? ""),
             board: String(raw.board ?? ""),
             freeSpaceKb: Number(raw.free_space_kb ?? 0),
+        };
+    }
+
+    /**
+     * Read the profile and page the deck is currently displaying. The response
+     * may arrive as an M-bit stream (a long profile name) and is rejected as a
+     * malformed response when the JSON shape is invalid.
+     */
+    async getActiveState(): Promise<ActiveState> {
+        const payload = await this.usb.command(
+            HostCommand.GetActiveState,
+            new Uint8Array(),
+            DeviceResponse.ActiveState,
+        );
+        const parsed = parseActiveStatePayload(payload);
+        if (!parsed.ok) {
+            throw new DeviceError(
+                `Device returned malformed active state: ${parsed.error}`,
+                DeviceErrorCodes.BadResponse,
+            );
+        }
+        return {
+            profile: parsed.active.profile,
+            page: parsed.active.page === null ? null : String(parsed.active.page),
         };
     }
 

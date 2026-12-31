@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import log from "electron-log/main";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { DeviceInfo } from "@shared/ipc";
+import type { ActiveState, DeviceInfo } from "@shared/ipc";
 import type { DeviceImageEntry, DeviceProfileEntry } from "@shared/protocol";
 import { createPageArtifact } from "@shared/artifact";
 import { crc32Upload } from "@shared/crc32";
@@ -53,10 +53,12 @@ function deviceProfile(
 
 class MockDevice {
     info: DeviceInfo = info();
+    activeState: ActiveState = { profile: "Default", page: "0" };
     profiles: DeviceProfileEntry[] = [];
     images: DeviceImageEntry[] = [];
     calls = { info: 0, profiles: 0, images: 0 };
-    failOn: "info" | "profiles" | "images" | null = null;
+    activeCalls = 0;
+    failOn: "info" | "profiles" | "images" | "active" | null = null;
 
     async getDeviceInfo(): Promise<DeviceInfo> {
         this.calls.info++;
@@ -64,6 +66,14 @@ class MockDevice {
             throw new Error("boom:info");
         }
         return this.info;
+    }
+
+    async getActiveState(): Promise<ActiveState> {
+        this.activeCalls++;
+        if (this.failOn === "active") {
+            throw new Error("boom:active");
+        }
+        return this.activeState;
     }
 
     async listProfiles(): Promise<DeviceProfileEntry[]> {
@@ -138,9 +148,11 @@ describe("DeckSnapshotService", () => {
         const result = await snapshot.snapshot();
 
         expect(device.calls).toEqual({ info: 1, profiles: 1, images: 1 });
+        expect(device.activeCalls).toBe(1);
         expect(scan).toHaveBeenCalledTimes(1);
         expect(loadArtifact).toHaveBeenCalledTimes(2);
         expect(result.info).toEqual(info());
+        expect(result.active).toEqual({ profile: "Default", page: "0" });
         expect(typeof result.planId).toBe("string");
         expect(result.planId).not.toBe("");
         expect(result.plan).toEqual({
@@ -170,6 +182,7 @@ describe("DeckSnapshotService", () => {
         );
         // Building the plan caused no further device reads or library scans.
         expect(device.calls).toEqual({ info: 1, profiles: 1, images: 1 });
+        expect(device.activeCalls).toBe(1);
         expect(scan).toHaveBeenCalledTimes(1);
     });
 
@@ -304,6 +317,7 @@ describe("DeckSnapshotService", () => {
             code: "DEVICE_BUSY",
         });
         expect(device.calls).toEqual({ info: 0, profiles: 0, images: 0 });
+        expect(device.activeCalls).toBe(0);
         expect(scan).not.toHaveBeenCalled();
 
         release(lock);
@@ -468,6 +482,60 @@ describe("DeckSnapshotService", () => {
         expect(failed.plan).toBeNull();
         expect(failed.planId).toBeNull();
         expect(snapshot.planFor(first.planId!)).toBeNull();
+    });
+
+    it("keeps the active state additive to the snapshot and never changes the plan", async () => {
+        storage.createProfile("main");
+        device.profiles = [deviceProfile("main", [{ id: 0, hash: 1 }])];
+        device.activeState = { profile: "Default", page: null };
+
+        const result = await service().snapshot();
+
+        expect(result.active).toEqual({ profile: "Default", page: null });
+        expect(result.plan).not.toBeNull();
+        expect(result.planError).toBeNull();
+        expect(result.planId).not.toBeNull();
+    });
+
+    it("keeps the snapshot and plan when the active-state read fails", async () => {
+        storage.createProfile("main");
+        device.profiles = [deviceProfile("main", [{ id: 0, hash: 1 }])];
+        device.failOn = "active";
+
+        const result = await service().snapshot();
+
+        expect(result.active).toBeNull();
+        expect(result.info).toEqual(info());
+        expect(result.device.profiles).toHaveLength(1);
+        expect(result.inventory).toHaveLength(2);
+        expect(result.plan).not.toBeNull();
+        expect(result.planError).toBeNull();
+        expect(result.planId).not.toBeNull();
+        expect(vi.mocked(log.warn)).toHaveBeenCalledWith(
+            expect.stringContaining("active state unavailable"),
+        );
+    });
+
+    it("treats an absent active-state read as unknown", async () => {
+        const snapshot = service();
+        device.getActiveState = undefined as never;
+
+        const result = await snapshot.snapshot();
+
+        expect(result.active).toBeNull();
+        expect(result.plan).not.toBeNull();
+    });
+
+    it("returns active state null on an offline snapshot", async () => {
+        const snapshot = service();
+        device.activeState = { profile: "Default", page: "3" };
+        const live = await snapshot.snapshot();
+        expect(live.active).toEqual({ profile: "Default", page: "3" });
+
+        connected = false;
+        const offline = await snapshot.snapshot();
+        expect(offline.active).toBeNull();
+        expect(offline.plan).toBeNull();
     });
 
     it("logs a skipped legacy icon from the pure planner decision", async () => {
