@@ -1,6 +1,8 @@
 import { computed, ref, shallowRef, watch } from "vue";
 import { defineStore } from "pinia";
 import type { DeckSnapshot } from "@shared/deckSnapshot";
+import { isFirmwareBusy } from "@shared/firmware";
+import type { FirmwarePhase } from "@shared/firmware";
 import type { ActiveState, DeviceInfo } from "@shared/ipc";
 import { eventChannels, on } from "@/ipc/events";
 import { diffPlanDeletions, diffPlanOperations, planRemovesProfiles } from "@shared/sync";
@@ -27,6 +29,11 @@ import {
     deleteDisabledReason as readDeleteDisabledReason,
 } from "@/device/deviceWrite";
 import { syncAction as readSyncAction } from "@/device/syncAction";
+
+/** Phases in which FirmwareSession holds the DeviceLock. */
+function firmwareOwnsDeck(phase: FirmwarePhase): boolean {
+    return isFirmwareBusy(phase) || phase === "downloading";
+}
 
 /**
  * Device view state: one snapshot holds every piece of deck knowledge (info,
@@ -172,6 +179,21 @@ export const useDeviceStore = defineStore("device", () => {
             }
         }
     }
+
+    // A flash/update owns the deck until FirmwareSession releases DeviceLock.
+    // The deck can reconnect during the return stage, so the reconnect refresh
+    // is refused as busy; pull the snapshot again once the operation ends so
+    // info, the stale banner and the active state catch up without a manual
+    // refresh. Transitions within a running operation do not refresh.
+    watch(
+        () => firmware.state.phase,
+        (phase, previous) => {
+            if (!firmwareOwnsDeck(previous) || firmwareOwnsDeck(phase) || !usb.connected) {
+                return;
+            }
+            void refresh();
+        },
+    );
 
     /** Push the current review plan, then refresh the inventory and plan. */
     async function syncNow(): Promise<boolean> {
