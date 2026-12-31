@@ -81,7 +81,7 @@ export async function teardown() {
 3. Pick the `hello` folder.
 4. Read the warning and confirm.
 
-The plugin should show **Running**. If it shows **Failed**, open its error and fix the code. The app log has the detail under `[plugin:hello]`; **Settings** opens the logs folder.
+The plugin should show **Running**. If it shows **Failed**, open **Logs** on its card to read the error and fix the code. **Settings** opens the logs folder for the persistent app log.
 
 ## 5. Put it on a key
 
@@ -92,9 +92,9 @@ The plugin should show **Running**. If it shows **Failed**, open its error and f
 5. Sync the page to the deck.
 6. Press the key.
 
-The app logs `Hello from my plugin`. Nothing visible happens on the deck because this example only logs. That is the point of the first test.
+Open **Plugins**, choose **Logs** on the Hello card, and press the key. The message `Hello from my plugin` appears in the Logs dialog. Nothing visible happens on the deck because this example only logs. That is the point of the first test.
 
-You can also test without the deck. Open **Plugins**, choose **Commands**, and press **Run** next to the command. The result appears in the dialog.
+You can also test without the deck. Open **Plugins**, choose **Commands**, and press **Run** next to **Say hello**. The result appears in the dialog, and the message also appears in **Logs**.
 
 ## 6. Add a setting
 
@@ -165,7 +165,9 @@ handler: async () => {
 };
 ```
 
-A manual **Run** shows the message. A deck press logs it and the deck continues. If the plugin process crashes, the app restarts it a few times, then shows **Failed** with a **Retry** button.
+The complete example in [examples/plugins/hello](../examples/plugins/hello) has this as its **Throw an error** command (`fail`). Run it from **Commands** and open **Logs**: the Error line appears there with the message. A manual **Run** also shows the message next to the command. A deck press logs it and the deck continues. If the plugin process crashes, the app restarts it a few times, then shows **Failed** with a **Retry** button; the start, restart and failure lines are in **Logs**.
+
+Use **Logs** for `context.log()` lines, anything the plugin prints to stdout or stderr, and these app messages. The dialog has search, a minimum-level filter, Follow and Copy. A `secret` config value is masked as `[redacted]` if it appears in a log line, but masking is exact-match only: never log a secret or a transformed version of one.
 
 ## 9. Replace and remove
 
@@ -175,8 +177,8 @@ To remove a plugin, use the trash button on its row. The app warns about pages t
 
 ## Where to go next
 
-- [Plugin API](plugin-api.md) has every manifest field, context member, config kind, limit and routing rule.
-- [examples/plugins/hello](../examples/plugins/hello) is a complete plugin with two commands and one setting.
-- The **Commands** dialog in the Plugins view runs a handler without a key.
+- [Plugin API](plugin-api.md) has every manifest field, context member, config kind, limit and routing rule, including log limits and secret masking.
+- [examples/plugins/hello](../examples/plugins/hello) is a complete plugin with two commands (`greet` and `fail`) and one setting.
+- The **Commands** dialog in the Plugins view runs a handler without a key; **Logs** on the same card shows its messages and errors.
 
 Plugins run with the same access as the app. They can read and write files, use the network and start programs. Install only code you trust.
