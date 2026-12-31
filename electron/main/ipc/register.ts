@@ -61,6 +61,7 @@ export interface IpcServices {
         | "remove"
         | "getConfig"
         | "setConfig"
+        | "logs"
     >;
     commands: Pick<CommandRouter, "invoke">;
 }
@@ -129,6 +130,7 @@ function createUseCases(services: IpcServices): IpcUseCases {
         [channels.plugins.getConfig]: ({ handle }) => plugins.getConfig(handle),
         [channels.plugins.setConfig]: ({ handle, values }) => plugins.setConfig(handle, values),
         [channels.plugins.invoke]: ({ handle, command }) => commands.invoke(handle, command),
+        [channels.plugins.logs]: ({ handle }) => plugins.logs(handle),
 
         [channels.updater.state]: () => {
             throw new Error("not implemented (Step 5)");

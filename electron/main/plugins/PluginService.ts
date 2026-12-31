@@ -1,7 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import log from "electron-log/main";
-import { PLUGIN_API_VERSION, isPluginHandle, sanitizePluginConfig } from "@shared/plugins";
+import {
+    PLUGIN_API_VERSION,
+    PLUGIN_LOG_MAX_LINE_LENGTH,
+    isPluginHandle,
+    sanitizePluginConfig,
+} from "@shared/plugins";
 import type {
     PluginCommand,
     PluginConfigValues,
@@ -12,10 +17,15 @@ import type {
     PluginConfigSnapshot,
     PluginEventPayload,
     PluginInspectResult,
+    PluginLogEntry,
+    PluginLogLevel,
+    PluginLogSnapshot,
+    PluginLogSource,
     PluginMeta,
 } from "@shared/ipc";
 import type { StorageService } from "../services/StorageService";
 import { errorText, type ToastNotifier } from "../services/NotificationPort";
+import { maskSecrets, PluginLogBuffer, splitLogLines, truncateLogLine } from "./PluginLogBuffer";
 import { readInstalledIcon, readInstalledManifest, readPluginFolder } from "./manifest";
 
 /**
@@ -53,7 +63,14 @@ export interface PluginServiceHost {
 export type PluginServiceHostEvent =
     | { type: "status"; handle: string; status: PluginStatus; error: string | null }
     | { type: "registrations"; handle: string }
-    | { type: "log"; handle: string; level: "debug" | "info" | "warn" | "error"; message: string };
+    | {
+          type: "log";
+          handle: string;
+          level: PluginLogLevel;
+          message: string;
+          source: PluginLogSource;
+      }
+    | { type: "stream-end"; handle: string; source: "stdout" | "stderr" };
 
 export interface PluginServiceDialogs {
     /** Native folder picker; `null` when cancelled. */
@@ -85,6 +102,112 @@ function messageOf(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
 }
 
+function secretValuesOf(
+    fields: readonly { key: string; kind: string }[],
+    values: PluginConfigValues,
+): string[] {
+    const secrets: string[] = [];
+    for (const field of fields) {
+        if (field.kind !== "secret") {
+            continue;
+        }
+        const value = values[field.key];
+        if (typeof value === "string" && value !== "") {
+            secrets.push(value);
+        }
+    }
+    return secrets;
+}
+
+interface StreamState {
+    pending: string;
+    /** The rest of an already truncated physical line is being dropped. */
+    discarding: boolean;
+    /** Recent discarded text, kept to recognise a secret crossing a chunk boundary. */
+    discardTail: string;
+}
+
+function maxSecretLength(secrets: readonly string[]): number {
+    return secrets.reduce((max, secret) => Math.max(max, secret.length), 0);
+}
+
+/**
+ * Ranges of `text` occupied by a complete secret occurrence or by a suffix
+ * that matches the start of a secret and may continue in the next chunk.
+ */
+function secretIntervals(text: string, secrets: readonly string[]): Array<[number, number]> {
+    const intervals: Array<[number, number]> = [];
+    for (const secret of secrets) {
+        if (secret === "") {
+            continue;
+        }
+        let from = 0;
+        for (;;) {
+            const index = text.indexOf(secret, from);
+            if (index === -1) {
+                break;
+            }
+            intervals.push([index, index + secret.length]);
+            from = index + 1;
+        }
+        const maxPrefix = Math.min(secret.length - 1, text.length);
+        for (let length = maxPrefix; length > 0; length -= 1) {
+            if (text.endsWith(secret.slice(0, length))) {
+                intervals.push([text.length - length, text.length]);
+                break;
+            }
+        }
+    }
+    return intervals;
+}
+
+function insideIntervals(position: number, intervals: readonly [number, number][]): boolean {
+    return intervals.some(([start, end]) => position >= start && position < end);
+}
+
+/**
+ * Last newline in `text` that can be emitted without cutting through an
+ * occurrence of a secret (complete, or a suffix that may continue in the next
+ * chunk). `-1` when no boundary is safe yet.
+ */
+function lastSafeStreamNewline(text: string, secrets: readonly string[]): number {
+    const intervals = secretIntervals(text, secrets);
+    let cut = -1;
+    for (let index = text.indexOf("\n"); index !== -1; index = text.indexOf("\n", index + 1)) {
+        if (!insideIntervals(index, intervals)) {
+            cut = index;
+        }
+    }
+    return cut;
+}
+
+/** First newline in `text` outside every secret interval; `-1` when none is safe. */
+function firstSafeStreamNewline(text: string, secrets: readonly string[]): number {
+    const intervals = secretIntervals(text, secrets);
+    for (let index = text.indexOf("\n"); index !== -1; index = text.indexOf("\n", index + 1)) {
+        if (!insideIntervals(index, intervals)) {
+            return index;
+        }
+    }
+    return -1;
+}
+
+/**
+ * Largest cap position at or below `limit` that does not split a complete or
+ * partial secret occurrence.
+ */
+function safeCapLength(text: string, secrets: readonly string[], limit: number): number {
+    const intervals = secretIntervals(text, secrets);
+    let cut = Math.min(limit, text.length);
+    for (;;) {
+        const containing = intervals.find(([start, end]) => cut > start && cut < end);
+        if (containing === undefined) {
+            return cut;
+        }
+        cut = containing[0];
+    }
+}
+
 function readJsonFile(file: string): unknown {
     if (!fs.existsSync(file)) {
         return {};
@@ -104,6 +227,9 @@ export class PluginService {
     private readonly notify: ToastNotifier | undefined;
     private readonly entries = new Map<string, InstalledPlugin>();
     private readonly listeners = new Set<(event: PluginEventPayload) => void>();
+    private readonly logBuffer = new PluginLogBuffer();
+    private readonly secrets = new Map<string, string[]>();
+    private readonly streams = new Map<string, StreamState>();
 
     constructor(options: PluginServiceOptions) {
         this.storage = options.storage;
@@ -129,12 +255,19 @@ export class PluginService {
                     this.emit({ type: "registrations" });
                     return;
                 case "log":
-                    this.emit({
-                        type: "log",
-                        handle: event.handle,
-                        level: event.level,
-                        message: event.message,
-                    });
+                    if (event.source === "stdout" || event.source === "stderr") {
+                        this.recordStreamChunk(
+                            event.handle,
+                            event.level,
+                            event.source,
+                            event.message,
+                        );
+                    } else {
+                        this.recordLog(event.handle, event.level, event.message, event.source);
+                    }
+                    return;
+                case "stream-end":
+                    this.flushStream(event.handle, event.source);
                     return;
                 default:
                     return;
@@ -274,10 +407,13 @@ export class PluginService {
         if (!exists) {
             this.storage.setPluginEnabled(handle, true);
         }
-        log.info(
-            `[plugin:${handle}] ${exists ? "replaced" : "installed"} version ${source.manifest.version}`,
-        );
         this.discover();
+        this.recordLog(
+            handle,
+            "info",
+            `${exists ? "replaced" : "installed"} version ${source.manifest.version}`,
+            "host",
+        );
         if (this.storage.isPluginEnabled(handle)) {
             await this.start(handle);
         }
@@ -303,7 +439,11 @@ export class PluginService {
         fs.rmSync(this.storage.pluginDir(handle), { recursive: true, force: true });
         this.storage.removePluginEnabled(handle);
         this.entries.delete(handle);
-        log.info(`[plugin:${handle}] removed`);
+        this.logBuffer.clear(handle);
+        this.secrets.delete(handle);
+        this.streams.delete(`${handle}\0stdout`);
+        this.streams.delete(`${handle}\0stderr`);
+        this.recordLog(handle, "info", "removed", "host");
         this.emit({ type: "registrations" });
     }
 
@@ -342,6 +482,162 @@ export class PluginService {
         await this.host.restart(this.specFor(entry));
     }
 
+    /** One plugin's bounded log snapshot. Works for stopped and failed plugins. */
+    logs(handle: string): PluginLogSnapshot {
+        this.discover();
+        this.requireEntry(handle);
+        return this.logBuffer.snapshot(handle);
+    }
+
+    /**
+     * Buffer raw stdout/stderr chunks until complete lines can be emitted
+     * without cutting a secret. Masking and truncation happen in `recordLog`.
+     */
+    private recordStreamChunk(
+        handle: string,
+        level: PluginLogLevel,
+        source: "stdout" | "stderr",
+        chunk: string,
+    ): void {
+        const key = `${handle}\0${source}`;
+        let state = this.streams.get(key);
+        if (state === undefined) {
+            state = { pending: "", discarding: false, discardTail: "" };
+            this.streams.set(key, state);
+        }
+        if (chunk === "") {
+            return;
+        }
+        let text = chunk;
+        if (state.discarding) {
+            const secrets = this.secretsFor(handle);
+            const maxSecret = maxSecretLength(secrets);
+            const combined = state.discardTail + text;
+            const newline = firstSafeStreamNewline(combined, secrets);
+            if (newline === -1) {
+                state.discardTail = maxSecret > 0 ? combined.slice(-maxSecret) : "";
+                return;
+            }
+            state.discarding = false;
+            state.discardTail = "";
+            text = combined.slice(newline + 1);
+            if (text === "") {
+                return;
+            }
+        }
+        state.pending += text;
+        this.drainStream(handle, level, source, state);
+    }
+
+    private drainStream(
+        handle: string,
+        level: PluginLogLevel,
+        source: "stdout" | "stderr",
+        state: StreamState,
+    ): void {
+        for (;;) {
+            const secrets = this.secretsFor(handle);
+            const maxSecret = maxSecretLength(secrets);
+            const window = PLUGIN_LOG_MAX_LINE_LENGTH + maxSecret + 1;
+            const cut = lastSafeStreamNewline(state.pending, secrets);
+            if (cut !== -1) {
+                const emit = state.pending.slice(0, cut + 1);
+                state.pending = state.pending.slice(cut + 1);
+                this.recordLog(handle, level, emit, source);
+                continue;
+            }
+            if (state.pending.length < window) {
+                return;
+            }
+            const cap = safeCapLength(state.pending, secrets, window);
+            if (cap <= 0) {
+                return;
+            }
+            const prefix = state.pending.slice(0, cap);
+            const rest = state.pending.slice(cap);
+            this.recordLog(handle, level, prefix, source);
+            const newline = firstSafeStreamNewline(rest, secrets);
+            if (newline === -1) {
+                state.pending = "";
+                state.discarding = true;
+                state.discardTail = maxSecret > 0 ? rest.slice(-maxSecret) : "";
+                return;
+            }
+            state.pending = rest.slice(newline + 1);
+            if (state.pending === "") {
+                return;
+            }
+        }
+    }
+
+    private flushStream(handle: string, source: "stdout" | "stderr"): void {
+        const key = `${handle}\0${source}`;
+        const state = this.streams.get(key);
+        if (state === undefined) {
+            return;
+        }
+        this.streams.delete(key);
+        if (state.pending !== "") {
+            this.recordLog(handle, source === "stdout" ? "info" : "error", state.pending, source);
+        }
+    }
+
+    /**
+     * The single log sink for a plugin: mask current secret values, split and
+     * truncate through the ring buffer, write each line to electron-log and
+     * emit the `plugin:event` log payload.
+     */
+    recordLog(
+        handle: string,
+        level: PluginLogLevel,
+        message: string,
+        source: PluginLogSource = "host",
+    ): PluginLogEntry[] {
+        const secrets = this.secretsFor(handle);
+        if (!this.entries.has(handle)) {
+            // Router diagnostics can name a handle that is not installed.
+            // Keep them in main.log without growing an unowned ring buffer.
+            for (const raw of splitLogLines(maskSecrets(message, secrets))) {
+                this.writeLogLine(handle, level, truncateLogLine(raw));
+            }
+            return [];
+        }
+        const entries = this.logBuffer.record(handle, { level, source, message, secrets });
+        for (const entry of entries) {
+            this.writeLogLine(handle, level, entry.message);
+            this.emit({ type: "log", handle, ...entry });
+        }
+        return entries;
+    }
+
+    private writeLogLine(handle: string, level: PluginLogLevel, message: string): void {
+        const line = `[plugin:${handle}] ${message}`;
+        if (level === "error") {
+            log.error(line);
+        } else if (level === "warn") {
+            log.warn(line);
+        } else if (level === "debug") {
+            log.debug(line);
+        } else {
+            log.info(line);
+        }
+    }
+
+    private secretsFor(handle: string): string[] {
+        const cached = this.secrets.get(handle);
+        if (cached !== undefined) {
+            return cached;
+        }
+        const entry = this.entries.get(handle);
+        if (entry === undefined) {
+            return [];
+        }
+        const snapshot = this.readConfig(entry);
+        const secrets = secretValuesOf(snapshot.fields, snapshot.values);
+        this.secrets.set(handle, secrets);
+        return secrets;
+    }
+
     getConfig(handle: string): PluginConfigSnapshot {
         this.discover();
         const entry = this.requireEntry(handle);
@@ -365,7 +661,8 @@ export class PluginService {
             this.storage.pluginConfigPath(handle),
             JSON.stringify(sanitized.values, null, 2) + "\n",
         );
-        log.info(`[plugin:${handle}] config saved`);
+        this.secrets.set(handle, secretValuesOf(fields, sanitized.values));
+        this.recordLog(handle, "info", "config saved", "host");
         if (this.storage.isPluginEnabled(handle) && entry.manifest !== null) {
             await this.host.restart(this.specFor(entry));
         }
@@ -382,7 +679,12 @@ export class PluginService {
             try {
                 await this.start(entry.handle);
             } catch (error) {
-                log.warn(`[plugin:${entry.handle}] could not start: ${messageOf(error)}`);
+                this.recordLog(
+                    entry.handle,
+                    "warn",
+                    `could not start: ${messageOf(error)}`,
+                    "host",
+                );
             }
         }
     }
@@ -414,6 +716,9 @@ export class PluginService {
 
     /** Read `<pluginsDir>` and rebuild the entry map. */
     discover(): void {
+        // A replace or an external config.json change can alter secret fields
+        // or defaults; rebuild the mask list on the next log line.
+        this.secrets.clear();
         const dir = this.storage.pluginsDir();
         if (!fs.existsSync(dir)) {
             this.entries.clear();

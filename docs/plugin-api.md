@@ -89,7 +89,7 @@ export async function teardown() {
 | `context.dataDir`                                   | Absolute path to `plugins/<handle>/data/`, created before `setup`. |
 | `context.getConfig()`                               | Current config values, as a plain object keyed by field.           |
 | `context.registerCommand(name, { title, handler })` | Register one command. `title` is optional.                         |
-| `context.log(level, message)`                       | `debug`, `info`, `warn` or `error`. Goes to the app log.           |
+| `context.log(level, message)`                       | `debug`, `info`, `warn` or `error`. Goes to the app log and Logs.  |
 
 A handler takes no arguments, may return a promise, and runs one at a time per plugin. Errors are caught and logged, and the Plugins view shows them when a command is run by hand. A handler that exceeds ten seconds frees the queue and keeps running; the host does not kill it.
 
@@ -124,13 +124,16 @@ A `secret` field is masked in the form and stored as plaintext. The form says so
 
 A plugin is `stopped` when disabled, `starting` while `setup` runs, `running` once it resolves, and `failed` after a setup error or three failed restarts.
 
-| Limit                  | Value                             |
-| ---------------------- | --------------------------------- |
-| setup                  | 5 seconds                         |
-| teardown               | 2 seconds                         |
-| pending commands       | 16, newest dropped when full      |
-| handler                | 10 seconds before the queue frees |
-| restarts after an exit | 3, at 1s, 2s and 4s               |
+| Limit                  | Value                                                 |
+| ---------------------- | ----------------------------------------------------- |
+| setup                  | 5 seconds                                             |
+| teardown               | 2 seconds                                             |
+| pending commands       | 16, newest dropped when full                          |
+| handler                | 10 seconds before the queue frees                     |
+| restarts after an exit | 3, at 1s, 2s and 4s                                   |
+| log entries per plugin | 500, oldest evicted when full                         |
+| log line length        | 2000 characters, truncated with `… (truncated)`       |
+| log retention          | current app session only; `main.log` rotates at 1 MiB |
 
 ## Routing
 
@@ -140,7 +143,23 @@ An event carries no key, page or profile. A handler cannot tell which key was pr
 
 ## Debugging
 
-The Plugins view shows each plugin's status and last error, its registered commands, and a Run button for each command. That button calls the same path as a deck press. Logs go to the app log with a `[plugin:<handle>]` prefix; Settings has a button that opens the logs folder. There is no log viewer yet.
+The Plugins view shows each plugin's status and last error, its registered commands, and a Run button for each command. That button calls the same path as a deck press. Every plugin card also has a **Logs** button that opens the plugin's session messages in the app.
+
+The Logs dialog shows, for one plugin in the current app session:
+
+- `context.log(level, message)` lines. Unknown levels fall back to `info`; non-string messages are stringified.
+- Output from the plugin process's stdout and stderr, including `console.log`, `console.error` and uncaught stack traces. stdout reads as Info and stderr as Error. Lines are split on newlines, a trailing partial line is flushed when the process exits, and an unterminated line is capped at the line limit.
+- Host lines for starting, started, stopped, setup failure or timeout, unexpected exit and restart delay, final failure, teardown timeout, and command-router diagnostics: dropped commands, queue full, command failure or timeout. Host lines contain no config values.
+
+Messages are split into single lines and truncated at 2000 characters with `… (truncated)` after masking. The main process keeps the last 500 entries per plugin; when older entries were evicted the dialog says "Older entries are not shown." Stopping, disabling or failing a plugin keeps its buffer visible; a successful remove clears the in-memory log and its counters; replacing an installed handle keeps its history. The viewer is current session only: after an app restart it starts empty.
+
+The dialog has a search field, a minimum-level filter (`All levels`, `Info and above`, `Warnings and above`, `Errors only`), Follow (auto-scroll as new lines arrive; scrolling away from the bottom turns it off) and Copy, which copies the filtered lines in display order as `[HH:MM:SS] [LEVEL] message` with an uppercase level label. A stopped plugin shows a note that starting it will show new messages. A failed plugin shows its error above the toolbar. A load failure appears inline with a Try again button.
+
+All plugin lines still go to `logs/main.log` with a `[plugin:<handle>]` prefix, masked and truncated the same way. `main.log` is the persistent record: electron-log's existing 1 MiB rotation to `main.old.log` is unchanged. Settings has a button that opens the logs folder.
+
+Secret masking: before buffering, writing `main.log` or sending a live line, the main process replaces every exact occurrence of each non-empty `secret` config value of that plugin with `[redacted]`. Config values and the `init` message are never logged. Masking is exact-match only: a secret that the plugin transforms, encodes or reconstructs cannot be masked reliably. Never log secrets.
+
+The tutorial walks through installing the example and reading its Logs: [Build your first plugin](plugin-development.md).
 
 ## Security
 

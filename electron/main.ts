@@ -325,6 +325,7 @@ app.whenReady().then(async () => {
         launcher: () =>
             utilityProcess.fork(pluginRuntimePath(), [], {
                 serviceName: "LucydDeck Plugin",
+                stdio: ["ignore", "pipe", "pipe"],
             }),
     });
     const plugins = new PluginService({
@@ -348,6 +349,7 @@ app.whenReady().then(async () => {
         usb,
         target: host,
         notify: (level, message) => broadcastEvent(eventChannels.toast, { level, message }),
+        logLine: (handle, level, message) => plugins.recordLog(handle, level, message, "host"),
     });
     const sync = new SyncExecutor(device, fileTransfer, {
         lock: deviceLock,

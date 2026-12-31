@@ -293,10 +293,31 @@ export interface SyncProgressPayload {
 
 export type PluginLogLevel = "debug" | "info" | "warn" | "error";
 
+export type PluginLogSource = "plugin" | "host" | "stdout" | "stderr";
+
+export interface PluginLogEntry {
+    /** Monotonic per handle; starts at 1 for the app lifetime. */
+    seq: number;
+    /** Epoch milliseconds, assigned in main when the line arrives. */
+    timestamp: number;
+    level: PluginLogLevel;
+    source: PluginLogSource;
+    /** One line, at most 2000 characters, secrets masked. */
+    message: string;
+}
+
+export interface PluginLogSnapshot {
+    handle: string;
+    entries: PluginLogEntry[];
+    dropped: number;
+}
+
+export type PluginLogEvent = { type: "log"; handle: string } & PluginLogEntry;
+
 export type PluginEventPayload =
     | { type: "status"; handle: string; status: PluginStatus; error: string | null }
     | { type: "registrations" }
-    | { type: "log"; handle: string; level: PluginLogLevel; message: string };
+    | PluginLogEvent;
 
 // ---------------------------------------------------------------------------
 // Channel map (single source of truth).
@@ -507,6 +528,10 @@ export const channelMap = {
         invoke: defineChannel<void>()(
             "plugins:invoke",
             (handle: string, command: string): PluginInvokeRequest => ({ handle, command }),
+        ),
+        logs: defineChannel<PluginLogSnapshot>()(
+            "plugins:logs",
+            (handle: string): PluginHandleRequest => ({ handle }),
         ),
     },
     updater: {

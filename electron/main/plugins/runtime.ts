@@ -155,7 +155,6 @@ async function runHandler(id: number, command: string): Promise<void> {
         await handler();
         post({ type: "result", id, ok: true });
     } catch (error) {
-        logToHost("error", `A command failed: ${errorMessage(error)}`);
         post({ type: "result", id, ok: false, error: errorMessage(error) });
     }
 }

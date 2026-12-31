@@ -164,6 +164,14 @@ _Avoid_: Settings, preferences, options
 Where a plugin's process is: stopped, starting, running or failed. A failed plugin stays installed and enabled.
 _Avoid_: State (when the meaning is status), health
 
+**Plugin log**:
+The current app session's messages for one plugin, collected in the main process and shown in the Logs dialog in the Plugins view. Not written to per-plugin files; the persistent record is the app's `main.log`.
+_Avoid_: Log file, history (for session logs)
+
+**Plugin log entry**:
+One single-line message in a plugin log: sequence number, timestamp, level, source (plugin, host, stdout or stderr) and masked, truncated text. The main process keeps the last 500 per plugin.
+_Avoid_: Log line, log record (when naming the model)
+
 **Plugin data folder**:
 The `data/` folder the host creates inside a plugin folder for files the plugin keeps. Removing the plugin removes it too.
 _Avoid_: Storage, workspace, cache

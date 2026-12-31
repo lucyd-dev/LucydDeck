@@ -99,6 +99,14 @@ describe("plugin runtime", () => {
                 error: "The hello plugin failed on purpose",
             }),
         );
+        // The router owns the single host error line; the runtime only returns the result.
+        expect(
+            port.messages.some(
+                (message) =>
+                    (message as { type?: unknown }).type === "log" &&
+                    String((message as { message?: unknown }).message).includes("A command failed"),
+            ),
+        ).toBe(false);
 
         port.send({ type: "teardown" });
         await vi.waitFor(() =>
