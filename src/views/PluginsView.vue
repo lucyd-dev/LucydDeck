@@ -7,6 +7,7 @@ import {
     Plug,
     Plus,
     RefreshCw,
+    ScrollText,
     Settings2,
     Terminal,
     Trash2,
@@ -21,6 +22,7 @@ import IconButton from "@/components/ui/IconButton.vue";
 import LoadingState from "@/components/ui/LoadingState.vue";
 import Switch from "@/components/ui/Switch.vue";
 import PluginConfigDialog from "@/components/plugins/PluginConfigDialog.vue";
+import PluginLogDialog from "@/components/plugins/PluginLogDialog.vue";
 import { useAppStore } from "@/stores/appStore";
 import { usePluginStore } from "@/stores/pluginStore";
 
@@ -38,6 +40,7 @@ const configSaving = ref(false);
 const configError = ref<string | null>(null);
 
 const commandsHandle = ref<string | null>(null);
+const logsHandle = ref<string | null>(null);
 const runResults = ref<Record<string, CommandRunResult>>({});
 const runningCommand = ref<string | null>(null);
 
@@ -54,6 +57,10 @@ interface CommandRow {
 
 const commandsPlugin = computed<PluginMeta | null>(() =>
     commandsHandle.value === null ? null : (store.find(commandsHandle.value) ?? null),
+);
+
+const logsPlugin = computed<PluginMeta | null>(() =>
+    logsHandle.value === null ? null : (store.find(logsHandle.value) ?? null),
 );
 
 const commandRows = computed<CommandRow[]>(() => {
@@ -186,6 +193,17 @@ function openCommands(plugin: PluginMeta): void {
 
 function closeCommands(): void {
     commandsHandle.value = null;
+}
+
+function openLogs(plugin: PluginMeta): void {
+    logsHandle.value = plugin.handle;
+}
+
+function closeLogs(): void {
+    if (logsHandle.value !== null) {
+        store.cancelLogLoad(logsHandle.value);
+    }
+    logsHandle.value = null;
 }
 
 async function runCommand(plugin: PluginMeta, command: string): Promise<void> {
@@ -322,6 +340,11 @@ function closeInspect(): void {
                         <Button size="sm" @click="openCommands(plugin)">
                             <Terminal :size="12" />
                             <span>Commands</span>
+                        </Button>
+
+                        <Button size="sm" variant="secondary" @click="openLogs(plugin)">
+                            <ScrollText :size="12" />
+                            <span>Logs</span>
                         </Button>
 
                         <Button
@@ -478,6 +501,13 @@ function closeInspect(): void {
                 </Button>
             </template>
         </Dialog>
+
+        <PluginLogDialog
+            v-if="logsPlugin"
+            :key="logsPlugin.handle"
+            :plugin="logsPlugin"
+            @close="closeLogs"
+        />
 
         <PluginConfigDialog
             v-if="configSnapshot"
