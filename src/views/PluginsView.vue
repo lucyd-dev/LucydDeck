@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import {
     AlertTriangle,
     Check,
@@ -62,6 +62,12 @@ const commandsPlugin = computed<PluginMeta | null>(() =>
 const logsPlugin = computed<PluginMeta | null>(() =>
     logsHandle.value === null ? null : (store.find(logsHandle.value) ?? null),
 );
+
+watch(logsPlugin, (plugin) => {
+    if (plugin === null && logsHandle.value !== null) {
+        closeLogs();
+    }
+});
 
 const commandRows = computed<CommandRow[]>(() => {
     const plugin = commandsPlugin.value;

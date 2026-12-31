@@ -302,6 +302,40 @@ describe("pluginStore", () => {
             expect(entries).toHaveLength(500);
             expect(entries[0]?.seq).toBe(6);
             expect(entries.at(-1)?.seq).toBe(505);
+            expect(store.logDropped.hello).toBe(5);
+        });
+
+        it("counts live evictions without double-counting a snapshot", async () => {
+            const snapshotEntries: PluginLogEntry[] = [];
+            for (let seq = 1; seq <= 500; seq += 1) {
+                snapshotEntries.push({
+                    seq,
+                    timestamp: 1000 + seq,
+                    level: "info",
+                    source: "host",
+                    message: `line ${seq}`,
+                });
+            }
+            vi.mocked(pluginsClient.logs).mockResolvedValue({
+                ok: true,
+                data: { handle: "hello", entries: snapshotEntries, dropped: 3 },
+            });
+            const store = usePluginStore();
+            await store.init();
+            await store.loadLogs("hello");
+            expect(store.logDropped.hello).toBe(3);
+
+            emitLog("hello", "info", "line 501", { seq: 501 });
+            expect(store.logEntries.hello).toHaveLength(500);
+            expect(store.logEntries.hello?.[0]?.seq).toBe(2);
+            expect(store.logDropped.hello).toBe(4);
+
+            vi.mocked(pluginsClient.logs).mockResolvedValue({
+                ok: true,
+                data: { handle: "hello", entries: store.logEntries.hello ?? [], dropped: 4 },
+            });
+            await store.loadLogs("hello");
+            expect(store.logDropped.hello).toBe(4);
         });
 
         it("merges a snapshot with in-flight live entries without gaps or duplicates", async () => {

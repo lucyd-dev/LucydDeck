@@ -348,7 +348,7 @@ describe("PluginHost", () => {
         );
     }
 
-    it("captures chunked stdout and stderr lines and flushes partial lines on exit", async () => {
+    it("forwards decoded stdout and stderr chunks and signals stream end on exit", async () => {
         const events: PluginHostEvent[] = [];
         host.onEvent((event) => events.push(event));
         host.start(spec);
@@ -358,31 +358,49 @@ describe("PluginHost", () => {
         proc.stdout.write("world\nsecond line without newline");
         proc.stderr.write("oops\r\n");
 
-        expect(logEvents(events)).toEqual([
-            {
-                type: "log",
-                handle: "hello",
-                level: "info",
-                source: "stdout",
-                message: "hello world",
-            },
-            {
-                type: "log",
-                handle: "hello",
-                level: "error",
-                source: "stderr",
-                message: "oops",
-            },
-        ]);
-
-        proc.exit(1);
-        const flushed = logEvents(events).find(
-            (event) => event.message === "second line without newline",
-        );
-        expect(flushed).toMatchObject({
-            source: "stdout",
+        const stdout = logEvents(events)
+            .filter((event) => event.source === "stdout")
+            .map((event) => event.message)
+            .join("");
+        const stderr = logEvents(events)
+            .filter((event) => event.source === "stderr")
+            .map((event) => event.message)
+            .join("");
+        expect(stdout).toBe("hello world\nsecond line without newline");
+        expect(stderr).toBe("oops\r\n");
+        expect(logEvents(events).filter((event) => event.source === "stdout")[0]).toMatchObject({
             level: "info",
         });
+        expect(logEvents(events).find((event) => event.source === "stderr")).toMatchObject({
+            level: "error",
+        });
+
+        proc.exit(1);
+        expect(events.filter((event) => event.type === "stream-end")).toEqual([
+            { type: "stream-end", handle: "hello", source: "stdout" },
+            { type: "stream-end", handle: "hello", source: "stderr" },
+        ]);
+    });
+
+    it("decodes UTF-8 across split Buffer chunks without replacement characters", () => {
+        const events: PluginHostEvent[] = [];
+        host.onEvent((event) => events.push(event));
+        host.start(spec);
+        const proc = last();
+        events.length = 0;
+        const bytes = Buffer.from("grüße 😀\n", "utf8");
+        // Split inside the two-byte ü and the four-byte emoji.
+        const umlaut = bytes.indexOf(Buffer.from("ü", "utf8"));
+        const emoji = bytes.indexOf(Buffer.from("😀", "utf8"));
+        proc.stdout.write(bytes.subarray(0, umlaut + 1));
+        proc.stdout.write(bytes.subarray(umlaut + 1, emoji + 2));
+        proc.stdout.write(bytes.subarray(emoji + 2));
+        const text = logEvents(events)
+            .filter((event) => event.source === "stdout")
+            .map((event) => event.message)
+            .join("");
+        expect(text).toBe("grüße 😀\n");
+        expect(text).not.toContain("\uFFFD");
     });
 
     it("emits host lifecycle log events without direct per-plugin log writes", async () => {
@@ -456,19 +474,23 @@ describe("PluginHost", () => {
         first.stdout.write("stale line\n");
         second.stdout.write("fresh line\n");
 
-        expect(logEvents(events).map((event) => event.message)).toEqual(["fresh line"]);
+        expect(logEvents(events).map((event) => event.message)).toEqual(["fresh line\n"]);
     });
 
-    it("caps an unterminated output line at the line limit", async () => {
+    it("forwards an unterminated output line without truncating before the sink", async () => {
         const events: PluginHostEvent[] = [];
         host.onEvent((event) => events.push(event));
         host.start(spec);
         const proc = last();
         proc.stdout.write("x".repeat(5000));
         proc.exit(1);
-        const lines = logEvents(events).filter((event) => event.source === "stdout");
-        expect(lines).toHaveLength(1);
-        expect(lines[0]!.message.length).toBeLessThanOrEqual(2001);
+        const text = logEvents(events)
+            .filter((event) => event.source === "stdout")
+            .map((event) => event.message)
+            .join("");
+        expect(text).toBe("x".repeat(5000));
+        expect(events).toContainEqual({ type: "stream-end", handle: "hello", source: "stdout" });
+        expect(events).toContainEqual({ type: "stream-end", handle: "hello", source: "stderr" });
     });
 
     it("stops every process on demand", async () => {

@@ -1,7 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import log from "electron-log/main";
-import { PLUGIN_API_VERSION, isPluginHandle, sanitizePluginConfig } from "@shared/plugins";
+import {
+    PLUGIN_API_VERSION,
+    PLUGIN_LOG_MAX_LINE_LENGTH,
+    isPluginHandle,
+    sanitizePluginConfig,
+} from "@shared/plugins";
 import type {
     PluginCommand,
     PluginConfigValues,
@@ -64,7 +69,8 @@ export type PluginServiceHostEvent =
           level: PluginLogLevel;
           message: string;
           source: PluginLogSource;
-      };
+      }
+    | { type: "stream-end"; handle: string; source: "stdout" | "stderr" };
 
 export interface PluginServiceDialogs {
     /** Native folder picker; `null` when cancelled. */
@@ -113,6 +119,50 @@ function secretValuesOf(
     return secrets;
 }
 
+interface StreamState {
+    pending: string;
+    /** The rest of an already truncated physical line is being dropped. */
+    discarding: boolean;
+}
+
+/**
+ * Last newline in `text` that can be emitted without cutting through an
+ * occurrence of a secret (complete, or a suffix that may continue in the next
+ * chunk). `-1` when no boundary is safe yet.
+ */
+function lastSafeStreamNewline(text: string, secrets: readonly string[]): number {
+    const intervals: Array<[number, number]> = [];
+    for (const secret of secrets) {
+        if (secret === "") {
+            continue;
+        }
+        let from = 0;
+        for (;;) {
+            const index = text.indexOf(secret, from);
+            if (index === -1) {
+                break;
+            }
+            intervals.push([index, index + secret.length]);
+            from = index + 1;
+        }
+        const maxPrefix = Math.min(secret.length - 1, text.length);
+        for (let length = maxPrefix; length > 0; length -= 1) {
+            if (text.endsWith(secret.slice(0, length))) {
+                intervals.push([text.length - length, text.length]);
+                break;
+            }
+        }
+    }
+    let cut = -1;
+    for (let index = text.indexOf("\n"); index !== -1; index = text.indexOf("\n", index + 1)) {
+        const inside = intervals.some(([start, end]) => index >= start && index < end);
+        if (!inside) {
+            cut = index;
+        }
+    }
+    return cut;
+}
+
 function readJsonFile(file: string): unknown {
     if (!fs.existsSync(file)) {
         return {};
@@ -134,6 +184,7 @@ export class PluginService {
     private readonly listeners = new Set<(event: PluginEventPayload) => void>();
     private readonly logBuffer = new PluginLogBuffer();
     private readonly secrets = new Map<string, string[]>();
+    private readonly streams = new Map<string, StreamState>();
 
     constructor(options: PluginServiceOptions) {
         this.storage = options.storage;
@@ -159,7 +210,19 @@ export class PluginService {
                     this.emit({ type: "registrations" });
                     return;
                 case "log":
-                    this.recordLog(event.handle, event.level, event.message, event.source);
+                    if (event.source === "stdout" || event.source === "stderr") {
+                        this.recordStreamChunk(
+                            event.handle,
+                            event.level,
+                            event.source,
+                            event.message,
+                        );
+                    } else {
+                        this.recordLog(event.handle, event.level, event.message, event.source);
+                    }
+                    return;
+                case "stream-end":
+                    this.flushStream(event.handle, event.source);
                     return;
                 default:
                     return;
@@ -333,6 +396,8 @@ export class PluginService {
         this.entries.delete(handle);
         this.logBuffer.clear(handle);
         this.secrets.delete(handle);
+        this.streams.delete(`${handle}\0stdout`);
+        this.streams.delete(`${handle}\0stderr`);
         this.recordLog(handle, "info", "removed", "host");
         this.emit({ type: "registrations" });
     }
@@ -377,6 +442,89 @@ export class PluginService {
         this.discover();
         this.requireEntry(handle);
         return this.logBuffer.snapshot(handle);
+    }
+
+    /**
+     * Buffer raw stdout/stderr chunks until complete lines can be emitted
+     * without cutting a secret. Masking and truncation happen in `recordLog`.
+     */
+    private recordStreamChunk(
+        handle: string,
+        level: PluginLogLevel,
+        source: "stdout" | "stderr",
+        chunk: string,
+    ): void {
+        const key = `${handle}\0${source}`;
+        let state = this.streams.get(key);
+        if (state === undefined) {
+            state = { pending: "", discarding: false };
+            this.streams.set(key, state);
+        }
+        if (chunk === "") {
+            return;
+        }
+        let text = chunk;
+        if (state.discarding) {
+            const newline = text.indexOf("\n");
+            if (newline === -1) {
+                return;
+            }
+            state.discarding = false;
+            text = text.slice(newline + 1);
+            if (text === "") {
+                return;
+            }
+        }
+        state.pending += text;
+        this.drainStream(handle, level, source, state);
+    }
+
+    private drainStream(
+        handle: string,
+        level: PluginLogLevel,
+        source: "stdout" | "stderr",
+        state: StreamState,
+    ): void {
+        for (;;) {
+            const secrets = this.secretsFor(handle);
+            const maxSecret = secrets.reduce((max, secret) => Math.max(max, secret.length), 0);
+            const window = PLUGIN_LOG_MAX_LINE_LENGTH + maxSecret + 1;
+            const cut = lastSafeStreamNewline(state.pending, secrets);
+            if (cut !== -1) {
+                const emit = state.pending.slice(0, cut + 1);
+                state.pending = state.pending.slice(cut + 1);
+                this.recordLog(handle, level, emit, source);
+                continue;
+            }
+            if (state.pending.length < window) {
+                return;
+            }
+            const prefix = state.pending.slice(0, window);
+            const rest = state.pending.slice(window);
+            this.recordLog(handle, level, prefix, source);
+            const newline = rest.indexOf("\n");
+            if (newline === -1) {
+                state.pending = "";
+                state.discarding = true;
+                return;
+            }
+            state.pending = rest.slice(newline + 1);
+            if (state.pending === "") {
+                return;
+            }
+        }
+    }
+
+    private flushStream(handle: string, source: "stdout" | "stderr"): void {
+        const key = `${handle}\0${source}`;
+        const state = this.streams.get(key);
+        if (state === undefined) {
+            return;
+        }
+        this.streams.delete(key);
+        if (state.pending !== "") {
+            this.recordLog(handle, source === "stdout" ? "info" : "error", state.pending, source);
+        }
     }
 
     /**
@@ -513,6 +661,9 @@ export class PluginService {
 
     /** Read `<pluginsDir>` and rebuild the entry map. */
     discover(): void {
+        // A replace or an external config.json change can alter secret fields
+        // or defaults; rebuild the mask list on the next log line.
+        this.secrets.clear();
         const dir = this.storage.pluginsDir();
         if (!fs.existsSync(dir)) {
             this.entries.clear();

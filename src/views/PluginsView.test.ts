@@ -160,6 +160,11 @@ describe("PluginsView removal dialog", () => {
         expect(mocks.pluginRemove).toHaveBeenCalledWith("hello");
         expect(document.body.textContent).not.toContain("Hello logs");
         expect(usePluginStore().logEntries.hello).toBeUndefined();
+
+        mocks.pluginList.mockResolvedValue({ ok: true, data: [meta()] });
+        await usePluginStore().refresh();
+        await flushPromises();
+        expect(document.body.textContent).not.toContain("Hello logs");
     });
 
     it("offers Logs on stopped, failed and disabled plugin cards", async () => {

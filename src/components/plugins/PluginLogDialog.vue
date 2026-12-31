@@ -139,16 +139,15 @@ function onScroll(): void {
     }
 }
 
-watch(
-    () => filtered.value.length,
-    async () => {
-        if (!follow.value) {
-            return;
-        }
-        await nextTick();
-        scrollToBottom();
-    },
-);
+const lastVisibleSeq = computed(() => filtered.value.at(-1)?.seq ?? null);
+
+watch(lastVisibleSeq, async () => {
+    if (!follow.value) {
+        return;
+    }
+    await nextTick();
+    scrollToBottom();
+});
 
 watch(follow, async (on) => {
     if (!on) {

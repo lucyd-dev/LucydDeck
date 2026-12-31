@@ -6,6 +6,7 @@ import log from "electron-log/main";
 import type { PluginCommand, PluginStatus } from "@shared/plugins";
 import type { PluginEventPayload } from "@shared/ipc";
 import { StorageService } from "../services/StorageService";
+import { CommandRouter } from "./CommandRouter";
 import { PluginService } from "./PluginService";
 import type { PluginServiceHost, PluginServiceHostEvent } from "./PluginService";
 
@@ -425,7 +426,7 @@ describe("PluginService", () => {
             handle: "hello",
             level: "info",
             source: "stdout",
-            message: "from stdout",
+            message: "from stdout\n",
         });
         const last = service.logs("hello").entries.at(-1);
         expect(last).toMatchObject({ source: "stdout", message: "from stdout" });
@@ -555,5 +556,199 @@ describe("PluginService", () => {
 
         const scan = storage.scanReferences({ kind: "plugin", handle: "hello" });
         expect(scan.hits).toEqual([{ profile: "main", pageId: "0" }]);
+    });
+
+    it("masks a secret longer than the line limit and a secret with a newline in stdout", async () => {
+        const fields = [
+            {
+                key: "longToken",
+                label: "Long token",
+                kind: "secret",
+                default: "s".repeat(3000),
+                required: false,
+            },
+            {
+                key: "multiToken",
+                label: "Multi token",
+                kind: "secret",
+                default: "line-one\nline-two",
+                required: false,
+            },
+        ];
+        await service.install({ path: writeSource(root, { configFields: fields }) });
+        vi.mocked(log.info).mockClear();
+
+        host.emit({
+            type: "log",
+            handle: "hello",
+            level: "info",
+            source: "stdout",
+            message: `prefix ${"s".repeat(3000)} suffix\n`,
+        });
+        host.emit({
+            type: "log",
+            handle: "hello",
+            level: "info",
+            source: "stdout",
+            message: "before line-one\n",
+        });
+        host.emit({
+            type: "log",
+            handle: "hello",
+            level: "info",
+            source: "stdout",
+            message: "line-two after\n",
+        });
+        host.emit({ type: "stream-end", handle: "hello", source: "stdout" });
+
+        const messages = service.logs("hello").entries.map((entry) => entry.message);
+        const longLine = messages.find((message) => message.includes("prefix"));
+        expect(longLine).toContain("[redacted]");
+        expect(longLine).not.toContain("ssssssss");
+        expect(longLine).toBe("prefix [redacted] suffix");
+        expect(messages).toContain("before [redacted] after");
+        const all = JSON.stringify([
+            ...messages,
+            ...vi.mocked(log.info).mock.calls,
+            ...vi.mocked(log.warn).mock.calls,
+            ...vi.mocked(log.error).mock.calls,
+            ...vi.mocked(log.debug).mock.calls,
+        ]);
+        expect(all).not.toContain("ssssssss");
+        expect(all).not.toContain("line-one");
+        expect(all).not.toContain("line-two");
+    });
+
+    it("truncates an overlong stdout line after masking and bounds buffering", async () => {
+        const fields = [
+            {
+                key: "token",
+                label: "Token",
+                kind: "secret",
+                default: "TOKEN-".repeat(500),
+                required: false,
+            },
+        ];
+        await service.install({ path: writeSource(root, { configFields: fields }) });
+        const secret = "TOKEN-".repeat(500);
+        host.emit({
+            type: "log",
+            handle: "hello",
+            level: "info",
+            source: "stdout",
+            message: `start ${secret} ${"x".repeat(10_000)}`,
+        });
+        host.emit({
+            type: "log",
+            handle: "hello",
+            level: "info",
+            source: "stdout",
+            message: "tail-of-same-line\nnext line\n",
+        });
+        host.emit({ type: "stream-end", handle: "hello", source: "stdout" });
+
+        const messages = service.logs("hello").entries.map((entry) => entry.message);
+        const longLine = messages.find((message) => message.startsWith("start"));
+        expect(longLine).toContain("[redacted]");
+        expect(longLine).not.toContain(secret.slice(0, 20));
+        expect(longLine?.length).toBeLessThanOrEqual(2000);
+        expect(longLine?.endsWith("… (truncated)")).toBe(true);
+        expect(messages).toContain("next line");
+        expect(messages.join("\n")).not.toContain("tail-of-same-line");
+    });
+
+    it("refreshes the secret mask when a replace adds or changes secret fields", async () => {
+        const initialFields = [
+            {
+                key: "token",
+                label: "Token",
+                kind: "secret",
+                default: "old-secret-value",
+                required: false,
+            },
+        ];
+        await service.install({ path: writeSource(root, { configFields: initialFields }) });
+        service.recordLog("hello", "info", "sees old-secret-value", "plugin");
+        expect(service.logs("hello").entries.at(-1)?.message).toBe("sees [redacted]");
+
+        const replacedFields = [
+            ...initialFields,
+            {
+                key: "apiKey",
+                label: "API key",
+                kind: "secret",
+                default: "new-secret-value",
+                required: false,
+            },
+        ];
+        await service.install({
+            path: writeSource(root, { version: "2.0.0", configFields: replacedFields }),
+            replace: true,
+        });
+        service.recordLog("hello", "info", "old-secret-value and new-secret-value", "plugin");
+        expect(service.logs("hello").entries.at(-1)?.message).toBe("[redacted] and [redacted]");
+    });
+
+    it("drops a replaced default secret from the mask cache", async () => {
+        const first = [
+            {
+                key: "token",
+                label: "Token",
+                kind: "secret",
+                default: "first-default-secret",
+                required: false,
+            },
+        ];
+        await service.install({ path: writeSource(root, { configFields: first }) });
+        service.recordLog("hello", "info", "first-default-secret", "plugin");
+        expect(service.logs("hello").entries.at(-1)?.message).toBe("[redacted]");
+
+        const second = [
+            {
+                key: "token",
+                label: "Token",
+                kind: "secret",
+                default: "second-default-secret",
+                required: false,
+            },
+        ];
+        await service.install({
+            path: writeSource(root, { version: "2.0.0", configFields: second }),
+            replace: true,
+        });
+        service.recordLog("hello", "info", "first-default-secret second-default-secret", "plugin");
+        const message = service.logs("hello").entries.at(-1)?.message;
+        expect(message).toContain("[redacted]");
+        expect(message?.startsWith("first-default-secret ")).toBe(true);
+        expect(message).not.toContain("second-default-secret");
+    });
+
+    it("logs one masked router error through the service sink", async () => {
+        const fields = [
+            {
+                key: "token",
+                label: "Token",
+                kind: "secret",
+                default: "router-secret-value",
+                required: false,
+            },
+        ];
+        await service.install({ path: writeSource(root, { configFields: fields }) });
+        const router = new CommandRouter({
+            usb: { onEvent: () => () => undefined },
+            target: {
+                status: (handle) => host.status(handle),
+                commands: (handle) => host.commands(handle),
+                invoke: () => Promise.reject(new Error("failed with router-secret-value")),
+            },
+            logLine: (handle, level, message) => service.recordLog(handle, level, message, "host"),
+        });
+
+        await expect(router.invoke("hello", "greet")).rejects.toThrow("router-secret-value");
+
+        const errors = service.logs("hello").entries.filter((entry) => entry.level === "error");
+        expect(errors).toHaveLength(1);
+        expect(errors[0]?.message).toBe('command "greet" failed: failed with [redacted]');
+        expect(JSON.stringify(service.logs("hello"))).not.toContain("router-secret-value");
     });
 });

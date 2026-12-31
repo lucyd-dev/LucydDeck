@@ -60,7 +60,7 @@ export const usePluginStore = defineStore("plugins", () => {
     function mergeLogEntries(
         existing: readonly PluginLogEntry[],
         incoming: readonly PluginLogEntry[],
-    ): PluginLogEntry[] {
+    ): { entries: PluginLogEntry[]; evicted: number } {
         const bySeq = new Map<number, PluginLogEntry>();
         for (const entry of existing) {
             bySeq.set(entry.seq, entry);
@@ -68,7 +68,11 @@ export const usePluginStore = defineStore("plugins", () => {
         for (const entry of incoming) {
             bySeq.set(entry.seq, entry);
         }
-        return [...bySeq.values()].sort((a, b) => a.seq - b.seq).slice(-PLUGIN_LOG_MAX_ENTRIES);
+        const merged = [...bySeq.values()].sort((a, b) => a.seq - b.seq);
+        return {
+            entries: merged.slice(-PLUGIN_LOG_MAX_ENTRIES),
+            evicted: Math.max(0, merged.length - PLUGIN_LOG_MAX_ENTRIES),
+        };
     }
 
     function clearLogs(handle: string): void {
@@ -147,10 +151,17 @@ export const usePluginStore = defineStore("plugins", () => {
                 message: payload.message,
             };
             const current = logEntries.value[payload.handle] ?? [];
+            const merged = mergeLogEntries(current, [entry]);
             logEntries.value = {
                 ...logEntries.value,
-                [payload.handle]: mergeLogEntries(current, [entry]),
+                [payload.handle]: merged.entries,
             };
+            if (merged.evicted > 0) {
+                logDropped.value = {
+                    ...logDropped.value,
+                    [payload.handle]: (logDropped.value[payload.handle] ?? 0) + merged.evicted,
+                };
+            }
             if (payload.level === "error") {
                 // A handler or setup log belongs to one plugin's row; keeping
                 // it in `lastError` would leave a global banner behind.
@@ -382,8 +393,10 @@ export const usePluginStore = defineStore("plugins", () => {
         const current = logEntries.value[handle] ?? [];
         logEntries.value = {
             ...logEntries.value,
-            [handle]: mergeLogEntries(current, result.data.entries),
+            [handle]: mergeLogEntries(current, result.data.entries).entries,
         };
+        // The snapshot's counter from the main ring is authoritative; local
+        // live evictions must not be added on top of it.
         logDropped.value = { ...logDropped.value, [handle]: result.data.dropped };
         return null;
     }

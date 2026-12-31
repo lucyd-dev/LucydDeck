@@ -332,6 +332,39 @@ describe("PluginLogDialog", () => {
         expect(list.scrollTop).toBe(0);
     });
 
+    it("keeps following at the 500-entry cap when a live entry evicts the oldest", async () => {
+        const entries: PluginLogEntry[] = [];
+        for (let seq = 1; seq <= 500; seq += 1) {
+            entries.push(entry(seq, "info", `line ${seq}`));
+        }
+        mocks.pluginLogs.mockResolvedValue({
+            ok: true,
+            data: { handle: "hello", entries, dropped: 0 },
+        });
+        await mountDialog();
+        const list = panel().querySelector<HTMLElement>(".plugin-log__list")!;
+        let scrollHeight = 5000;
+        Object.defineProperty(list, "scrollHeight", {
+            configurable: true,
+            get: () => scrollHeight,
+        });
+        Object.defineProperty(list, "clientHeight", { configurable: true, value: 200 });
+        scrollHeight = 5010;
+        // Mounting with Follow on scrolls to the current bottom.
+        list.scrollTop = 5000;
+
+        emit({
+            type: "log",
+            handle: "hello",
+            ...entry(501, "info", "live at cap"),
+        });
+        await flushPromises();
+
+        expect(panel().textContent).toContain("live at cap");
+        expect(usePluginStore().logEntries.hello).toHaveLength(500);
+        expect(list.scrollTop).toBe(5010);
+    });
+
     it("emits close on Escape", async () => {
         await mountDialog();
         panel().dispatchEvent(

@@ -1,5 +1,6 @@
 import log from "electron-log/main";
-import { isPluginCommandName, PLUGIN_LOG_MAX_LINE_LENGTH } from "@shared/plugins";
+import { StringDecoder } from "node:string_decoder";
+import { isPluginCommandName } from "@shared/plugins";
 import type { PluginCommand, PluginConfigValues, PluginStatus } from "@shared/plugins";
 import type { PluginLogLevel, PluginLogSource } from "@shared/ipc";
 
@@ -45,7 +46,8 @@ export type PluginHostEvent =
           level: PluginLogLevel;
           source: PluginLogSource;
           message: string;
-      };
+      }
+    | { type: "stream-end"; handle: string; source: "stdout" | "stderr" };
 
 export interface PluginHostOptions {
     launcher: PluginProcessLauncher;
@@ -72,7 +74,7 @@ interface PendingRequest {
 }
 
 interface OutputState {
-    partial: string;
+    decoder: StringDecoder;
 }
 
 interface ProcessOutput {
@@ -603,29 +605,27 @@ export class PluginHost {
         }
         let output = this.outputs.get(proc);
         if (output === undefined) {
-            output = { stdout: { partial: "" }, stderr: { partial: "" } };
+            output = {
+                stdout: { decoder: new StringDecoder("utf8") },
+                stderr: { decoder: new StringDecoder("utf8") },
+            };
             this.outputs.set(proc, output);
         }
-        const streamOutput = output[source];
         stream.on("data", (chunk: unknown) => {
             if (entry.proc !== proc) {
                 return;
             }
-            const text = typeof chunk === "string" ? chunk : String(chunk);
-            const parts = (streamOutput.partial + text).split("\n");
-            streamOutput.partial = parts.pop() ?? "";
-            for (const raw of parts) {
-                const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
-                this.emitStreamLine(handle, source, line);
+            const streamOutput = output[source];
+            let text: string;
+            if (typeof chunk === "string") {
+                text = streamOutput.decoder.write(Buffer.from(chunk, "utf8"));
+            } else if (chunk instanceof Uint8Array) {
+                text = streamOutput.decoder.write(Buffer.from(chunk));
+            } else {
+                text = String(chunk);
             }
-            if (streamOutput.partial.length > PLUGIN_LOG_MAX_LINE_LENGTH) {
-                // Keep one character past the limit so the sink adds its
-                // truncation suffix, and bound the buffer for a line that
-                // never ends.
-                streamOutput.partial = streamOutput.partial.slice(
-                    0,
-                    PLUGIN_LOG_MAX_LINE_LENGTH + 1,
-                );
+            if (text !== "") {
+                this.emitStreamChunk(handle, source, text);
             }
         });
         stream.on("error", (error: unknown) => {
@@ -636,8 +636,8 @@ export class PluginHost {
         });
     }
 
-    private emitStreamLine(handle: string, source: "stdout" | "stderr", message: string): void {
-        this.emitLog(handle, source === "stdout" ? "info" : "error", message, source);
+    private emitStreamChunk(handle: string, source: "stdout" | "stderr", text: string): void {
+        this.emitLog(handle, source === "stdout" ? "info" : "error", text, source);
     }
 
     /** Flush trailing partial lines and forget one process's stream buffers. */
@@ -651,10 +651,11 @@ export class PluginHost {
             return;
         }
         for (const source of ["stdout", "stderr"] as const) {
-            const partial = output[source].partial;
-            if (partial !== "") {
-                this.emitStreamLine(handle, source, partial);
+            const tail = output[source].decoder.end();
+            if (tail !== "") {
+                this.emitStreamChunk(handle, source, tail);
             }
+            this.emit({ type: "stream-end", handle, source });
         }
     }
 
