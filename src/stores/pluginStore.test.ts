@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
-import type { PluginEventPayload, PluginMeta } from "@shared/ipc";
+import type { PluginEventPayload, PluginLogEntry, PluginLogLevel, PluginMeta } from "@shared/ipc";
 import { pluginsClient } from "@/ipc/client";
 import { usePluginStore } from "./pluginStore";
 
@@ -20,6 +20,7 @@ vi.mock("@/ipc/client", () => ({
         remove: vi.fn(),
         getConfig: vi.fn(),
         setConfig: vi.fn(),
+        logs: vi.fn(),
         invoke: vi.fn(),
     },
     storageClient: {
@@ -60,10 +61,41 @@ function emit(payload: PluginEventPayload): void {
     mocks.listeners.get("plugin:event")?.(payload);
 }
 
+let nextLogSeq = 1;
+
+function logEvent(
+    handle: string,
+    level: PluginLogLevel,
+    message: string,
+    overrides: Partial<PluginLogEntry> = {},
+): PluginEventPayload {
+    const seq = overrides.seq ?? nextLogSeq++;
+    return {
+        type: "log",
+        handle,
+        level,
+        message,
+        seq,
+        timestamp: 1000 + seq,
+        source: "plugin",
+        ...overrides,
+    };
+}
+
+function emitLog(
+    handle: string,
+    level: PluginLogLevel,
+    message: string,
+    overrides: Partial<PluginLogEntry> = {},
+): void {
+    emit(logEvent(handle, level, message, overrides));
+}
+
 describe("pluginStore", () => {
     beforeEach(() => {
         setActivePinia(createPinia());
         mocks.listeners.clear();
+        nextLogSeq = 1;
         vi.resetAllMocks();
         vi.mocked(pluginsClient.list).mockResolvedValue({ ok: true, data: [meta()] });
         mocks.scanReferences.mockResolvedValue({ ok: true, data: { hits: [], partial: false } });
@@ -138,7 +170,7 @@ describe("pluginStore", () => {
         const store = usePluginStore();
         await store.init();
 
-        emit({ type: "log", handle: "hello", level: "error", message: "handler exploded" });
+        emitLog("hello", "error", "handler exploded");
 
         expect(store.logErrors.hello).toBe("handler exploded");
         expect(store.lastError).toBeNull();
@@ -164,7 +196,7 @@ describe("pluginStore", () => {
         await store.invoke("hello", "greet");
         expect(store.lastError).toBe("boom");
 
-        emit({ type: "log", handle: "hello", level: "error", message: "log boom" });
+        emitLog("hello", "error", "log boom");
         expect(store.logErrors.hello).toBe("log boom");
 
         vi.mocked(pluginsClient.invoke).mockResolvedValueOnce({ ok: true, data: undefined });
@@ -249,6 +281,208 @@ describe("pluginStore", () => {
         );
     });
 
+    describe("session logs", () => {
+        it("appends live entries in seq order, deduplicates and caps at 500", async () => {
+            const store = usePluginStore();
+            await store.init();
+
+            emitLog("hello", "info", "second", { seq: 2 });
+            emitLog("hello", "warn", "first", { seq: 1 });
+            emitLog("hello", "error", "second again", { seq: 2 });
+            expect(store.logEntries.hello?.map((entry) => [entry.seq, entry.message])).toEqual([
+                [1, "first"],
+                [2, "second again"],
+            ]);
+            expect(store.logErrors.hello).toBe("second again");
+
+            for (let seq = 3; seq <= 505; seq += 1) {
+                emitLog("hello", "debug", `line ${seq}`, { seq });
+            }
+            const entries = store.logEntries.hello ?? [];
+            expect(entries).toHaveLength(500);
+            expect(entries[0]?.seq).toBe(6);
+            expect(entries.at(-1)?.seq).toBe(505);
+        });
+
+        it("merges a snapshot with in-flight live entries without gaps or duplicates", async () => {
+            let resolveLogs: (value: {
+                ok: true;
+                data: { handle: string; entries: PluginLogEntry[]; dropped: number };
+            }) => void = () => {};
+            vi.mocked(pluginsClient.logs).mockReturnValue(
+                new Promise((resolve) => {
+                    resolveLogs = resolve;
+                }),
+            );
+            const store = usePluginStore();
+            await store.init();
+
+            const loading = store.loadLogs("hello");
+            emitLog("hello", "info", "live three", { seq: 3 });
+            emitLog("hello", "info", "live four", { seq: 4 });
+            resolveLogs({
+                ok: true,
+                data: {
+                    handle: "hello",
+                    entries: [
+                        {
+                            seq: 1,
+                            timestamp: 1001,
+                            level: "info",
+                            source: "host",
+                            message: "one",
+                        },
+                        {
+                            seq: 2,
+                            timestamp: 1002,
+                            level: "info",
+                            source: "plugin",
+                            message: "two",
+                        },
+                        {
+                            seq: 3,
+                            timestamp: 1003,
+                            level: "info",
+                            source: "plugin",
+                            message: "live three",
+                        },
+                    ],
+                    dropped: 7,
+                },
+            });
+            expect(await loading).toBeNull();
+            expect(store.logEntries.hello?.map((entry) => entry.seq)).toEqual([1, 2, 3, 4]);
+            expect(store.logDropped.hello).toBe(7);
+        });
+
+        it("returns a load error string without setting the global banner", async () => {
+            vi.mocked(pluginsClient.logs).mockResolvedValue({ ok: false, error: "load failed" });
+            const store = usePluginStore();
+            await store.init();
+
+            expect(await store.loadLogs("hello")).toBe("load failed");
+            expect(store.lastError).toBeNull();
+            expect(store.logEntries.hello).toBeUndefined();
+            expect(mocks.pushToast).not.toHaveBeenCalled();
+        });
+
+        it("loads logs for stopped and failed plugins", async () => {
+            vi.mocked(pluginsClient.list).mockResolvedValue({
+                ok: true,
+                data: [
+                    meta({ handle: "stopped", status: "stopped", enabled: false }),
+                    meta({ handle: "failed", status: "failed", error: "boom" }),
+                ],
+            });
+            vi.mocked(pluginsClient.logs).mockImplementation(async (handle: string) => ({
+                ok: true as const,
+                data: {
+                    handle,
+                    entries: [
+                        {
+                            seq: 1,
+                            timestamp: 1,
+                            level: "info" as const,
+                            source: "host" as const,
+                            message: `log for ${handle}`,
+                        },
+                    ],
+                    dropped: 0,
+                },
+            }));
+            const store = usePluginStore();
+            await store.init();
+
+            expect(await store.loadLogs("stopped")).toBeNull();
+            expect(await store.loadLogs("failed")).toBeNull();
+            expect(store.logEntries.stopped?.[0]?.message).toBe("log for stopped");
+            expect(store.logEntries.failed?.[0]?.message).toBe("log for failed");
+        });
+
+        it("clears logs on removal and ignores a late response", async () => {
+            let resolveLogs: (value: {
+                ok: true;
+                data: { handle: string; entries: PluginLogEntry[]; dropped: number };
+            }) => void = () => {};
+            vi.mocked(pluginsClient.logs).mockReturnValue(
+                new Promise((resolve) => {
+                    resolveLogs = resolve;
+                }),
+            );
+            vi.mocked(pluginsClient.remove).mockResolvedValue({ ok: true, data: undefined });
+            mocks.scanReferences.mockResolvedValue({
+                ok: true,
+                data: { hits: [], partial: false },
+            });
+            const store = usePluginStore();
+            await store.init();
+            emitLog("hello", "info", "live");
+            const loading = store.loadLogs("hello");
+
+            const running = store.beginRemove("hello");
+            await vi.waitFor(() => expect(store.removal?.notes).toEqual([]));
+            vi.mocked(pluginsClient.list).mockResolvedValue({ ok: true, data: [] });
+            await store.confirmRemove();
+            await running;
+            expect(store.logEntries.hello).toBeUndefined();
+
+            resolveLogs({
+                ok: true,
+                data: {
+                    handle: "hello",
+                    entries: [
+                        {
+                            seq: 1,
+                            timestamp: 1,
+                            level: "info",
+                            source: "host",
+                            message: "late",
+                        },
+                    ],
+                    dropped: 3,
+                },
+            });
+            await loading;
+            expect(store.logEntries.hello).toBeUndefined();
+            expect(store.logDropped.hello).toBeUndefined();
+        });
+
+        it("ignores a stale response after the dialog closes", async () => {
+            let resolveLogs: (value: {
+                ok: true;
+                data: { handle: string; entries: PluginLogEntry[]; dropped: number };
+            }) => void = () => {};
+            vi.mocked(pluginsClient.logs).mockReturnValue(
+                new Promise((resolve) => {
+                    resolveLogs = resolve;
+                }),
+            );
+            const store = usePluginStore();
+            await store.init();
+            const loading = store.loadLogs("hello");
+            store.cancelLogLoad("hello");
+            resolveLogs({
+                ok: true,
+                data: {
+                    handle: "hello",
+                    entries: [
+                        {
+                            seq: 1,
+                            timestamp: 1,
+                            level: "info",
+                            source: "host",
+                            message: "late",
+                        },
+                    ],
+                    dropped: 1,
+                },
+            });
+            await loading;
+            expect(store.logEntries.hello).toBeUndefined();
+            expect(store.logDropped.hello).toBeUndefined();
+        });
+    });
+
     describe("plugin removal flow", () => {
         it("opens the dialog immediately, streams notes, then removes and closes", async () => {
             let resolveScan: (value: {
@@ -268,7 +502,7 @@ describe("pluginStore", () => {
             const store = usePluginStore();
             await store.init();
             await store.getConfig("hello");
-            emit({ type: "log", handle: "hello", level: "error", message: "old log" });
+            emitLog("hello", "error", "old log");
             expect(store.configs.hello).toBeDefined();
             expect(store.logErrors.hello).toBe("old log");
 

@@ -1,7 +1,12 @@
 import { ref } from "vue";
 import { defineStore } from "pinia";
-import type { PluginConfigSnapshot, PluginInspectResult, PluginMeta } from "@shared/ipc";
-import type { PluginConfigValues } from "@shared/plugins";
+import type {
+    PluginConfigSnapshot,
+    PluginInspectResult,
+    PluginLogEntry,
+    PluginMeta,
+} from "@shared/ipc";
+import { PLUGIN_LOG_MAX_ENTRIES, type PluginConfigValues } from "@shared/plugins";
 import { pluginsClient, storageClient } from "@/ipc/client";
 import { eventChannels, on } from "@/ipc/events";
 import type { PluginRegistration } from "@/actions/registry";
@@ -33,6 +38,10 @@ export const usePluginStore = defineStore("plugins", () => {
     const lastError = ref<string | null>(null);
     /** Last error log line per plugin, shown on its row rather than globally. */
     const logErrors = ref<Record<string, string>>({});
+    /** Bounded session log entries per plugin, merged by seq. */
+    const logEntries = ref<Record<string, PluginLogEntry[]>>({});
+    /** Entries evicted from the main ring per plugin. */
+    const logDropped = ref<Record<string, number>>({});
     /** Bumped when a plugin's command list changes; the picker reloads on it. */
     const registrationRevision = ref(0);
     const loading = ref(false);
@@ -45,6 +54,33 @@ export const usePluginStore = defineStore("plugins", () => {
     let initialization: Promise<boolean> | null = null;
     let refreshSeq = 0;
     let activeRefreshes = 0;
+    let logLoadToken = 0;
+    const activeLogLoads = new Map<string, number>();
+
+    function mergeLogEntries(
+        existing: readonly PluginLogEntry[],
+        incoming: readonly PluginLogEntry[],
+    ): PluginLogEntry[] {
+        const bySeq = new Map<number, PluginLogEntry>();
+        for (const entry of existing) {
+            bySeq.set(entry.seq, entry);
+        }
+        for (const entry of incoming) {
+            bySeq.set(entry.seq, entry);
+        }
+        return [...bySeq.values()].sort((a, b) => a.seq - b.seq).slice(-PLUGIN_LOG_MAX_ENTRIES);
+    }
+
+    function clearLogs(handle: string): void {
+        activeLogLoads.delete(handle);
+        logLoadToken += 1;
+        const entries = { ...logEntries.value };
+        delete entries[handle];
+        logEntries.value = entries;
+        const dropped = { ...logDropped.value };
+        delete dropped[handle];
+        logDropped.value = dropped;
+    }
 
     function clearError(): void {
         lastError.value = null;
@@ -103,6 +139,18 @@ export const usePluginStore = defineStore("plugins", () => {
                 });
                 return;
             }
+            const entry: PluginLogEntry = {
+                seq: payload.seq,
+                timestamp: payload.timestamp,
+                level: payload.level,
+                source: payload.source,
+                message: payload.message,
+            };
+            const current = logEntries.value[payload.handle] ?? [];
+            logEntries.value = {
+                ...logEntries.value,
+                [payload.handle]: mergeLogEntries(current, [entry]),
+            };
             if (payload.level === "error") {
                 // A handler or setup log belongs to one plugin's row; keeping
                 // it in `lastError` would leave a global banner behind.
@@ -263,6 +311,7 @@ export const usePluginStore = defineStore("plugins", () => {
                 applyAftermath: async () => {
                     delete configs.value[handle];
                     delete logErrors.value[handle];
+                    clearLogs(handle);
                 },
                 refresh: () => refresh(),
             },
@@ -313,6 +362,36 @@ export const usePluginStore = defineStore("plugins", () => {
         pendingContext = null;
         removalState.value = null;
         decision?.(false);
+    }
+
+    /**
+     * Load one plugin's session log snapshot and merge it with live entries
+     * by seq. Returns an error string for the dialog to show inline; never
+     * touches the global banner.
+     */
+    async function loadLogs(handle: string): Promise<string | null> {
+        const token = ++logLoadToken;
+        activeLogLoads.set(handle, token);
+        const result = await pluginsClient.logs(handle);
+        if (activeLogLoads.get(handle) !== token) {
+            return null;
+        }
+        if (!result.ok) {
+            return result.error;
+        }
+        const current = logEntries.value[handle] ?? [];
+        logEntries.value = {
+            ...logEntries.value,
+            [handle]: mergeLogEntries(current, result.data.entries),
+        };
+        logDropped.value = { ...logDropped.value, [handle]: result.data.dropped };
+        return null;
+    }
+
+    /** Ignore an in-flight log load when the dialog closes. */
+    function cancelLogLoad(handle: string): void {
+        activeLogLoads.delete(handle);
+        logLoadToken += 1;
     }
 
     async function getConfig(handle: string): Promise<PluginConfigSnapshot | null> {
@@ -370,6 +449,8 @@ export const usePluginStore = defineStore("plugins", () => {
         configs,
         lastError,
         logErrors,
+        logEntries,
+        logDropped,
         registrationRevision,
         loading,
         removal: removalState,
@@ -384,6 +465,8 @@ export const usePluginStore = defineStore("plugins", () => {
         beginRemove,
         confirmRemove,
         cancelRemove,
+        loadLogs,
+        cancelLogLoad,
         getConfig,
         setConfig,
         invoke,
