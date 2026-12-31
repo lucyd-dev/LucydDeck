@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { HIDDEN_FLAG, acquireSingleInstance, parseStartHidden } from "./startup";
+import { HIDDEN_FLAG, acquireSingleInstance, appUserModelId, parseStartHidden } from "./startup";
 
 describe("desktop startup", () => {
     it("parses --hidden from argv", () => {
@@ -38,5 +38,14 @@ describe("desktop startup", () => {
         expect(port.quit).toHaveBeenCalledTimes(1);
         expect(port.onSecondInstance).not.toHaveBeenCalled();
         expect(showWindow).not.toHaveBeenCalled();
+    });
+
+    it("uses the packaged appId for packaged builds", () => {
+        expect(appUserModelId(true)).toBe("com.lucyd.lucyddeck");
+    });
+
+    it("uses a separate identity for dev builds", () => {
+        expect(appUserModelId(false)).toBe("com.lucyd.lucyddeck.dev");
+        expect(appUserModelId(false)).not.toBe(appUserModelId(true));
     });
 });

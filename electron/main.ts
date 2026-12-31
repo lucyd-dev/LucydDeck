@@ -41,7 +41,7 @@ import {
     createElectronNotification,
     createElectronTray,
 } from "./main/desktop/electronAdapters";
-import { acquireSingleInstance, parseStartHidden } from "./main/desktop/startup";
+import { acquireSingleInstance, appUserModelId, parseStartHidden } from "./main/desktop/startup";
 import { resolveAppIconPath } from "./main/desktop/appIcon";
 import { resolveTrayIconPath } from "./main/desktop/trayIcon";
 
@@ -129,6 +129,12 @@ function showMainWindow(): void {
         return;
     }
     pendingShow = true;
+}
+
+// Set the Windows taskbar identity before any window exists. Packaged and dev
+// runs use different IDs so dev cannot inherit the installed app's icon.
+if (process.platform === "win32") {
+    app.setAppUserModelId(appUserModelId(app.isPackaged));
 }
 
 // Lock before any service, plugin process, USB scan or window starts. A second
