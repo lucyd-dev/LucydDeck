@@ -5,8 +5,14 @@
 import log from "electron-log/main";
 import { ESPLoader, Transport } from "esptool-js";
 import { APP_SLOT_ADDRESS } from "@shared/firmware";
+import { delay } from "./delay";
 import type { SerialPortInfoLike } from "./PortFingerprint";
 import { SerialPortAdapter } from "./SerialPortAdapter";
+
+const DEFAULT_CONNECT_ATTEMPTS = 4;
+const DEFAULT_CONNECT_TIMEOUT_MS = 10_000;
+const DEFAULT_CONNECT_RETRY_DELAY_MS = 1_500;
+const CLOSE_TIMEOUT_MS = 2_000;
 
 /** ESP32-S3 RTC control block; esptool's S3 target uses the same addresses. */
 const RTC_CNTL_BASE = 0x60008000;
@@ -82,6 +88,56 @@ export interface EsptoolFlasherOptions {
     baudRate?: number;
     /** Test seam: build the Web Serial adapter for a port. */
     createAdapter?: (port: SerialPortInfoLike) => SerialPortAdapter;
+    /** How many times to try connecting to the ROM loader. */
+    connectAttempts?: number;
+    /** Maximum time one connect/sync attempt may take. */
+    connectTimeoutMs?: number;
+    /** Pause between failed connect attempts, while USB/ROM settles. */
+    connectRetryDelayMs?: number;
+}
+
+interface OpenConnection {
+    loader: ESPLoader;
+    transport: Transport;
+    adapter: SerialPortAdapter;
+}
+
+/** Reject if `promise` does not settle in time, without cancelling it. */
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new FlasherError(message)), timeoutMs);
+    });
+    return Promise.race([promise, timeout]).finally(() => {
+        if (timer !== undefined) {
+            clearTimeout(timer);
+        }
+    });
+}
+
+async function closeConnection(
+    transport: Transport | null,
+    adapter: SerialPortAdapter | null,
+    path: string,
+): Promise<void> {
+    if (transport !== null) {
+        try {
+            await withTimeout(
+                transport.disconnect(),
+                CLOSE_TIMEOUT_MS,
+                `Closing ${path} timed out`,
+            );
+        } catch (error) {
+            log.warn(`[flash] could not close ${path}: ${String(error)}`);
+        }
+    }
+    if (adapter !== null) {
+        try {
+            await withTimeout(adapter.close(), CLOSE_TIMEOUT_MS, `Closing ${path} timed out`);
+        } catch (error) {
+            log.warn(`[flash] could not close ${path}: ${String(error)}`);
+        }
+    }
 }
 
 /**
@@ -94,10 +150,19 @@ export interface EsptoolFlasherOptions {
 export class EsptoolFlasher implements FirmwareFlasher {
     private readonly baudRate: number;
     private readonly createAdapter: (port: SerialPortInfoLike) => SerialPortAdapter;
+    private readonly connectAttempts: number;
+    private readonly connectTimeoutMs: number;
+    private readonly connectRetryDelayMs: number;
 
     constructor(options: EsptoolFlasherOptions = {}) {
         this.baudRate = options.baudRate ?? 460800;
         this.createAdapter = options.createAdapter ?? ((port) => new SerialPortAdapter(port.path));
+        this.connectAttempts = Math.max(1, options.connectAttempts ?? DEFAULT_CONNECT_ATTEMPTS);
+        this.connectTimeoutMs = Math.max(1, options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS);
+        this.connectRetryDelayMs = Math.max(
+            0,
+            options.connectRetryDelayMs ?? DEFAULT_CONNECT_RETRY_DELAY_MS,
+        );
     }
 
     async flash(
@@ -110,22 +175,10 @@ export class EsptoolFlasher implements FirmwareFlasher {
                 `Refusing to write at 0x${options.address.toString(16)}; the app slot is 0x${APP_SLOT_ADDRESS.toString(16)}`,
             );
         }
-        const adapter = this.createAdapter(port);
-        const transport = new Transport(
-            adapter as unknown as ConstructorParameters<typeof Transport>[0],
-            false,
-            true,
-        );
-        const loader = new ESPLoader({
-            transport,
-            baudrate: this.baudRate,
-            romBaudrate: 115200,
-            terminal,
-        });
-
+        let connection: OpenConnection | null = null;
         try {
-            log.info(`[flash] connecting to ${port.path}`);
-            await loader.main("no_reset");
+            connection = await this.connect(port);
+            const { loader } = connection;
             const chip = loader.chip.CHIP_NAME;
             if (chip !== "ESP32-S3") {
                 throw new FlasherError(`The deck reported ${chip}, not ESP32-S3`);
@@ -150,12 +203,61 @@ export class EsptoolFlasher implements FirmwareFlasher {
                 log.warn(`[flash] reset after write reported: ${String(error)}`);
             }
         } finally {
-            try {
-                await transport.disconnect();
-            } catch (error) {
-                log.warn(`[flash] could not close ${port.path}: ${String(error)}`);
-                await adapter.close().catch(() => undefined);
+            if (connection !== null) {
+                await closeConnection(connection.transport, connection.adapter, port.path);
             }
         }
+    }
+
+    /**
+     * Connect to the ROM loader, retrying only this phase.
+     *
+     * The USB port can appear before the deck finishes re-enumerating (for
+     * example after a usbipd attach), and esptool-js only syncs when a write
+     * succeeds. Each attempt gets a fresh adapter, transport and loader, and a
+     * hung `main` is abandoned after the timeout so a later attempt can run.
+     */
+    private async connect(port: SerialPortInfoLike): Promise<OpenConnection> {
+        let lastError: unknown = null;
+        for (let attempt = 1; attempt <= this.connectAttempts; attempt += 1) {
+            let adapter: SerialPortAdapter | null = null;
+            let transport: Transport | null = null;
+            try {
+                adapter = this.createAdapter(port);
+                transport = new Transport(
+                    adapter as unknown as ConstructorParameters<typeof Transport>[0],
+                    false,
+                    true,
+                );
+                const loader = new ESPLoader({
+                    transport,
+                    baudrate: this.baudRate,
+                    romBaudrate: 115200,
+                    terminal,
+                });
+                log.info(
+                    `[flash] connecting to ${port.path} (attempt ${attempt}/${this.connectAttempts})`,
+                );
+                await withTimeout(
+                    loader.main("no_reset"),
+                    this.connectTimeoutMs,
+                    `Timed out connecting to the deck on ${port.path}`,
+                );
+                return { loader, transport, adapter };
+            } catch (error) {
+                lastError = error;
+                log.warn(
+                    `[flash] connect attempt ${attempt}/${this.connectAttempts} failed: ${String(error)}`,
+                );
+                await closeConnection(transport, adapter, port.path);
+                if (attempt < this.connectAttempts) {
+                    await delay(this.connectRetryDelayMs);
+                }
+            }
+        }
+        const reason = lastError instanceof Error ? lastError.message : String(lastError);
+        throw new FlasherError(
+            `Failed to connect to the deck's ROM bootloader on ${port.path} after ${this.connectAttempts} attempts: ${reason}`,
+        );
     }
 }

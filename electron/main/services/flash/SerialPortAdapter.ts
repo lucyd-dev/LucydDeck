@@ -166,13 +166,16 @@ export class SerialPortAdapter {
         if (port === null) {
             return Promise.reject(new Error("Serial port is not open"));
         }
+        // The write callback is enough: `drain` waits on tcdrain, which can
+        // block forever on a USB-CDC port that is not ready yet and would stop
+        // esptool-js's own timeouts and retries from ever running.
         return new Promise<void>((resolve, reject) => {
             port.write(Buffer.from(chunk), (writeError) => {
                 if (writeError) {
                     reject(writeError);
                     return;
                 }
-                port.drain((drainError) => (drainError ? reject(drainError) : resolve()));
+                resolve();
             });
         });
     }

@@ -8,6 +8,8 @@ class FakePort extends EventEmitter {
     closed = false;
     signals: unknown = null;
     baudRate: number | null = null;
+    drainCalls = 0;
+    writeError: Error | null = null;
 
     open(callback: (error: Error | null) => void): void {
         this.opened = true;
@@ -21,11 +23,13 @@ class FakePort extends EventEmitter {
 
     write(data: Buffer, callback: (error: Error | null) => void): void {
         this.written.push(data);
-        callback(null);
+        callback(this.writeError);
     }
 
-    drain(callback: (error: Error | null) => void): void {
-        callback(null);
+    drain(): void {
+        // Never calls back: a write that waits on drain would hang forever on
+        // a USB-CDC port that is not ready yet.
+        this.drainCalls += 1;
     }
 
     set(options: unknown, callback: (error: Error | null) => void): void {
@@ -64,7 +68,7 @@ describe("SerialPortAdapter", () => {
         await adapter.close();
     });
 
-    it("writes through the port and drains", async () => {
+    it("writes through the port without draining", async () => {
         const { port, adapter } = makeAdapter();
         await adapter.open();
 
@@ -73,6 +77,20 @@ describe("SerialPortAdapter", () => {
         writer.releaseLock();
 
         expect(port.written).toEqual([Buffer.from([4, 5])]);
+        expect(port.drainCalls).toBe(0);
+        await adapter.close();
+    });
+
+    it("rejects the write when the port reports an error", async () => {
+        const { port, adapter } = makeAdapter();
+        await adapter.open();
+        port.writeError = new Error("write failed");
+
+        const writer = adapter.writable!.getWriter();
+        await expect(writer.write(new Uint8Array([1]))).rejects.toThrow("write failed");
+        writer.releaseLock();
+
+        expect(port.drainCalls).toBe(0);
         await adapter.close();
     });
 
