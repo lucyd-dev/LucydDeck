@@ -61,6 +61,30 @@ Then run the app from the branch worktree:
 npm run dev
 ```
 
+## One-command flash (WSL)
+
+`scripts/flash-deck.mjs` is the CLI flash path for development and agents. It replaces ad-hoc esptool-js scripts with a timed spawn of the esptool CLI and returns the deck to the app.
+
+Prerequisites: the Windows usbipd auto-attach loop is running for both the app and ROM devices (`303A:1001`, bound as described above), and PlatformIO's `esptool` and OpenOCD are installed. The script finds them under `~/.platformio`; override with `ESPTOOL`, `OPENOCD` or `OPENOCD_SCRIPTS`.
+
+```bash
+node scripts/flash-deck.mjs /home/lucyd/Code/LucydDeck-firmware/.pio/build/release/firmware.bin
+```
+
+Optional: `--port <rom-port>` skips auto-detection and HID handoff (pass the ROM port when the deck is already in its bootloader), `--baud <rate>` changes the default `921600`. Use `--help` for usage.
+
+What it does:
+
+1. Checks the image exists, is non-empty and fits the 8064 KiB app slot at `0x10000`.
+2. Uses an already-present ROM port (`/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_*-if00`) or opens the app HID interface, sends `CMD_ENTER_BOOTLOADER` (`0x05`) and waits up to 25 s for the ROM by-id port. A missing port fails with a usbipd hint.
+3. Runs `esptool --chip esp32s3 --port <rom> --baud 921600 --before no-reset --after no-reset write-flash 0x10000 <bin>` with a 120 s timeout, streams output and requires `Hash of data verified`.
+4. On a failed or hung flash, runs one OpenOCD reset (`openocd -s <scripts> -f board/esp32s3-builtin.cfg -c "init; reset; shutdown"`), waits for the ROM port and retries once. A second failure exits non-zero with the esptool tail.
+5. Clears the force-download bit (`RTC_CNTL_OPTION1_REG` `0x6000812c`, bit 0) and triggers a watchdog reset via esptool `write-mem`/`--after watchdog-reset` (with an OpenOCD reset fallback), then waits up to 20 s for the `303a:1001` LucydDeck HID interface. It prints the elapsed time on success.
+
+Limits: only the app slot at `0x10000` is written. The bootloader, partition table, NVS, profiles, pages and icons are untouched; the active profile/page is runtime state and may return to the deck's boot selection after a reboot.
+
+Troubleshooting: no ROM port after handoff means auto-attach or the bootloader usbipd binding is missing; `Waiting for the deck's bootloader mode` follows the same check. A repeated handshake failure after the one OpenOCD recovery usually means the ROM port is held by another tool or not attached through usbipd. If the app does not return within 20 s, check auto-attach for the app device or replug the deck.
+
 ## One-time bootstrap flash
 
 A deck whose firmware predates `CMD_ENTER_BOOTLOADER` (`0x05`) cannot restart itself from the app. Flash the first release that carries the command once with PlatformIO:
