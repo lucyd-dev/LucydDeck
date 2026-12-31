@@ -8,7 +8,7 @@ This file condenses what the host relies on. Update it when a firmware change la
 
 - The report is 64 bytes: report id `0x06` plus a 63-byte frame `[opcode][seqHi][seqLo][payload 60 max]`.
 - The host sequence rises by one per frame and wraps at `0x7FFF` to `0`. The M-bit stays clear. It never restarts at 1 on a HID reconnect, because a reconnect raises no USB event. The device clears its baseline on USB start or resume and on `CMD_RESET_SEQUENCE` (`0x04`), and between clears it requires exactly `previous + 1`. The app sends the reset when it opens the deck and again before retrying a command the deck answered with `ERR_SEQUENCE`. Firmware without the command answers `ERR_UNKNOWN_COMMAND`, and the app keeps using the running counter. The device sets the M-bit except on the last frame of a stream.
-- One outstanding request at a time. Reassemble a stream by the expected opcode. `0xA0` can arrive at any moment and is never acked.
+- One outstanding request at a time. Reassemble a stream by the expected opcode. `0xA0` and `0xA1` can arrive at any moment and are never acked; the host reassembles each in its own buffer, never in the pending command's stream.
 
 ## Bootloader handoff
 
@@ -39,6 +39,7 @@ Host to device:
 | `0x03`         | profiles list                  |
 | `0x04`         | reset sequence                 |
 | `0x05`         | enter bootloader               |
+| `0x06`         | get active state               |
 | `0x20`-`0x22`  | profile create, rename, delete |
 | `0x23`, `0x24` | page delete, icon delete       |
 | `0x30`-`0x33`  | file start, chunk, end, cancel |
@@ -51,9 +52,28 @@ Device to host:
 | `0x80` | device info JSON (`fw_version`, `protocol_version`, `board`, `free_space_kb`) |
 | `0x81` | images list                                                                   |
 | `0x82` | profiles list                                                                 |
+| `0x83` | active state JSON (`profile`, `page`), answers `0x06`                         |
 | `0xA0` | action triggered                                                              |
+| `0xA1` | active state JSON changed (unsolicited, absolute snapshot, never acked)       |
 | `0xFE` | error, one byte                                                               |
 | `0xFF` | ack                                                                           |
+
+## Active state
+
+`CMD_GET_ACTIVE_STATE` (`0x06`) takes no payload and answers `RESP_ACTIVE_STATE` (`0x83`) with a JSON object:
+
+```json
+{ "profile": "Default", "page": 0 }
+```
+
+- `profile` is the active profile directory name, or `""` when no profile is selected.
+- `page` is the displayed page id `0..255`, or `null` when the deck is blank (no page displayed).
+- Both fields are always present. There is no page name; the host renders the page id with its one-based page label.
+- A long profile name can push the JSON past 60 bytes; the response and the event are then streamed with the M-bit set, exactly like `RESP_PROFILES_LIST`.
+
+`EVT_ACTIVE_STATE` (`0xA1`) carries the same object and is an **absolute state snapshot, not a delta**. The firmware emits it only when the effective state changes: host `setActiveProfile`/`setActivePage`, internal `PAGE:`/`PROFILE:` actions, a rename that the active profile follows, and deletes that reselect a profile or replace/blank the displayed page. Duplicate snapshots are harmless. An event can arrive before the `RESP_ACK` of the command that caused it (rename/delete acknowledge after changing state), so the host handles `0xA1` independently of its pending command, like `0xA0`. Boot selection emits no event; the host pulls once on connect, reconnect, Device Refresh and every snapshot, with no periodic polling.
+
+Timeouts (`USB_TIMEOUT`/stream timeout), transport errors, an unsupported command or malformed/partial JSON are non-fatal: the host logs and clears or leaves the state unknown instead of showing it, keeps the connection, and does not retry in a loop or show an error. On disconnect the shown state is cleared; the next connected snapshot pulls it again. Active state is runtime-only on the firmware and is not persisted across reboot or firmware update.
 
 ## Upload
 
@@ -74,8 +94,8 @@ Device to host:
 
 ## Gaps the app must respect
 
-- No read-file, no page rename, and no query for the active profile or page.
-- Uploading the active page does not repaint it. A reload needs `CMD_SET_ACTIVE_PAGE`.
+- No read-file and no page rename.
+- Uploading the active page needs no reload command: after a commit the firmware re-reads and repaints the displayed page on its own.
 - `CMD:` events are fire and forget.
 - A key that runs only local actions reports nothing to the host.
 

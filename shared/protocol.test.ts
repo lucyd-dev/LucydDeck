@@ -25,8 +25,10 @@ import {
     isHostOpcode,
     isValidPageId,
     matchDevice,
+    normalizeActiveState,
     padToPayload,
     pageIdFromFilename,
+    parseActiveStatePayload,
 } from "./protocol";
 import { buildFrame, parseFrame } from "../electron/main/services/usb/Framer";
 
@@ -77,6 +79,7 @@ describe("shared/protocol opcodes", () => {
         expect(HostCommand.GetDeviceInfo).toBe(0x01);
         expect(HostCommand.GetImagesList).toBe(0x02);
         expect(HostCommand.GetProfilesList).toBe(0x03);
+        expect(HostCommand.GetActiveState).toBe(0x06);
         expect(HostCommand.ProfileCreate).toBe(0x20);
         expect(HostCommand.ProfileRename).toBe(0x21);
         expect(HostCommand.ProfileDelete).toBe(0x22);
@@ -94,7 +97,9 @@ describe("shared/protocol opcodes", () => {
         expect(DeviceResponse.DeviceInfo).toBe(0x80);
         expect(DeviceResponse.ImagesList).toBe(0x81);
         expect(DeviceResponse.ProfilesList).toBe(0x82);
+        expect(DeviceResponse.ActiveState).toBe(0x83);
         expect(DeviceResponse.ActionTriggered).toBe(0xa0);
+        expect(DeviceResponse.ActiveStateEvent).toBe(0xa1);
         expect(DeviceResponse.Error).toBe(0xfe);
         expect(DeviceResponse.Ack).toBe(0xff);
     });
@@ -144,6 +149,56 @@ describe("shared/protocol error codes", () => {
         expect(isErrorCode(ErrorCode.FileNotFound)).toBe(true);
         expect(isErrorCode(0x99)).toBe(false);
         expect(describeErrorCode(0x99)).toBe("ERR_UNKNOWN(0x99)");
+    });
+});
+
+describe("shared/protocol active state payload", () => {
+    const encode = (value: unknown): Uint8Array => new TextEncoder().encode(JSON.stringify(value));
+
+    it("parses a profile with a page id, including 0 and 255", () => {
+        expect(parseActiveStatePayload(encode({ profile: "Default", page: 0 }))).toEqual({
+            ok: true,
+            active: { profile: "Default", page: 0 },
+        });
+        expect(parseActiveStatePayload(encode({ profile: "Gaming Room", page: 255 }))).toEqual({
+            ok: true,
+            active: { profile: "Gaming Room", page: 255 },
+        });
+    });
+
+    it("accepts the blank deck shapes", () => {
+        expect(parseActiveStatePayload(encode({ profile: "Default", page: null }))).toEqual({
+            ok: true,
+            active: { profile: "Default", page: null },
+        });
+        expect(parseActiveStatePayload(encode({ profile: "", page: null }))).toEqual({
+            ok: true,
+            active: { profile: "", page: null },
+        });
+    });
+
+    it("parses a long streamed profile payload over 60 bytes", () => {
+        const profile = "P".repeat(64);
+        const payload = encode({ profile, page: 12 });
+        expect(payload.length).toBeGreaterThan(60);
+        expect(parseActiveStatePayload(payload)).toEqual({
+            ok: true,
+            active: { profile, page: 12 },
+        });
+    });
+
+    it("rejects malformed JSON and partial or out-of-range fields", () => {
+        expect(parseActiveStatePayload(new TextEncoder().encode("{not json")).ok).toBe(false);
+        expect(parseActiveStatePayload(new Uint8Array()).ok).toBe(false);
+        expect(normalizeActiveState(null).ok).toBe(false);
+        expect(normalizeActiveState([]).ok).toBe(false);
+        expect(normalizeActiveState({ page: 0 }).ok).toBe(false);
+        expect(normalizeActiveState({ profile: "Default" }).ok).toBe(false);
+        expect(normalizeActiveState({ profile: 1, page: 0 }).ok).toBe(false);
+        expect(normalizeActiveState({ profile: "Default", page: 256 }).ok).toBe(false);
+        expect(normalizeActiveState({ profile: "Default", page: -1 }).ok).toBe(false);
+        expect(normalizeActiveState({ profile: "Default", page: 1.5 }).ok).toBe(false);
+        expect(normalizeActiveState({ profile: "Default", page: "0" }).ok).toBe(false);
     });
 });
 

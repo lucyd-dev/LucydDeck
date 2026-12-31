@@ -151,6 +151,8 @@ export enum HostCommand {
      * Nothing follows the ack; the HID interface disappearing is success.
      */
     EnterBootloader = 0x05,
+    /** Queries the profile and page the deck is currently displaying. */
+    GetActiveState = 0x06,
     ProfileCreate = 0x20,
     ProfileRename = 0x21,
     ProfileDelete = 0x22,
@@ -171,7 +173,11 @@ export enum DeviceResponse {
     DeviceInfo = 0x80,
     ImagesList = 0x81,
     ProfilesList = 0x82,
+    /** `RESP_ACTIVE_STATE`: answer to `CMD_GET_ACTIVE_STATE`. */
+    ActiveState = 0x83,
     ActionTriggered = 0xa0,
+    /** `EVT_ACTIVE_STATE`: unsolicited absolute active-state snapshot, never ACKed. */
+    ActiveStateEvent = 0xa1,
     Error = 0xfe,
     Ack = 0xff,
 }
@@ -284,6 +290,55 @@ export interface DevicePageEntry {
 export interface DeviceProfileEntry {
     name: string;
     pages: DevicePageEntry[];
+}
+
+/** `RESP_ACTIVE_STATE` / `EVT_ACTIVE_STATE` JSON object as serialized by the firmware. */
+export interface ActiveStatePayload {
+    /** Active profile directory name, or `""` when no profile is selected. */
+    profile: string;
+    /** Displayed page id 0..255, or `null` when the deck is blank. */
+    page: number | null;
+}
+
+export type ActiveStateParseResult =
+    { ok: true; active: ActiveStatePayload } | { ok: false; error: string };
+
+/**
+ * Validate a decoded active-state object. Both fields must be present: a
+ * non-string profile, a missing page, or a page outside 0..255 and `null` is
+ * rejected rather than shown.
+ */
+export function normalizeActiveState(value: unknown): ActiveStateParseResult {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+        return { ok: false, error: "active state is not a JSON object" };
+    }
+    const raw = value as { profile?: unknown; page?: unknown };
+    if (typeof raw.profile !== "string") {
+        return { ok: false, error: "active state profile is not a string" };
+    }
+    if (raw.page === null) {
+        return { ok: true, active: { profile: raw.profile, page: null } };
+    }
+    if (
+        typeof raw.page !== "number" ||
+        !Number.isInteger(raw.page) ||
+        raw.page < 0 ||
+        raw.page > 255
+    ) {
+        return { ok: false, error: "active state page is not 0..255 or null" };
+    }
+    return { ok: true, active: { profile: raw.profile, page: raw.page } };
+}
+
+/** Parse one reassembled `RESP_ACTIVE_STATE` / `EVT_ACTIVE_STATE` payload. */
+export function parseActiveStatePayload(payload: Uint8Array): ActiveStateParseResult {
+    let value: unknown;
+    try {
+        value = JSON.parse(new TextDecoder().decode(payload));
+    } catch (error) {
+        return { ok: false, error: `invalid JSON: ${String(error)}` };
+    }
+    return normalizeActiveState(value);
 }
 
 // --- Device matching -------------------------------------------------------

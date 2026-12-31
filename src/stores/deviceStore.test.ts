@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { nextTick } from "vue";
 import { createPinia, setActivePinia } from "pinia";
 import { DeviceState } from "@shared/ipc";
 import { idleFirmwareState } from "@shared/firmware";
@@ -8,6 +9,8 @@ import type { DeleteResult } from "@shared/delete";
 import type { InventoryRow } from "@/device/inventory";
 
 const mocks = vi.hoisted(() => ({
+    usbListeners: [] as Array<(payload: unknown) => void>,
+    firmwareListeners: [] as Array<(payload: unknown) => void>,
     deleteFile: vi.fn(),
     deletePageRequest: vi.fn(),
     deleteIconRequest: vi.fn(),
@@ -64,9 +67,35 @@ vi.mock("@/ipc/client", () => ({
 }));
 
 vi.mock("@/ipc/events", () => ({
-    on: () => 0,
-    eventChannels: { toast: "toast", usb: "usb", syncProgress: "sync:progress" },
+    on: (channel: string, handler: (payload: unknown) => void) => {
+        if (channel === "usb") {
+            mocks.usbListeners.push(handler);
+        }
+        if (channel === "firmware:state") {
+            mocks.firmwareListeners.push(handler);
+        }
+        return 1;
+    },
+    eventChannels: {
+        toast: "toast",
+        usb: "usb",
+        syncProgress: "sync:progress",
+        firmwareState: "firmware:state",
+        flashProgress: "flash:progress",
+    },
 }));
+
+function emitUsb(payload: unknown): void {
+    for (const listener of [...mocks.usbListeners]) {
+        listener(payload);
+    }
+}
+
+function emitFirmware(payload: unknown): void {
+    for (const listener of [...mocks.firmwareListeners]) {
+        listener(payload);
+    }
+}
 
 import { useDeviceStore } from "./deviceStore";
 import { useProfileStore } from "./profileStore";
@@ -98,6 +127,8 @@ async function setup(): Promise<{
     store: ReturnType<typeof useDeviceStore>;
     usb: ReturnType<typeof useUsbStore>;
 }> {
+    mocks.usbListeners.length = 0;
+    mocks.firmwareListeners.length = 0;
     const store = useDeviceStore();
     const usb = useUsbStore();
     usb.status = { state: DeviceState.Connected, label: "Connected" };
@@ -1038,6 +1069,229 @@ describe("deviceStore snapshot ref", () => {
         await pending;
 
         expect(store.snapshot).toBe(first);
+        expect(store.stale).toBe(true);
+    });
+});
+
+describe("deviceStore active state", () => {
+    const deviceInfo = {
+        firmwareVersion: "2.0.0",
+        protocolVersion: "1",
+        board: "esp32-s3",
+        freeSpaceKb: 2048,
+    };
+    const row: InventoryRow = {
+        key: "icon:github",
+        kind: "icon",
+        name: "github",
+        state: "in-sync",
+        localHash: "1",
+        deviceHash: "1",
+    };
+
+    beforeEach(() => {
+        setActivePinia(createPinia());
+        vi.clearAllMocks();
+        mocks.snapshot.mockResolvedValue(okSnapshot());
+        mocks.listProfiles.mockResolvedValue({
+            ok: true,
+            data: [{ name: "main", isDefault: true }],
+        });
+        mocks.listPages.mockResolvedValue({ ok: true, data: [] });
+        mocks.iconList.mockResolvedValue({ ok: true, data: [] });
+    });
+
+    it("holds the active state from the snapshot", async () => {
+        const { store } = await setup();
+        mocks.snapshot.mockResolvedValueOnce(
+            okSnapshot({
+                info: deviceInfo,
+                active: { profile: "Default", page: "0" },
+            }),
+        );
+
+        await store.refresh();
+
+        expect(store.active).toEqual({ profile: "Default", page: "0" });
+    });
+
+    it("updates live from an active-state event while connected", async () => {
+        const { store } = await setup();
+        mocks.snapshot.mockResolvedValueOnce(
+            okSnapshot({ info: deviceInfo, active: { profile: "Default", page: "0" } }),
+        );
+        await store.refresh();
+
+        emitUsb({
+            type: "active-state",
+            active: { profile: "Gaming Room", page: "4" },
+        });
+
+        expect(store.active).toEqual({ profile: "Gaming Room", page: "4" });
+        expect(mocks.snapshot).toHaveBeenCalledTimes(1);
+
+        emitUsb({ type: "active-state", active: null });
+        expect(store.active).toBeNull();
+    });
+
+    it("clears the active state when the deck disconnects and ignores late events", async () => {
+        const { store, usb } = await setup();
+        mocks.snapshot.mockResolvedValueOnce(
+            okSnapshot({
+                info: deviceInfo,
+                inventory: [row],
+                active: { profile: "Default", page: "0" },
+            }),
+        );
+        await store.refresh();
+        expect(store.active).toEqual({ profile: "Default", page: "0" });
+
+        usb.status = { state: DeviceState.Disconnected, label: "Disconnected" };
+        await nextTick();
+
+        expect(store.active).toBeNull();
+        expect(store.stale).toBe(true);
+
+        emitUsb({ type: "active-state", active: { profile: "Default", page: "2" } });
+        expect(store.active).toBeNull();
+    });
+
+    it("clears the active state when a snapshot refresh fails while connected", async () => {
+        const { store } = await setup();
+        mocks.snapshot.mockResolvedValueOnce(
+            okSnapshot({
+                info: deviceInfo,
+                inventory: [row],
+                active: { profile: "Default", page: "0" },
+            }),
+        );
+        await store.refresh();
+        expect(store.active).toEqual({ profile: "Default", page: "0" });
+
+        mocks.snapshot.mockResolvedValueOnce({
+            ok: false,
+            code: "DEVICE_BUSY",
+            error: "A sync is running. Wait for it to finish, then try again.",
+        });
+        await store.refresh();
+
+        expect(store.active).toBeNull();
+        expect(store.stale).toBe(true);
+    });
+
+    it("pulls the fresh active state again after a reconnect", async () => {
+        const { store, usb } = await setup();
+        mocks.snapshot.mockResolvedValueOnce(
+            okSnapshot({ info: deviceInfo, active: { profile: "Default", page: "0" } }),
+        );
+        await store.refresh();
+
+        usb.status = { state: DeviceState.Disconnected, label: "Disconnected" };
+        await nextTick();
+        expect(store.active).toBeNull();
+
+        usb.status = { state: DeviceState.Connected, label: "Connected" };
+        mocks.snapshot.mockResolvedValueOnce(
+            okSnapshot({ info: deviceInfo, active: { profile: "Default", page: "1" } }),
+        );
+        await store.refresh();
+
+        expect(store.active).toEqual({ profile: "Default", page: "1" });
+        expect(store.stale).toBe(false);
+    });
+
+    it("refreshes after a firmware operation ends following a refused reconnect snapshot", async () => {
+        const { store, usb } = await setup();
+        mocks.snapshot.mockResolvedValueOnce(
+            okSnapshot({
+                info: deviceInfo,
+                inventory: [row],
+                active: { profile: "Default", page: "0" },
+            }),
+        );
+        await store.refresh();
+        expect(store.active).toEqual({ profile: "Default", page: "0" });
+
+        // The deck drops for the flash and returns while the lock is held.
+        usb.status = { state: DeviceState.Disconnected, label: "Disconnected" };
+        await nextTick();
+        emitFirmware({ ...idleFirmwareState(), phase: "returning" });
+        await nextTick();
+
+        usb.status = { state: DeviceState.Connected, label: "Connected" };
+        mocks.snapshot.mockResolvedValueOnce({
+            ok: false,
+            code: "DEVICE_BUSY",
+            error: "A firmware operation is already running. Wait for it to finish.",
+        });
+        await store.refresh();
+        expect(store.active).toBeNull();
+        expect(store.stale).toBe(true);
+        expect(mocks.snapshot).toHaveBeenCalledTimes(2);
+
+        // Phase changes within the running operation never trigger a refresh.
+        emitFirmware({ ...idleFirmwareState(), phase: "writing" });
+        await nextTick();
+        emitFirmware({ ...idleFirmwareState(), phase: "returning" });
+        await nextTick();
+        expect(mocks.snapshot).toHaveBeenCalledTimes(2);
+
+        const fresh = makeSnapshot({
+            info: deviceInfo,
+            inventory: [row],
+            active: { profile: "Default", page: "1" },
+        });
+        mocks.snapshot.mockResolvedValueOnce({ ok: true, data: fresh });
+        emitFirmware({ ...idleFirmwareState(), phase: "done", installedVersion: "0.4.0" });
+        await nextTick();
+        await nextTick();
+
+        expect(mocks.snapshot).toHaveBeenCalledTimes(3);
+        expect(store.snapshot).toBe(fresh);
+        expect(store.active).toEqual({ profile: "Default", page: "1" });
+        expect(store.stale).toBe(false);
+    });
+
+    it("does not refresh for a firmware error before the deck was owned", async () => {
+        const { store } = await setup();
+        mocks.snapshot.mockResolvedValueOnce(
+            okSnapshot({
+                info: deviceInfo,
+                inventory: [row],
+                active: { profile: "Default", page: "0" },
+            }),
+        );
+        await store.refresh();
+
+        emitFirmware({ ...idleFirmwareState(), phase: "ready" });
+        await nextTick();
+        emitFirmware({
+            ...idleFirmwareState(),
+            phase: "error",
+            error: { code: "FIRMWARE_BUSY", message: "A sync is running." },
+        });
+        await nextTick();
+
+        expect(mocks.snapshot).toHaveBeenCalledTimes(1);
+        expect(store.active).toEqual({ profile: "Default", page: "0" });
+    });
+
+    it("does not show an offline snapshot's cleared active state as live", async () => {
+        const { store, usb } = await setup();
+        usb.status = { state: DeviceState.Disconnected, label: "Disconnected" };
+        mocks.snapshot.mockResolvedValueOnce(
+            okSnapshot({
+                info: deviceInfo,
+                inventory: [row],
+                active: null,
+                plan: null,
+                planError: "offline",
+            }),
+        );
+
+        await store.refresh();
+
+        expect(store.active).toBeNull();
         expect(store.stale).toBe(true);
     });
 });

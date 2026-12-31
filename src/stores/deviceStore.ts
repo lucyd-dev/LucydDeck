@@ -1,7 +1,10 @@
 import { computed, ref, shallowRef, watch } from "vue";
 import { defineStore } from "pinia";
 import type { DeckSnapshot } from "@shared/deckSnapshot";
-import type { DeviceInfo } from "@shared/ipc";
+import { isFirmwareBusy } from "@shared/firmware";
+import type { FirmwarePhase } from "@shared/firmware";
+import type { ActiveState, DeviceInfo } from "@shared/ipc";
+import { eventChannels, on } from "@/ipc/events";
 import { diffPlanDeletions, diffPlanOperations, planRemovesProfiles } from "@shared/sync";
 import type { DiffPlan } from "@shared/sync";
 import { deckClient, deleteClient, storageClient, usbClient } from "@/ipc/client";
@@ -27,6 +30,11 @@ import {
 } from "@/device/deviceWrite";
 import { syncAction as readSyncAction } from "@/device/syncAction";
 
+/** Phases in which FirmwareSession holds the DeviceLock. */
+function firmwareOwnsDeck(phase: FirmwarePhase): boolean {
+    return isFirmwareBusy(phase) || phase === "downloading";
+}
+
 /**
  * Device view state: one snapshot holds every piece of deck knowledge (info,
  * normalized lists, library inventory and the sync plan). Loading, stale and
@@ -44,6 +52,8 @@ export const useDeviceStore = defineStore("device", () => {
     // Shallow on purpose: the snapshot is replaced wholesale and goes straight
     // over IPC; a deep ref would turn it into a Proxy Electron cannot clone.
     const snapshot = shallowRef<DeckSnapshot | null>(null);
+    /** Profile and page the deck is displaying; cleared while disconnected or unknown. */
+    const active = ref<ActiveState | null>(null);
     const loading = ref(false);
     const stale = ref(false);
     const deletingKey = ref<string | null>(null);
@@ -115,18 +125,31 @@ export const useDeviceStore = defineStore("device", () => {
     watch(
         () => usb.connected,
         (connected) => {
-            if (!connected && inventory.value.length > 0) {
-                stale.value = true;
+            if (!connected) {
+                active.value = null;
+                if (inventory.value.length > 0) {
+                    stale.value = true;
+                }
             }
         },
     );
+
+    // Live active-state changes arrive unsolicited (`0xA1`); only apply them
+    // while the deck is connected so a late event cannot present a stale page.
+    on(eventChannels.usb, (payload) => {
+        if (payload.type !== "active-state") {
+            return;
+        }
+        active.value = usb.connected ? payload.active : null;
+    });
 
     let refreshSeq = 0;
 
     /**
      * Pull one deck snapshot. The last accepted snapshot stays in place on any
-     * failure; only the newest request may publish, so a late offline answer
-     * cannot overwrite a newer live snapshot after a reconnect.
+     * failure, but the active state is cleared so no stale page is shown; only
+     * the newest request may publish, so a late offline answer cannot
+     * overwrite a newer live snapshot after a reconnect.
      */
     async function refresh(): Promise<void> {
         const request = ++refreshSeq;
@@ -139,6 +162,7 @@ export const useDeviceStore = defineStore("device", () => {
             }
             if (!result.ok) {
                 useAppStore().pushToast("error", result.error);
+                active.value = null;
                 stale.value = inventory.value.length > 0;
                 return;
             }
@@ -147,6 +171,7 @@ export const useDeviceStore = defineStore("device", () => {
                 return;
             }
             snapshot.value = result.data;
+            active.value = usb.connected ? (result.data.active ?? null) : null;
             stale.value = usb.connected ? false : inventory.value.length > 0;
         } finally {
             if (request === refreshSeq) {
@@ -154,6 +179,21 @@ export const useDeviceStore = defineStore("device", () => {
             }
         }
     }
+
+    // A flash/update owns the deck until FirmwareSession releases DeviceLock.
+    // The deck can reconnect during the return stage, so the reconnect refresh
+    // is refused as busy; pull the snapshot again once the operation ends so
+    // info, the stale banner and the active state catch up without a manual
+    // refresh. Transitions within a running operation do not refresh.
+    watch(
+        () => firmware.state.phase,
+        (phase, previous) => {
+            if (!firmwareOwnsDeck(previous) || firmwareOwnsDeck(phase) || !usb.connected) {
+                return;
+            }
+            void refresh();
+        },
+    );
 
     /** Push the current review plan, then refresh the inventory and plan. */
     async function syncNow(): Promise<boolean> {
@@ -359,6 +399,7 @@ export const useDeviceStore = defineStore("device", () => {
     return {
         snapshot,
         info,
+        active,
         inventory,
         plan,
         planError,

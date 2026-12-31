@@ -1,8 +1,8 @@
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import { createPageArtifact, type PageArtifact } from "@shared/artifact";
-import { ErrorCode, HostCommand } from "@shared/protocol";
+import { DeviceResponse, ErrorCode, HostCommand } from "@shared/protocol";
 import { DeviceError, DeviceService } from "./DeviceService";
-import { UsbError } from "./UsbService";
+import { UsbError, UsbErrorCodes } from "./UsbService";
 import type { FileTransfer, UsbCommandClient } from "./FileTransfer";
 
 vi.mock("electron-log/main", () => ({
@@ -15,12 +15,17 @@ vi.mock("electron-log/main", () => ({
 }));
 
 class MockUsb implements UsbCommandClient {
-    readonly calls: Array<{ opcode: HostCommand; payload: Uint8Array }> = [];
+    readonly calls: Array<{ opcode: HostCommand; payload: Uint8Array; expect?: DeviceResponse }> =
+        [];
     response: Uint8Array = new Uint8Array();
     failError: Error | null = null;
 
-    command(opcode: HostCommand, payload: Uint8Array): Promise<Uint8Array> {
-        this.calls.push({ opcode, payload });
+    command(
+        opcode: HostCommand,
+        payload: Uint8Array,
+        expect?: DeviceResponse,
+    ): Promise<Uint8Array> {
+        this.calls.push({ opcode, payload, expect });
         if (this.failError !== null) {
             return Promise.reject(this.failError);
         }
@@ -124,6 +129,69 @@ describe("DeviceService queries", () => {
         const { usb, device } = makeService();
         usb.response = new TextEncoder().encode("{not json");
         await expect(device.getDeviceInfo()).rejects.toBeInstanceOf(DeviceError);
+    });
+
+    it("reads the active state with the query opcode and maps page to a string", async () => {
+        const { usb, device } = makeService();
+        usb.response = encode({ profile: "Default", page: 0 });
+
+        await expect(device.getActiveState()).resolves.toEqual({ profile: "Default", page: "0" });
+        expect(usb.calls[0]).toMatchObject({
+            opcode: HostCommand.GetActiveState,
+            expect: DeviceResponse.ActiveState,
+        });
+        expect(usb.calls[0]!.payload).toHaveLength(0);
+    });
+
+    it("reads a blank active state without inventing a page", async () => {
+        const { usb, device } = makeService();
+        usb.response = encode({ profile: "", page: null });
+        await expect(device.getActiveState()).resolves.toEqual({ profile: "", page: null });
+
+        usb.response = encode({ profile: "Default", page: null });
+        await expect(device.getActiveState()).resolves.toEqual({
+            profile: "Default",
+            page: null,
+        });
+    });
+
+    it("parses a long streamed profile name", async () => {
+        const { usb, device } = makeService();
+        const profile = "Long Profile Name ".repeat(3).trim().slice(0, 64);
+        usb.response = encode({ profile, page: 12 });
+        expect(usb.response.length).toBeGreaterThan(60);
+        await expect(device.getActiveState()).resolves.toEqual({ profile, page: "12" });
+    });
+
+    it("rejects malformed and partial active-state payloads", async () => {
+        const { usb, device } = makeService();
+        usb.response = new TextEncoder().encode("{not json");
+        await expect(device.getActiveState()).rejects.toMatchObject({
+            code: "DEVICE_BAD_RESPONSE",
+        });
+
+        for (const payload of [
+            { profile: "Default" },
+            { page: 0 },
+            { profile: 7, page: 0 },
+            { profile: "Default", page: 256 },
+            { profile: "Default", page: -1 },
+            { profile: "Default", page: "0" },
+        ]) {
+            usb.response = encode(payload);
+            await expect(device.getActiveState()).rejects.toMatchObject({
+                code: "DEVICE_BAD_RESPONSE",
+            });
+        }
+    });
+
+    it("propagates a timeout without retrying", async () => {
+        const { usb, device } = makeService();
+        usb.failError = new UsbError("Timed out waiting", UsbErrorCodes.Timeout);
+        await expect(device.getActiveState()).rejects.toMatchObject({
+            code: UsbErrorCodes.Timeout,
+        });
+        expect(usb.calls).toHaveLength(1);
     });
 });
 

@@ -196,6 +196,59 @@ describe("deviceInfoView", () => {
         expect(formatSpaceKb(1536)).toBe("1.5 MB");
     });
 
+    it("shows the active profile and page label, or Blank when no page shows", () => {
+        const active = deviceInfoView({
+            info: INFO,
+            active: { profile: "Default", page: "0" },
+            connected: true,
+            loading: false,
+        });
+        expect(active.rows.find((row) => row.key === "activeState")).toEqual({
+            key: "activeState",
+            label: "Showing on deck",
+            value: "Default · Page 1",
+        });
+
+        const blankPage = deviceInfoView({
+            info: INFO,
+            active: { profile: "Default", page: null },
+            connected: true,
+            loading: false,
+        });
+        expect(blankPage.rows.find((row) => row.key === "activeState")).toEqual({
+            key: "activeState",
+            label: "Showing on deck",
+            value: "Blank",
+        });
+
+        const noProfile = deviceInfoView({
+            info: INFO,
+            active: { profile: "", page: null },
+            connected: true,
+            loading: false,
+        });
+        expect(noProfile.rows.find((row) => row.key === "activeState")?.value).toBe("Blank");
+    });
+
+    it("leaves the active-state row out when the state is unknown or offline", () => {
+        const unknown = deviceInfoView({
+            info: INFO,
+            active: null,
+            connected: true,
+            loading: false,
+        });
+        expect(unknown.rows.some((row) => row.key === "activeState")).toBe(false);
+
+        const offline = deviceInfoView({
+            info: INFO,
+            active: { profile: "Default", page: "0" },
+            connected: false,
+            loading: false,
+        });
+        expect(offline.rows.some((row) => row.key === "activeState")).toBe(false);
+        expect(offline.rows).toHaveLength(3);
+    });
+
     it("uses connected/disconnected empty-state copy", () => {
         expect(deviceInfoView({ info: null, connected: true, loading: false }).empty).toEqual({
             title: "No deck information yet",

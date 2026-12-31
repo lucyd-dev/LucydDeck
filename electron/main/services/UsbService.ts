@@ -12,6 +12,7 @@ import {
     STREAM_TIMEOUT_MS,
     describeErrorCode,
     findUsbDevice,
+    parseActiveStatePayload,
 } from "@shared/protocol";
 import type { HidDescriptorLike } from "@shared/protocol";
 import { buildFrame, parseFrame, trimTrailingZeros } from "./usb/Framer";
@@ -154,6 +155,10 @@ export class UsbService {
     /** Independent M-bit accumulator for unsolicited `0xA0` action streams. */
     private actionChunks: Uint8Array[] = [];
     private actionTimer: ReturnType<typeof setTimeout> | null = null;
+    /** Independent M-bit accumulator for unsolicited `0xA1` active-state events. */
+    private activeStateChunks: Uint8Array[] = [];
+    private activeStateBytes = 0;
+    private activeStateTimer: ReturnType<typeof setTimeout> | null = null;
 
     private statusValue: DeviceStatus = {
         state: DeviceState.Disconnected,
@@ -345,6 +350,7 @@ export class UsbService {
         this.cancelReconnect();
         void this.teardownConnection();
         this.resetActionStream();
+        this.resetActiveStateStream();
         // Keep the host sequence across disconnects; see `SequenceProvider`.
         this.rejectAll(new UsbError("Device disconnected", UsbErrorCodes.NotConnected));
         this.setStatus({ state: DeviceState.Disconnected, label: "No device connected" });
@@ -360,6 +366,7 @@ export class UsbService {
         this.manualStop = true;
         this.cancelReconnect();
         this.resetActionStream();
+        this.resetActiveStateStream();
         this.rejectAll(new UsbError("Device disconnected", UsbErrorCodes.NotConnected));
         // Keep the host sequence across disconnects; see `SequenceProvider`.
         await this.teardownConnection();
@@ -394,6 +401,7 @@ export class UsbService {
         log.error(`[usb] transport error: ${message}`);
         void this.teardownConnection();
         this.resetActionStream();
+        this.resetActiveStateStream();
         this.rejectAll(new UsbError(`USB transport error: ${message}`, UsbErrorCodes.Transport));
         this.setStatus({ state: DeviceState.Error, label: "Device disconnected" });
         this.scheduleReconnect();
@@ -545,6 +553,13 @@ export class UsbService {
             this.handleActionFrame(frame);
             return;
         }
+        // `EVT_ACTIVE_STATE` may arrive before the ACK of the command that
+        // caused it; it is handled independently of the pending command and
+        // never touches its stream accumulator.
+        if (frame.opcode === DeviceResponse.ActiveStateEvent) {
+            this.handleActiveStateFrame(frame);
+            return;
+        }
 
         const pending = this.pending;
         if (!pending) {
@@ -612,6 +627,69 @@ export class UsbService {
         if (this.actionTimer !== null) {
             clearTimeout(this.actionTimer);
             this.actionTimer = null;
+        }
+    }
+
+    /**
+     * Reassemble unsolicited `0xA1` active-state events independently of the
+     * pending command and of `0xA0` action streams. A malformed or truncated
+     * event clears the shown state instead of surfacing a bad page; the
+     * connection stays up and no retry is started.
+     */
+    private handleActiveStateFrame(frame: ParsedFrame): void {
+        const chunk = trimTrailingZeros(frame.payload);
+        this.activeStateChunks.push(chunk);
+        this.activeStateBytes += chunk.length;
+        if (this.activeStateBytes > this.maxResponseBytes) {
+            this.resetActiveStateStream();
+            log.warn(
+                `[usb] active state event exceeded ${this.maxResponseBytes} bytes; ignoring it`,
+            );
+            this.emit({ type: "active-state", active: null });
+            return;
+        }
+        if (frame.mBit) {
+            if (this.activeStateTimer !== null) {
+                clearTimeout(this.activeStateTimer);
+            }
+            this.activeStateTimer = setTimeout(
+                () => this.handleActiveStateTimeout(),
+                this.streamTimeoutMs,
+            );
+            return;
+        }
+        const chunks = this.activeStateChunks;
+        this.resetActiveStateStream();
+        const parsed = parseActiveStatePayload(concat(chunks));
+        if (!parsed.ok) {
+            log.warn(`[usb] dropped malformed active state event: ${parsed.error}`);
+            this.emit({ type: "active-state", active: null });
+            return;
+        }
+        const active = {
+            profile: parsed.active.profile,
+            page: parsed.active.page === null ? null : String(parsed.active.page),
+        };
+        log.info(
+            `[usb] active state: ${active.profile === "" ? "(blank)" : active.profile} / ${
+                active.page === null ? "blank" : active.page
+            }`,
+        );
+        this.emit({ type: "active-state", active });
+    }
+
+    private handleActiveStateTimeout(): void {
+        this.resetActiveStateStream();
+        log.warn("[usb] timed out waiting for the rest of the active state event; ignoring it");
+        this.emit({ type: "active-state", active: null });
+    }
+
+    private resetActiveStateStream(): void {
+        this.activeStateChunks = [];
+        this.activeStateBytes = 0;
+        if (this.activeStateTimer !== null) {
+            clearTimeout(this.activeStateTimer);
+            this.activeStateTimer = null;
         }
     }
 

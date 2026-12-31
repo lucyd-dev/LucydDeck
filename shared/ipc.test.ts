@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 import { channelMap, channels, eventChannels, listChannels, listEventChannels } from "./ipc";
+import type { ActiveStateEvent, UsbEventPayload } from "./ipc";
 
 describe("shared/ipc contract", () => {
     it("derives channel constants from the channel map", () => {
@@ -38,6 +39,19 @@ describe("shared/ipc contract", () => {
         expect(channelMap.firmware.flashLocal.request({ path: "/tmp/fw.bin" })).toEqual({
             path: "/tmp/fw.bin",
         });
+    });
+
+    it("types the active-state payload on the usb event channel", () => {
+        const update: UsbEventPayload = {
+            type: "active-state",
+            active: { profile: "Default", page: "0" },
+        };
+        const cleared: UsbEventPayload = { type: "active-state", active: null };
+        expect(update.type).toBe("active-state");
+        expect(cleared.type).toBe("active-state");
+        expectTypeOf<
+            Extract<UsbEventPayload, { type: "active-state" }>
+        >().toEqualTypeOf<ActiveStateEvent>();
     });
 
     it("keeps every request channel name unique", () => {

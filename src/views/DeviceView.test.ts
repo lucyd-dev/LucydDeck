@@ -9,6 +9,7 @@ import { emptyDiffPlan } from "@shared/sync";
 import type { DeckSnapshot, InventoryRow } from "@shared/deckSnapshot";
 
 const mocks = vi.hoisted(() => ({
+    listeners: new Map<string, Array<(payload: unknown) => void>>(),
     snapshot: vi.fn(),
     firmwareState: vi.fn(),
     firmwareCheck: vi.fn(),
@@ -49,7 +50,12 @@ vi.mock("@/ipc/client", () => ({
     },
 }));
 vi.mock("@/ipc/events", () => ({
-    on: () => 0,
+    on: (channel: string, handler: (payload: unknown) => void) => {
+        const list = mocks.listeners.get(channel) ?? [];
+        list.push(handler);
+        mocks.listeners.set(channel, list);
+        return list.length;
+    },
     eventChannels: {
         toast: "toast",
         usb: "usb",
@@ -93,6 +99,12 @@ function snapshot(overrides: Partial<DeckSnapshot> = {}): DeckSnapshot {
     };
 }
 
+function emit(channel: string, payload: unknown): void {
+    for (const listener of [...(mocks.listeners.get(channel) ?? [])]) {
+        listener(payload);
+    }
+}
+
 async function mountAt(section: string) {
     const router = createRouter({
         history: createMemoryHistory(),
@@ -109,6 +121,7 @@ async function mountAt(section: string) {
 describe("DeviceView sections and copy", () => {
     beforeEach(() => {
         setActivePinia(createPinia());
+        mocks.listeners.clear();
         mocks.snapshot.mockReset().mockResolvedValue({ ok: true, data: snapshot() });
         mocks.firmwareState.mockReset().mockResolvedValue({
             ok: true,
@@ -184,6 +197,93 @@ describe("DeviceView sections and copy", () => {
         expect(wrapper.text()).toContain("Deck model");
         expect(wrapper.text()).toContain("Waveshare ESP32-S3 Touch LCD 4.3");
         expect(wrapper.text()).not.toContain("Protocol");
+        wrapper.unmount();
+    });
+
+    it("renders the active profile and page in Device → Info", async () => {
+        mocks.snapshot.mockResolvedValue({
+            ok: true,
+            data: snapshot({
+                info: {
+                    firmwareVersion: "0.4.0",
+                    protocolVersion: "1",
+                    board: "WAVESHARE_ESP32_S3_TOUCH_LCD_4_3",
+                    freeSpaceKb: 2048,
+                },
+                active: { profile: "Default", page: "2" },
+            }),
+        });
+        useUsbStore().setStatus({ state: DeviceState.Connected, label: "Connected" });
+        const wrapper = await mountAt("info");
+        expect(wrapper.text()).toContain("Showing on deck");
+        expect(wrapper.text()).toContain("Default · Page 3");
+        wrapper.unmount();
+    });
+
+    it("recovers the active state and clears the stale banner after a flash ends", async () => {
+        const info = {
+            firmwareVersion: "0.4.0",
+            protocolVersion: "1",
+            board: "WAVESHARE_ESP32_S3_TOUCH_LCD_4_3",
+            freeSpaceKb: 2048,
+        };
+        const usb = useUsbStore();
+        usb.setStatus({ state: DeviceState.Connected, label: "Connected" });
+        mocks.snapshot.mockResolvedValue({
+            ok: true,
+            data: snapshot({
+                info,
+                inventory: [ICON_ROW],
+                active: { profile: "Default", page: "0" },
+            }),
+        });
+        const wrapper = await mountAt("info");
+        expect(wrapper.text()).toContain("Showing on deck");
+        expect(wrapper.text()).toContain("Default · Page 1");
+
+        // The deck returns from the bootloader while the firmware lock is held,
+        // so the reconnect refresh is refused as busy.
+        emit("firmware:state", { ...idleFirmwareState(), phase: "returning" });
+        await flushPromises();
+        usb.setStatus({ state: DeviceState.Disconnected, label: "Disconnected" });
+        await flushPromises();
+        mocks.snapshot.mockResolvedValueOnce({
+            ok: false,
+            code: "DEVICE_BUSY",
+            error: "A firmware operation is already running. Wait for it to finish.",
+        });
+        usb.setStatus({ state: DeviceState.Connected, label: "Connected" });
+        await flushPromises();
+        await flushPromises();
+        expect(mocks.snapshot).toHaveBeenCalledTimes(2);
+        expect(wrapper.text()).toContain("The deck disconnected. Showing the last files");
+        expect(wrapper.text()).not.toContain("Showing on deck");
+
+        // Still inside the running operation: no extra refresh.
+        emit("firmware:state", { ...idleFirmwareState(), phase: "writing" });
+        await flushPromises();
+        expect(mocks.snapshot).toHaveBeenCalledTimes(2);
+
+        mocks.snapshot.mockResolvedValueOnce({
+            ok: true,
+            data: snapshot({
+                info,
+                inventory: [ICON_ROW],
+                active: { profile: "Default", page: "1" },
+            }),
+        });
+        emit("firmware:state", {
+            ...idleFirmwareState(),
+            phase: "done",
+            installedVersion: "0.4.0",
+        });
+        await flushPromises();
+        await flushPromises();
+
+        expect(mocks.snapshot).toHaveBeenCalledTimes(3);
+        expect(wrapper.text()).toContain("Showing on deck");
+        expect(wrapper.text()).toContain("Default · Page 2");
+        expect(wrapper.text()).not.toContain("The deck disconnected. Showing the last files");
         wrapper.unmount();
     });
 

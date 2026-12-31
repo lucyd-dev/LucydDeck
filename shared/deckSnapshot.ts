@@ -10,7 +10,7 @@ import type { DeviceImageEntry, DeviceProfileEntry } from "./protocol";
 import { isValidPageId, pageIdFromFilename } from "./protocol";
 import { resolveEntityName } from "./names";
 import { iconIdentity, profileIdentity } from "./identity";
-import type { DeviceInfo } from "./ipc";
+import type { ActiveState, DeviceInfo } from "./ipc";
 import type { DiffPlan } from "./sync";
 import type {
     DeckInventory,
@@ -60,6 +60,11 @@ export interface LibraryScan {
 
 export interface DeckSnapshot {
     info: DeviceInfo | null;
+    /**
+     * Profile and page the deck is displaying, or `null` when unknown, failed,
+     * malformed or offline. Tolerant data: never part of the plan.
+     */
+    active?: ActiveState | null;
     /** Normalized deck inventory from the same read. */
     device: DeckInventory;
     /** Library inventory from the one scan. */

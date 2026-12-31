@@ -48,6 +48,7 @@ const header = computed(() =>
 const info = computed(() =>
     deviceInfoView({
         info: device.info,
+        active: device.active,
         connected: usb.connected,
         loading: device.loading,
     }),

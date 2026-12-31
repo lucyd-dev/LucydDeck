@@ -4,7 +4,8 @@
 // renders layout and calls store intents.
 // ---------------------------------------------------------------------------
 
-import type { DeviceInfo, SyncProgressPayload } from "@shared/ipc";
+import type { ActiveState, DeviceInfo, SyncProgressPayload } from "@shared/ipc";
+import { pageLabel } from "@shared/pages";
 import type {
     InventoryKind,
     InventoryRow,
@@ -92,12 +93,14 @@ export function deviceHeaderView(input: DeviceHeaderInput): DeviceHeaderView {
 
 export interface DeviceInfoInput {
     info: DeviceInfo | null;
+    /** Profile and page the deck is showing, or `null` when unknown/offline. */
+    active?: ActiveState | null;
     connected: boolean;
     loading: boolean;
 }
 
 export interface InfoRowView {
-    key: "firmwareVersion" | "model" | "freeSpace";
+    key: "firmwareVersion" | "model" | "freeSpace" | "activeState";
     label: string;
     value: string;
 }
@@ -120,8 +123,19 @@ export function formatSpaceKb(kb: number): string {
     return kb >= 1024 ? `${(kb / 1024).toFixed(1)} MB` : `${kb} KB`;
 }
 
+/** One deck-state line: the profile and page label, or `"Blank"` when no page shows. */
+export function activeStateValue(active: ActiveState): string {
+    if (active.page === null) {
+        return "Blank";
+    }
+    return active.profile === ""
+        ? pageLabel(active.page)
+        : `${active.profile} · ${pageLabel(active.page)}`;
+}
+
 export function deviceInfoView(input: DeviceInfoInput): DeviceInfoView {
     const info = input.info;
+    const active = input.connected ? (input.active ?? null) : null;
     return {
         title: "Deck information",
         statusBadge: input.connected
@@ -148,6 +162,15 @@ export function deviceInfoView(input: DeviceInfoInput): DeviceInfoView {
                           label: "Free space",
                           value: formatSpaceKb(info.freeSpaceKb),
                       },
+                      ...(active === null
+                          ? []
+                          : [
+                                {
+                                    key: "activeState" as const,
+                                    label: "Showing on deck",
+                                    value: activeStateValue(active),
+                                },
+                            ]),
                   ],
         empty:
             info !== null
