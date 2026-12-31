@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import log from "electron-log/main";
 import type { PluginCommand, PluginStatus } from "@shared/plugins";
 import { CommandRouter } from "./CommandRouter";
 import type { CommandTarget } from "./CommandRouter";
@@ -170,6 +171,56 @@ describe("CommandRouter", () => {
         target.serve("hello", "go");
         target.handlers.set("hello:go", () => Promise.reject(new Error("boom")));
         await expect(router.invoke("hello", "go")).rejects.toThrow("boom");
+    });
+
+    it("routes dropped and failed commands to the injected sink without a second log write", async () => {
+        vi.mocked(log.warn).mockClear();
+        vi.mocked(log.error).mockClear();
+        router = create();
+        router.route("missing:go");
+        expect(logLine).toHaveBeenCalledWith(
+            "missing",
+            "warn",
+            expect.stringContaining('dropped "go"'),
+        );
+        expect(log.warn).not.toHaveBeenCalled();
+
+        logLine.mockClear();
+        target.serve("hello", "go");
+        target.handlers.set("hello:go", () => Promise.reject(new Error("boom")));
+        router.route("hello:go");
+        await vi.waitFor(() =>
+            expect(logLine).toHaveBeenCalledWith("hello", "error", expect.stringContaining("boom")),
+        );
+        expect(log.error).not.toHaveBeenCalled();
+    });
+
+    it("routes queue overflow and handler timeouts to the injected sink once", async () => {
+        vi.mocked(log.warn).mockClear();
+        vi.useFakeTimers();
+        router = create();
+        target.serve("hello", "slow", "next");
+        target.handlers.set("hello:slow", () => new Promise<void>(() => undefined));
+        router.route("hello:slow");
+        for (let index = 0; index < 17; index += 1) {
+            router.route(`hello:q${index}`);
+        }
+        await vi.advanceTimersByTimeAsync(0);
+        expect(logLine).toHaveBeenCalledWith(
+            "hello",
+            "warn",
+            expect.stringContaining("too many pending commands"),
+        );
+        expect(log.warn).not.toHaveBeenCalled();
+
+        logLine.mockClear();
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(logLine).toHaveBeenCalledWith(
+            "hello",
+            "warn",
+            expect.stringContaining("did not finish"),
+        );
+        expect(log.warn).not.toHaveBeenCalled();
     });
 
     it("frees the queue after the ten second handler timeout", async () => {

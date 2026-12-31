@@ -1,6 +1,7 @@
+import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PluginHost } from "./PluginHost";
-import type { PluginProcess, PluginStartSpec } from "./PluginHost";
+import type { PluginHostEvent, PluginProcess, PluginStartSpec } from "./PluginHost";
 
 vi.mock("electron-log/main", () => ({
     default: {
@@ -13,6 +14,8 @@ vi.mock("electron-log/main", () => ({
 
 class FakeProcess implements PluginProcess {
     readonly messages: unknown[] = [];
+    readonly stdout = new PassThrough();
+    readonly stderr = new PassThrough();
     killed = false;
     /** A real `utilityProcess.kill()` is asynchronous; tests can model that. */
     exitOnKill = true;
@@ -335,6 +338,137 @@ describe("PluginHost", () => {
 
     it("refuses to invoke a plugin that is not running", async () => {
         await expect(host.invoke("hello", "go")).rejects.toThrow("not running");
+    });
+
+    function logEvents(
+        events: PluginHostEvent[],
+    ): Array<Extract<PluginHostEvent, { type: "log" }>> {
+        return events.filter(
+            (event): event is Extract<PluginHostEvent, { type: "log" }> => event.type === "log",
+        );
+    }
+
+    it("captures chunked stdout and stderr lines and flushes partial lines on exit", async () => {
+        const events: PluginHostEvent[] = [];
+        host.onEvent((event) => events.push(event));
+        host.start(spec);
+        const proc = last();
+        events.length = 0;
+        proc.stdout.write("hello ");
+        proc.stdout.write("world\nsecond line without newline");
+        proc.stderr.write("oops\r\n");
+
+        expect(logEvents(events)).toEqual([
+            {
+                type: "log",
+                handle: "hello",
+                level: "info",
+                source: "stdout",
+                message: "hello world",
+            },
+            {
+                type: "log",
+                handle: "hello",
+                level: "error",
+                source: "stderr",
+                message: "oops",
+            },
+        ]);
+
+        proc.exit(1);
+        const flushed = logEvents(events).find(
+            (event) => event.message === "second line without newline",
+        );
+        expect(flushed).toMatchObject({
+            source: "stdout",
+            level: "info",
+        });
+    });
+
+    it("emits host lifecycle log events without direct per-plugin log writes", async () => {
+        const events: PluginHostEvent[] = [];
+        host.onEvent((event) => events.push(event));
+        host.start(spec);
+        last().send({ type: "ready", commands: [] });
+        const stopping = host.stop("hello");
+        last().send({ type: "teardown-done" });
+        await stopping;
+
+        expect(logEvents(events)).toEqual([
+            { type: "log", handle: "hello", level: "info", source: "host", message: "starting" },
+            { type: "log", handle: "hello", level: "info", source: "host", message: "started" },
+            { type: "log", handle: "hello", level: "info", source: "host", message: "stopped" },
+        ]);
+
+        events.length = 0;
+        host.start(spec);
+        last().send({ type: "setup-error", message: "boom" });
+        expect(logEvents(events).at(-1)).toEqual({
+            type: "log",
+            handle: "hello",
+            level: "error",
+            source: "host",
+            message: "setup failed: boom",
+        });
+    });
+
+    it("emits setup timeout, restart delay and final failure host events", async () => {
+        const events: PluginHostEvent[] = [];
+        host.onEvent((event) => events.push(event));
+        host.start(spec);
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(logEvents(events).at(-1)).toMatchObject({
+            level: "error",
+            source: "host",
+            message: expect.stringContaining("setup timed out"),
+        });
+
+        host.start(spec);
+        for (let attempt = 0; attempt < 4; attempt += 1) {
+            last().send({ type: "ready", commands: [] });
+            last().exit(1);
+            if (attempt < 3) {
+                await vi.advanceTimersByTimeAsync([1000, 2000, 4000][attempt]!);
+            }
+        }
+        const restartLine = logEvents(events).find((event) =>
+            event.message.includes("restarting in 1000 ms"),
+        );
+        expect(restartLine).toBeDefined();
+        expect(logEvents(events).at(-1)).toMatchObject({
+            level: "error",
+            source: "host",
+            message: expect.stringContaining("kept stopping"),
+        });
+    });
+
+    it("ignores output from a replaced process", async () => {
+        const events: PluginHostEvent[] = [];
+        host.onEvent((event) => events.push(event));
+        host.start(spec);
+        const first = last();
+        first.send({ type: "ready", commands: [] });
+        first.exit(1);
+        await vi.advanceTimersByTimeAsync(1000);
+        const second = last();
+        events.length = 0;
+
+        first.stdout.write("stale line\n");
+        second.stdout.write("fresh line\n");
+
+        expect(logEvents(events).map((event) => event.message)).toEqual(["fresh line"]);
+    });
+
+    it("caps an unterminated output line at the line limit", async () => {
+        const events: PluginHostEvent[] = [];
+        host.onEvent((event) => events.push(event));
+        host.start(spec);
+        const proc = last();
+        proc.stdout.write("x".repeat(5000));
+        proc.exit(1);
+        const lines = logEvents(events).filter((event) => event.source === "stdout");
+        expect(lines).toHaveLength(1);
+        expect(lines[0]!.message.length).toBeLessThanOrEqual(2001);
     });
 
     it("stops every process on demand", async () => {

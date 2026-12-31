@@ -1,7 +1,7 @@
 import log from "electron-log/main";
-import { isPluginCommandName } from "@shared/plugins";
+import { isPluginCommandName, PLUGIN_LOG_MAX_LINE_LENGTH } from "@shared/plugins";
 import type { PluginCommand, PluginConfigValues, PluginStatus } from "@shared/plugins";
-import type { PluginLogLevel } from "@shared/ipc";
+import type { PluginLogLevel, PluginLogSource } from "@shared/ipc";
 
 /**
  * One process per enabled plugin, supervised from the main process. The host
@@ -18,6 +18,9 @@ export interface PluginProcess {
     kill(): void;
     on(event: "message", listener: (message: unknown) => void): void;
     on(event: "exit", listener: (code: number) => void): void;
+    /** Captured child output; absent in fakes that do not model streams. */
+    stdout?: NodeJS.ReadableStream | null;
+    stderr?: NodeJS.ReadableStream | null;
 }
 
 export type PluginProcessLauncher = () => PluginProcess;
@@ -36,7 +39,13 @@ export interface PluginStartSpec {
 export type PluginHostEvent =
     | { type: "status"; handle: string; status: PluginStatus; error: string | null }
     | { type: "registrations"; handle: string }
-    | { type: "log"; handle: string; level: PluginLogLevel; message: string };
+    | {
+          type: "log";
+          handle: string;
+          level: PluginLogLevel;
+          source: PluginLogSource;
+          message: string;
+      };
 
 export interface PluginHostOptions {
     launcher: PluginProcessLauncher;
@@ -60,6 +69,15 @@ const LOG_LEVELS = new Set<PluginLogLevel>(["debug", "info", "warn", "error"]);
 interface PendingRequest {
     resolve: () => void;
     reject: (error: Error) => void;
+}
+
+interface OutputState {
+    partial: string;
+}
+
+interface ProcessOutput {
+    stdout: OutputState;
+    stderr: OutputState;
 }
 
 interface HostEntry {
@@ -119,6 +137,7 @@ export class PluginHost {
     private readonly healthyUptimeMs: number;
     private readonly entries = new Map<string, HostEntry>();
     private readonly listeners = new Set<(event: PluginHostEvent) => void>();
+    private readonly outputs = new Map<PluginProcess, ProcessOutput>();
     private nextRequestId = 1;
 
     constructor(options: PluginHostOptions) {
@@ -203,6 +222,7 @@ export class PluginHost {
         entry.readyAt = null;
         entry.intentionalStop = false;
         this.emitStatus(entry, spec.handle);
+        this.emitLog(spec.handle, "info", "starting", "host");
 
         let proc: PluginProcess;
         try {
@@ -218,6 +238,8 @@ export class PluginHost {
         entry.proc = proc;
         proc.on("message", (message) => this.onMessage(entry, proc, spec.handle, message));
         proc.on("exit", (code) => this.onExit(entry, proc, spec.handle, code));
+        this.attachStream(entry, proc, spec.handle, "stdout", proc.stdout);
+        this.attachStream(entry, proc, spec.handle, "stderr", proc.stderr);
 
         try {
             proc.postMessage({
@@ -244,7 +266,13 @@ export class PluginHost {
                 return;
             }
             entry.setupTimer = null;
-            this.failProcess(entry, proc, spec.handle, "The plugin did not start in time.");
+            this.failProcess(
+                entry,
+                proc,
+                spec.handle,
+                "The plugin did not start in time.",
+                "setup timed out: The plugin did not start in time.",
+            );
         }, this.setupTimeoutMs);
         entry.setupTimer = timer;
     }
@@ -267,8 +295,7 @@ export class PluginHost {
                     : "info";
                 const text =
                     typeof message.message === "string" ? message.message : String(message.message);
-                this.writeLog(handle, level, text);
-                this.emit({ type: "log", handle, level, message: text });
+                this.emitLog(handle, level, text, "plugin");
                 return;
             }
             case "ready": {
@@ -282,6 +309,7 @@ export class PluginHost {
                 entry.status = "running";
                 this.emitStatus(entry, handle);
                 this.emit({ type: "registrations", handle });
+                this.emitLog(handle, "info", "started", "host");
                 return;
             }
             case "setup-error": {
@@ -292,7 +320,7 @@ export class PluginHost {
                     typeof message.message === "string" && message.message.trim() !== ""
                         ? message.message
                         : "setup failed";
-                this.failProcess(entry, proc, handle, text);
+                this.failProcess(entry, proc, handle, text, `setup failed: ${text}`);
                 return;
             }
             case "result": {
@@ -340,6 +368,7 @@ export class PluginHost {
         if (entry.proc !== proc) {
             return;
         }
+        this.flushOutput(entry, proc, handle);
         entry.proc = null;
         this.clearTimer(entry, "setupTimer");
         this.clearTimer(entry, "teardownTimer");
@@ -370,11 +399,12 @@ export class PluginHost {
             entry.status = "starting";
             entry.error = null;
             this.emitStatus(entry, handle);
-            this.writeLog(
+            this.emitLog(
                 handle,
                 "warn",
                 `process exited${typeof code === "number" ? ` (code ${code})` : ""}; ` +
                     `restarting in ${delay} ms`,
+                "host",
             );
             entry.restartTimer = setTimeout(() => {
                 entry.restartTimer = null;
@@ -391,11 +421,13 @@ export class PluginHost {
             return;
         }
         entry.teardownTimer = null;
-        this.writeLog(
+        this.emitLog(
             handle,
             "warn",
             `teardown did not finish within ${this.teardownTimeoutMs / 1000} seconds; killing it`,
+            "host",
         );
+        this.flushOutput(entry, proc, handle);
         // Drop the entry's handle on the process before killing it, so a late
         // exit or message from this process is ignored by design.
         entry.proc = null;
@@ -408,16 +440,23 @@ export class PluginHost {
         proc: PluginProcess,
         handle: string,
         message: string,
+        logMessage: string = message,
     ): void {
         if (entry.proc !== proc) {
             return;
         }
+        this.flushOutput(entry, proc, handle);
         entry.proc = null;
-        this.markFailed(entry, handle, message);
+        this.markFailed(entry, handle, message, logMessage);
         proc.kill();
     }
 
-    private markFailed(entry: HostEntry, handle: string, message: string): void {
+    private markFailed(
+        entry: HostEntry,
+        handle: string,
+        message: string,
+        logMessage: string = message,
+    ): void {
         this.clearTimer(entry, "setupTimer");
         this.clearTimer(entry, "restartTimer");
         entry.status = "failed";
@@ -427,7 +466,7 @@ export class PluginHost {
         entry.intentionalStop = false;
         this.rejectPending(entry, message);
         this.emitStatus(entry, handle);
-        this.writeLog(handle, "error", message);
+        this.emitLog(handle, "error", logMessage, "host");
     }
 
     /** Stop a plugin and wait for its process to end (or be killed). */
@@ -447,6 +486,7 @@ export class PluginHost {
         this.clearTimer(entry, "setupTimer");
         this.clearTimer(entry, "restartTimer");
         this.emitStatus(entry, handle);
+        this.emitLog(handle, "info", "stopped", "host");
 
         const proc = entry.proc;
         if (proc === null) {
@@ -541,16 +581,80 @@ export class PluginHost {
         });
     }
 
-    private writeLog(handle: string, level: PluginLogLevel, message: string): void {
-        const line = `[plugin:${handle}] ${message}`;
-        if (level === "error") {
-            log.error(line);
-        } else if (level === "warn") {
-            log.warn(line);
-        } else if (level === "debug") {
-            log.debug(line);
-        } else {
-            log.info(line);
+    private emitLog(
+        handle: string,
+        level: PluginLogLevel,
+        message: string,
+        source: PluginLogSource,
+    ): void {
+        this.emit({ type: "log", handle, level, source, message });
+    }
+
+    /** Buffered line capture for one child stream; stale processes are ignored. */
+    private attachStream(
+        entry: HostEntry,
+        proc: PluginProcess,
+        handle: string,
+        source: "stdout" | "stderr",
+        stream: NodeJS.ReadableStream | null | undefined,
+    ): void {
+        if (stream === undefined || stream === null) {
+            return;
+        }
+        let output = this.outputs.get(proc);
+        if (output === undefined) {
+            output = { stdout: { partial: "" }, stderr: { partial: "" } };
+            this.outputs.set(proc, output);
+        }
+        const streamOutput = output[source];
+        stream.on("data", (chunk: unknown) => {
+            if (entry.proc !== proc) {
+                return;
+            }
+            const text = typeof chunk === "string" ? chunk : String(chunk);
+            const parts = (streamOutput.partial + text).split("\n");
+            streamOutput.partial = parts.pop() ?? "";
+            for (const raw of parts) {
+                const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
+                this.emitStreamLine(handle, source, line);
+            }
+            if (streamOutput.partial.length > PLUGIN_LOG_MAX_LINE_LENGTH) {
+                // Keep one character past the limit so the sink adds its
+                // truncation suffix, and bound the buffer for a line that
+                // never ends.
+                streamOutput.partial = streamOutput.partial.slice(
+                    0,
+                    PLUGIN_LOG_MAX_LINE_LENGTH + 1,
+                );
+            }
+        });
+        stream.on("error", (error: unknown) => {
+            if (entry.proc !== proc) {
+                return;
+            }
+            log.warn(`[plugin] ${source} stream failed: ${messageOf(error)}`);
+        });
+    }
+
+    private emitStreamLine(handle: string, source: "stdout" | "stderr", message: string): void {
+        this.emitLog(handle, source === "stdout" ? "info" : "error", message, source);
+    }
+
+    /** Flush trailing partial lines and forget one process's stream buffers. */
+    private flushOutput(entry: HostEntry, proc: PluginProcess, handle: string): void {
+        const output = this.outputs.get(proc);
+        if (output === undefined) {
+            return;
+        }
+        this.outputs.delete(proc);
+        if (entry.proc !== proc) {
+            return;
+        }
+        for (const source of ["stdout", "stderr"] as const) {
+            const partial = output[source].partial;
+            if (partial !== "") {
+                this.emitStreamLine(handle, source, partial);
+            }
         }
     }
 
