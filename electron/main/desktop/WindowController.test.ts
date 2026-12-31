@@ -13,6 +13,12 @@ function fakeWindow(bounds: WindowSettings, overrides: Partial<ManagedWindow> = 
         destroyed: false,
         bounds: { width: bounds.width, height: bounds.height },
     };
+    const emitClosed = () => {
+        state.destroyed = true;
+        for (const listener of listeners.get("closed") ?? []) {
+            listener();
+        }
+    };
     const window: ManagedWindow = {
         on: vi.fn((event: "close" | "closed", listener: (arg?: unknown) => void) => {
             const list = listeners.get(event) ?? [];
@@ -29,6 +35,9 @@ function fakeWindow(bounds: WindowSettings, overrides: Partial<ManagedWindow> = 
         }),
         hide: vi.fn(() => {
             state.visible = false;
+        }),
+        destroy: vi.fn(() => {
+            emitClosed();
         }),
         focus: vi.fn(),
         restore: vi.fn(() => {
@@ -62,18 +71,14 @@ function fakeWindow(bounds: WindowSettings, overrides: Partial<ManagedWindow> = 
             }
             return event;
         },
-        emitClosed() {
-            state.destroyed = true;
-            for (const listener of listeners.get("closed") ?? []) {
-                listener();
-            }
-        },
+        emitClosed,
     };
 }
 
 function makeController(
     options: {
         settings?: Partial<AppSettings>;
+        iconPath?: string;
         createWindow?: (bounds: WindowSettings) => ManagedWindow;
         storageFailure?: boolean;
     } = {},
@@ -103,6 +108,7 @@ function makeController(
     const logs: string[] = [];
     const controller = new WindowController({
         storage,
+        ...(options.iconPath === undefined ? {} : { iconPath: options.iconPath }),
         createWindow,
         loadContent: async () => undefined,
         showFallbackMs: 5000,
@@ -134,6 +140,17 @@ describe("WindowController", () => {
         expect(parts.windows[0]!.state.visible).toBe(true);
     });
 
+    it("forwards the resolved app icon path to the window factory", async () => {
+        const parts = makeController({ iconPath: "/opt/resources/icon.png" });
+
+        await parts.controller.open(false);
+
+        expect(parts.createWindow).toHaveBeenCalledWith(
+            { width: 1280, height: 800, maximized: false },
+            "/opt/resources/icon.png",
+        );
+    });
+
     it("does not show a hidden start on ready-to-show or after the fallback timeout", async () => {
         vi.useFakeTimers();
         try {
@@ -160,6 +177,73 @@ describe("WindowController", () => {
         } finally {
             vi.useRealTimers();
         }
+    });
+
+    it("clears the fallback timer once ready-to-show has shown the window", async () => {
+        vi.useFakeTimers();
+        try {
+            const parts = makeController();
+            await parts.controller.open(false);
+            parts.windows[0]!.emitReadyToShow();
+            vi.advanceTimersByTime(6000);
+            expect(parts.windows[0]!.window.show).toHaveBeenCalledTimes(1);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("does not show a window closed within the first 5 seconds", async () => {
+        vi.useFakeTimers();
+        try {
+            const parts = makeController();
+            parts.controller.setCloseHandler((event) => {
+                event.preventDefault();
+                parts.controller.hideWindow();
+            });
+            await parts.controller.open(false);
+            const window = parts.windows[0]!.window;
+
+            parts.windows[0]!.emitClose();
+            vi.advanceTimersByTime(6000);
+
+            expect(window.hide).toHaveBeenCalledTimes(1);
+            expect(window.show).not.toHaveBeenCalled();
+            expect(parts.windows[0]!.state.visible).toBe(false);
+            expect(parts.controller.getWindow()).toBe(window);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("does not show a window hidden before a late ready-to-show", async () => {
+        const parts = makeController();
+        parts.controller.setCloseHandler((event) => {
+            event.preventDefault();
+            parts.controller.hideWindow();
+        });
+        await parts.controller.open(false);
+        const window = parts.windows[0]!.window;
+
+        parts.windows[0]!.emitClose();
+        parts.windows[0]!.emitReadyToShow();
+
+        expect(window.show).not.toHaveBeenCalled();
+        expect(parts.windows[0]!.state.visible).toBe(false);
+        expect(window.maximize).not.toHaveBeenCalled();
+    });
+
+    it("destroys the current window without a close-handler decision and can recreate it", async () => {
+        const parts = makeController();
+        await parts.controller.open(false);
+        const window = parts.windows[0]!.window;
+
+        parts.controller.destroyWindow();
+
+        expect(window.destroy).toHaveBeenCalledTimes(1);
+        expect(parts.controller.getWindow()).toBeNull();
+        parts.controller.showWindow();
+        await Promise.resolve();
+        expect(parts.createWindow).toHaveBeenCalledTimes(2);
     });
 
     it("reuses the window on showWindow, restoring a minimized window and focusing", async () => {

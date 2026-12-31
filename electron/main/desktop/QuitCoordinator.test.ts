@@ -35,6 +35,7 @@ function makeCoordinator(
         getWindow: vi.fn(() => null),
         saveBounds: vi.fn(),
         hideWindow: vi.fn(),
+        destroyWindow: vi.fn(),
         showWindow: vi.fn(),
         ensureVisibleForDialog: vi.fn(),
         flushEditor: vi.fn(options.flush ?? (async () => true)),
@@ -105,6 +106,44 @@ describe("QuitCoordinator window close", () => {
         expect(parts.windowController.flushEditor).not.toHaveBeenCalled();
     });
 
+    it("destroys the window on macOS close without quitting and flushes first", async () => {
+        const parts = makeCoordinator({ trayAvailable: false, platform: "darwin" });
+        const close = event();
+
+        parts.coordinator.handleWindowClose(close);
+
+        expect(close.preventDefault).toHaveBeenCalledTimes(1);
+        expect(parts.windowController.saveBounds).toHaveBeenCalledTimes(1);
+        expect(parts.windowController.hideWindow).not.toHaveBeenCalled();
+        expect(parts.tray.notifyFirstHide).not.toHaveBeenCalled();
+        await vi.waitFor(() =>
+            expect(parts.windowController.destroyWindow).toHaveBeenCalledTimes(1),
+        );
+        expect(parts.windowController.flushEditor).toHaveBeenCalledWith("closing");
+        expect(parts.app.quit).not.toHaveBeenCalled();
+
+        parts.coordinator.windowAllClosed();
+        expect(parts.app.quit).not.toHaveBeenCalled();
+    });
+
+    it("ignores a second macOS close while the first is still flushing", async () => {
+        const flush = deferred<boolean>();
+        const parts = makeCoordinator({
+            trayAvailable: false,
+            platform: "darwin",
+            flush: () => flush.promise,
+        });
+
+        parts.coordinator.handleWindowClose(event());
+        parts.coordinator.handleWindowClose(event());
+        expect(parts.windowController.flushEditor).toHaveBeenCalledTimes(1);
+
+        flush.resolve(true);
+        await vi.waitFor(() =>
+            expect(parts.windowController.destroyWindow).toHaveBeenCalledTimes(1),
+        );
+    });
+
     it("lets the close through once quitting has started", () => {
         const parts = makeCoordinator({ trayAvailable: true });
         const eventObject = event();
@@ -140,6 +179,31 @@ describe("QuitCoordinator before-quit", () => {
         expect(parts.ask).toHaveBeenCalledTimes(1);
         expect(parts.app.quit).not.toHaveBeenCalled();
         expect(parts.windowController.flushEditor).not.toHaveBeenCalled();
+    });
+
+    it("keeps one flash dialog in flight across repeated quit requests", async () => {
+        const answer = deferred<boolean>();
+        const ask = vi.fn(() => answer.promise);
+        const parts = makeCoordinator({ guardBlocking: true, askQuit: ask });
+
+        const first = event();
+        parts.coordinator.beforeQuit(first);
+        await vi.waitFor(() => expect(ask).toHaveBeenCalledTimes(1));
+
+        const second = event();
+        parts.coordinator.beforeQuit(second);
+
+        expect(first.preventDefault).toHaveBeenCalledTimes(1);
+        expect(second.preventDefault).toHaveBeenCalledTimes(1);
+        expect(parts.guard.confirm).toHaveBeenCalledTimes(1);
+        expect(parts.windowController.ensureVisibleForDialog).toHaveBeenCalledTimes(1);
+        expect(ask).toHaveBeenCalledTimes(1);
+
+        answer.resolve(false);
+        await Promise.resolve();
+        await Promise.resolve();
+        parts.coordinator.beforeQuit(event());
+        await vi.waitFor(() => expect(parts.guard.confirm).toHaveBeenCalledTimes(2));
     });
 
     it("asks once for a flash and runs the normal quit flow after confirmation", async () => {

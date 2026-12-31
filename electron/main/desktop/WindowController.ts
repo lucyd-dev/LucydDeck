@@ -18,6 +18,7 @@ export interface ManagedWindow {
     loadFile(file: string): Promise<void>;
     show(): void;
     hide(): void;
+    destroy(): void;
     focus(): void;
     restore(): void;
     maximize(): void;
@@ -41,7 +42,9 @@ export interface WindowControllerOptions {
         getAppSettings(): AppSettings;
         setAppSettings(patch: unknown): AppSettings;
     };
-    createWindow: (bounds: WindowSettings) => ManagedWindow;
+    /** Platform app icon path forwarded to the BrowserWindow factory. */
+    iconPath?: string;
+    createWindow: (bounds: WindowSettings, iconPath?: string) => ManagedWindow;
     loadContent: (window: ManagedWindow) => Promise<void>;
     showFallbackMs?: number;
     flushTimeoutMs?: number;
@@ -55,6 +58,7 @@ export interface WindowControllerOptions {
  */
 export class WindowController {
     private readonly storage: WindowControllerOptions["storage"];
+    private readonly iconPath?: string;
     private readonly createWindow: WindowControllerOptions["createWindow"];
     private readonly loadContent: WindowControllerOptions["loadContent"];
     private readonly showFallbackMs: number;
@@ -63,9 +67,14 @@ export class WindowController {
     private current: ManagedWindow | null = null;
     private closeHandler: ((event: WindowCloseEvent) => void) | null = null;
     private pendingMaximize = false;
+    private initialShow: {
+        window: ManagedWindow;
+        fallback: ReturnType<typeof setTimeout> | null;
+    } | null = null;
 
     constructor(options: WindowControllerOptions) {
         this.storage = options.storage;
+        this.iconPath = options.iconPath;
         this.createWindow = options.createWindow;
         this.loadContent = options.loadContent;
         this.showFallbackMs = options.showFallbackMs ?? 5000;
@@ -91,28 +100,48 @@ export class WindowController {
         if (this.current !== null && !this.current.isDestroyed()) {
             return;
         }
+        if (this.initialShow !== null) {
+            this.clearInitialShow(this.initialShow.window);
+        }
         const settings = this.storage.getAppSettings();
-        const window = this.createWindow(settings.window);
+        const window =
+            this.iconPath === undefined
+                ? this.createWindow(settings.window)
+                : this.createWindow(settings.window, this.iconPath);
         this.current = window;
         this.pendingMaximize = settings.window.maximized;
 
-        const showFallback = setTimeout(() => {
-            if (!hidden && !window.isDestroyed() && !window.isVisible()) {
-                window.show();
-            }
-        }, this.showFallbackMs);
+        if (!hidden) {
+            const state: { window: ManagedWindow; fallback: ReturnType<typeof setTimeout> | null } =
+                {
+                    window,
+                    fallback: null,
+                };
+            state.fallback = setTimeout(() => {
+                if (this.initialShow !== state || window.isDestroyed()) {
+                    return;
+                }
+                this.initialShow = null;
+                if (!window.isVisible()) {
+                    this.revealWindow(window);
+                }
+            }, this.showFallbackMs);
+            this.initialShow = state;
+        }
 
         // Wait for `ready-to-show` so the first visible frame already has the
-        // renderer's theme. A hidden tray start never shows here.
+        // renderer's theme. A hidden tray start, or one hidden before the first
+        // paint, never shows here.
         window.once("ready-to-show", () => {
             if (window.isDestroyed() || hidden) {
                 return;
             }
-            if (this.pendingMaximize) {
-                window.maximize();
+            const pending = this.initialShow;
+            if (pending === null || pending.window !== window) {
+                return;
             }
-            this.pendingMaximize = false;
-            window.show();
+            this.clearInitialShow(window);
+            this.revealWindow(window);
         });
 
         window.on("close", (event) => {
@@ -123,7 +152,7 @@ export class WindowController {
         });
 
         window.on("closed", () => {
-            clearTimeout(showFallback);
+            this.clearInitialShow(window);
             if (this.current === window) {
                 this.current = null;
                 this.pendingMaximize = false;
@@ -140,12 +169,16 @@ export class WindowController {
     showWindow(): void {
         const window = this.current;
         if (window === null || window.isDestroyed()) {
+            if (window !== null) {
+                this.clearInitialShow(window);
+            }
             this.current = null;
             void this.open(false).catch((error: unknown) => {
                 this.log.warn(`[window] could not recreate the window: ${String(error)}`);
             });
             return;
         }
+        this.clearInitialShow(window);
         if (this.pendingMaximize && !window.isMaximized()) {
             window.maximize();
         }
@@ -163,6 +196,7 @@ export class WindowController {
         if (window === null || window.isDestroyed()) {
             return;
         }
+        this.clearInitialShow(window);
         if (this.pendingMaximize && !window.isMaximized()) {
             window.maximize();
         }
@@ -178,8 +212,26 @@ export class WindowController {
 
     hideWindow(): void {
         const window = this.current;
-        if (window !== null && !window.isDestroyed()) {
+        if (window === null) {
+            return;
+        }
+        this.clearInitialShow(window);
+        if (!window.isDestroyed()) {
             window.hide();
+        }
+    }
+
+    /** Destroy the current window without quitting (macOS window close). */
+    destroyWindow(): void {
+        const window = this.current;
+        if (window === null) {
+            return;
+        }
+        this.clearInitialShow(window);
+        this.current = null;
+        this.pendingMaximize = false;
+        if (!window.isDestroyed()) {
+            window.destroy();
         }
     }
 
@@ -201,6 +253,28 @@ export class WindowController {
         } catch (error) {
             this.log.warn(`[window] could not save window preferences: ${String(error)}`);
         }
+    }
+
+    private clearInitialShow(window: ManagedWindow): void {
+        const state = this.initialShow;
+        if (state === null || state.window !== window) {
+            return;
+        }
+        if (state.fallback !== null) {
+            clearTimeout(state.fallback);
+        }
+        this.initialShow = null;
+    }
+
+    private revealWindow(window: ManagedWindow): void {
+        if (window.isDestroyed()) {
+            return;
+        }
+        if (this.pendingMaximize) {
+            window.maximize();
+        }
+        this.pendingMaximize = false;
+        window.show();
     }
 
     /**

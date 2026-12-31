@@ -17,6 +17,7 @@ export interface QuitCoordinatorOptions {
         | "getWindow"
         | "saveBounds"
         | "hideWindow"
+        | "destroyWindow"
         | "showWindow"
         | "ensureVisibleForDialog"
         | "flushEditor"
@@ -44,6 +45,8 @@ export class QuitCoordinator {
     private readonly log: QuitCoordinatorLog;
     private quitting = false;
     private cleanupDone = false;
+    private dialogOpen = false;
+    private closingWindow = false;
 
     constructor(options: QuitCoordinatorOptions) {
         this.options = options;
@@ -58,9 +61,11 @@ export class QuitCoordinator {
     /** Window close request from the one BrowserWindow. */
     handleWindowClose(event: WindowCloseEvent): void {
         this.options.windowController.saveBounds();
+        const platform = this.options.platform ?? process.platform;
         const action = windowCloseAction({
             quitting: this.quitting,
             trayAvailable: this.options.tray.available,
+            platform,
         });
         if (action === "allow") {
             return;
@@ -83,6 +88,10 @@ export class QuitCoordinator {
                 });
             return;
         }
+        if (action === "close") {
+            this.closeMacWindow();
+            return;
+        }
         this.requestQuit();
     }
 
@@ -95,16 +104,22 @@ export class QuitCoordinator {
         }
         if (this.options.quitGuard.isBlocking()) {
             event.preventDefault();
+            if (this.dialogOpen) {
+                return;
+            }
+            this.dialogOpen = true;
             // A hidden window must not make the flash dialog invisible.
             this.options.windowController.ensureVisibleForDialog();
             void this.options.quitGuard
                 .confirm(this.options.askQuitDuringFlash)
                 .then((confirmed) => {
+                    this.dialogOpen = false;
                     if (confirmed) {
                         this.options.app.quit();
                     }
                 })
                 .catch((error: unknown) => {
+                    this.dialogOpen = false;
                     this.log.warn(`[quit] flash confirmation failed: ${String(error)}`);
                 });
             return;
@@ -142,6 +157,29 @@ export class QuitCoordinator {
     willQuit(): void {
         this.options.tray.destroy();
         this.log.info("[app] quit");
+    }
+
+    /** Old macOS close: flush the editor, destroy the window, keep the app alive. */
+    private closeMacWindow(): void {
+        if (this.closingWindow) {
+            return;
+        }
+        this.closingWindow = true;
+        void this.options.windowController
+            .flushEditor("closing")
+            .catch((error: unknown) => {
+                this.log.warn(`[app] could not flush the editor while closing: ${String(error)}`);
+                return false;
+            })
+            .then((flushed) => {
+                if (!flushed) {
+                    this.log.warn("[app] closing before the editor finished saving");
+                }
+                this.options.windowController.destroyWindow();
+            })
+            .finally(() => {
+                this.closingWindow = false;
+            });
     }
 
     private finishCleanup(): void {

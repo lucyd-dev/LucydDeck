@@ -52,6 +52,11 @@ node_modules\electron\dist\electron.exe . --remote-debugging-port=9226
 
 - The isolated data directory keeps the user's library untouched. Do not run
   Sync against it; the library is empty and a pruning sync would clear the deck.
+- `LUCYD_DECK_DATA_DIR` also activates the autostart guard: this development
+  run skips the Windows login-item registration, so it never touches the real
+  Startup/Task Manager entry. For a controlled login-item check only, set
+  `LUCYD_AUTOSTART_ALLOW_DEV=1` for that run and remove the test entry
+  afterwards (see [tray-test.md](tray-test.md) Windows notes).
 - `LUCYD_FIRMWARE_MANIFEST=http://127.0.0.1:8899/firmware.json` points the
   update check at a locally served fake release. It is honoured only when the
   app is not packaged. The image must sit beside the manifest with the name the

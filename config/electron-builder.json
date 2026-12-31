@@ -43,6 +43,14 @@
         {
             "from": "public/tray.png",
             "to": "tray.png"
+        },
+        {
+            "from": "public/icon.png",
+            "to": "icon.png"
+        },
+        {
+            "from": "public/icon.ico",
+            "to": "icon.ico"
         }
     ]
 }

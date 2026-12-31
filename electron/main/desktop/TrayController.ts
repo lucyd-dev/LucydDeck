@@ -31,6 +31,7 @@ export interface TrayLog {
 
 export interface TrayControllerOptions {
     iconPath: string;
+    platform?: NodeJS.Platform;
     status: {
         status(): DeviceStatus;
         onEvent(listener: (event: UsbEventPayload) => void): () => void;
@@ -54,6 +55,7 @@ export interface TrayControllerOptions {
 export class TrayController {
     private readonly options: TrayControllerOptions;
     private readonly log: TrayLog;
+    private readonly platform: NodeJS.Platform;
     private tray: TrayLike | null = null;
     private unsubscribe: (() => void) | null = null;
     private notification: TrayNotificationLike | null = null;
@@ -62,6 +64,7 @@ export class TrayController {
 
     constructor(options: TrayControllerOptions) {
         this.options = options;
+        this.platform = options.platform ?? process.platform;
         this.log = options.log ?? { info: () => undefined, warn: () => undefined };
     }
 
@@ -78,6 +81,10 @@ export class TrayController {
             return true;
         }
         if (this.destroyed) {
+            return false;
+        }
+        if (this.platform === "darwin") {
+            this.log.info("[tray] not available on macOS");
             return false;
         }
         let tray: TrayLike;

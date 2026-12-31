@@ -57,6 +57,7 @@ function setup(
         createTray?: (iconPath: string) => TrayLike;
         hintSeen?: boolean;
         createNotification?: TrayControllerOptionNotification;
+        platform?: NodeJS.Platform;
     } = {},
 ) {
     const status = fakeStatusSource(
@@ -88,6 +89,7 @@ function setup(
     );
     const controller = new TrayController({
         iconPath: "/app/public/tray.png",
+        platform: overrides.platform ?? "linux",
         status: status.source,
         showWindow,
         requestQuit,
@@ -146,6 +148,16 @@ describe("TrayController", () => {
         expect(menu[1]!.click).toBeUndefined();
         expect(menu[3]!.enabled).not.toBe(false);
         expect(menu.some((item) => /profil/i.test(item.label ?? ""))).toBe(false);
+    });
+
+    it("stays unavailable on macOS without creating a tray", () => {
+        const parts = setup({ platform: "darwin" });
+
+        expect(parts.controller.start()).toBe(false);
+        expect(parts.controller.start()).toBe(false);
+        expect(parts.createTray).not.toHaveBeenCalled();
+        expect(parts.controller.available).toBe(false);
+        expect(parts.logs.join(" ")).toContain("not available on macOS");
     });
 
     it("keeps working as unavailable when tray creation throws", () => {

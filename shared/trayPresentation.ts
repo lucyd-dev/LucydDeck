@@ -58,18 +58,23 @@ export function trayHintCopy(): { title: string; body: string } {
     return { title: TRAY_HINT_TITLE, body: TRAY_HINT_BODY };
 }
 
-export type WindowCloseAction = "allow" | "hide" | "quit";
+export type WindowCloseAction = "allow" | "hide" | "close" | "quit";
 
 /**
- * The one close rule: quitting lets the close through; with a tray the close
- * hides the window; without one it takes the normal quit path.
+ * The one close rule: quitting lets the close through; macOS keeps its old
+ * close-destroys-window behaviour (no tray); with a tray the close hides the
+ * window; without one it takes the normal quit path.
  */
 export function windowCloseAction(input: {
     quitting: boolean;
     trayAvailable: boolean;
+    platform?: NodeJS.Platform;
 }): WindowCloseAction {
     if (input.quitting) {
         return "allow";
+    }
+    if (input.platform === "darwin") {
+        return "close";
     }
     return input.trayAvailable ? "hide" : "quit";
 }

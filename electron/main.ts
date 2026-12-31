@@ -42,6 +42,7 @@ import {
     createElectronTray,
 } from "./main/desktop/electronAdapters";
 import { acquireSingleInstance, parseStartHidden } from "./main/desktop/startup";
+import { resolveAppIconPath } from "./main/desktop/appIcon";
 import { resolveTrayIconPath } from "./main/desktop/trayIcon";
 
 // const require = createRequire(import.meta.url)
@@ -247,9 +248,16 @@ if (hasSingleInstanceLock) {
             log.warn(`[autostart] startup reconcile failed: ${String(error)}`);
         }
 
+        const appIconPath = resolveAppIconPath({
+            appRoot: process.env.APP_ROOT,
+            resourcesPath: process.resourcesPath,
+            packaged: app.isPackaged,
+            platform: process.platform,
+        });
         windowController = new WindowController({
             storage,
-            createWindow: (bounds) =>
+            iconPath: appIconPath,
+            createWindow: (bounds, iconPath) =>
                 new BrowserWindow({
                     width: bounds.width,
                     height: bounds.height,
@@ -257,6 +265,7 @@ if (hasSingleInstanceLock) {
                     minHeight: WINDOW_MIN_HEIGHT,
                     show: false,
                     title: "LucydDeck",
+                    ...(iconPath === undefined ? {} : { icon: iconPath }),
                     webPreferences: {
                         preload: path.join(__dirname, "preload.mjs"),
                     },
@@ -279,6 +288,7 @@ if (hasSingleInstanceLock) {
                 packaged: app.isPackaged,
                 platform: process.platform,
             }),
+            platform: process.platform,
             status: usb,
             showWindow: () => windowController?.showWindow(),
             requestQuit: () => quitCoordinator?.requestQuit(),

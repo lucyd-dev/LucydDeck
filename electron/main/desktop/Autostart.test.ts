@@ -3,8 +3,10 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+    AUTOSTART_ALLOW_DEV_ENV,
     AUTOSTART_DESKTOP_FILE,
     Autostart,
+    autostartRegistrationAllowed,
     buildDesktopEntry,
     quoteDesktopExecArg,
     resolveAutostartLaunch,
@@ -77,10 +79,13 @@ describe("Autostart Linux desktop entry", () => {
         expect(content).not.toContain("/opt/LucydDeck");
     });
 
-    it("starts the Electron binary with the app folder in development", () => {
+    it("starts the Electron binary with the app folder in development with opt-in", () => {
         const autostart = linuxAutostart({
             packaged: false,
-            env: { XDG_CONFIG_HOME: configHome },
+            env: {
+                XDG_CONFIG_HOME: configHome,
+                [AUTOSTART_ALLOW_DEV_ENV]: "1",
+            },
             execPath: "/repo/node_modules/electron/dist/electron",
             appPath: "/home/lucyd/Code/My Deck",
         });
@@ -90,6 +95,53 @@ describe("Autostart Linux desktop entry", () => {
         expect(content).toContain(
             'Exec=/repo/node_modules/electron/dist/electron "/home/lucyd/Code/My Deck" --hidden',
         );
+    });
+
+    it("does not touch the real or isolated autostart folder in development by default", () => {
+        const home = tempDir();
+        const logs: string[] = [];
+        const autostart = new Autostart({
+            packaged: false,
+            platform: "linux",
+            env: { XDG_CONFIG_HOME: configHome, HOME: home },
+            homeDir: home,
+            execPath: "/repo/node_modules/electron/dist/electron",
+            appPath: "/repo",
+            log: {
+                info: (message) => logs.push(message),
+                warn: (message) => logs.push(message),
+            },
+        });
+        const file = autostart.desktopFilePath();
+
+        autostart.reconcile(true);
+        autostart.setEnabled(true);
+        autostart.disable();
+
+        expect(fs.existsSync(file)).toBe(false);
+        expect(fs.existsSync(path.join(home, ".config", "autostart"))).toBe(false);
+        expect(logs.join(" ")).toContain("skipped OS registration");
+    });
+
+    it("does not touch the OS autostart entry when LUCYD_DECK_DATA_DIR is set unless opted in", () => {
+        const isolatedFile = linuxAutostart({
+            packaged: true,
+            env: { XDG_CONFIG_HOME: configHome, LUCYD_DECK_DATA_DIR: "/tmp/test-data" },
+        });
+        isolatedFile.enable();
+        isolatedFile.disable();
+        expect(fs.existsSync(isolatedFile.desktopFilePath())).toBe(false);
+
+        const optedIn = linuxAutostart({
+            packaged: true,
+            env: {
+                XDG_CONFIG_HOME: configHome,
+                LUCYD_DECK_DATA_DIR: "/tmp/test-data",
+                [AUTOSTART_ALLOW_DEV_ENV]: "1",
+            },
+        });
+        optedIn.enable();
+        expect(fs.readFileSync(optedIn.desktopFilePath(), "utf8")).toContain("Exec=");
     });
 
     it("disables, reconciles and stays idempotent", () => {
@@ -222,11 +274,12 @@ describe("Autostart Windows login item", () => {
         ]);
     });
 
-    it("passes the app folder as an argument in development", () => {
+    it("passes the app folder as an argument in development with opt-in", () => {
         const setLoginItem = vi.fn();
         const autostart = new Autostart({
             packaged: false,
             platform: "win32",
+            env: { [AUTOSTART_ALLOW_DEV_ENV]: "1" },
             execPath: "C:\\repo\\node_modules\\electron\\dist\\electron.exe",
             appPath: "C:\\repo",
             loginItem: { setLoginItem },
@@ -239,6 +292,63 @@ describe("Autostart Windows login item", () => {
             path: "C:\\repo\\node_modules\\electron\\dist\\electron.exe",
             args: ["C:\\repo", "--hidden"],
         });
+    });
+
+    it("skips Windows login item writes in development and isolated data dir by default", () => {
+        const setLoginItem = vi.fn();
+        const dev = new Autostart({
+            packaged: false,
+            platform: "win32",
+            execPath: "C:\\repo\\node_modules\\electron\\dist\\electron.exe",
+            appPath: "C:\\repo",
+            loginItem: { setLoginItem },
+        });
+        dev.reconcile(true);
+        dev.setEnabled(false);
+
+        const isolated = new Autostart({
+            packaged: true,
+            platform: "win32",
+            env: { LUCYD_DECK_DATA_DIR: "C:\\Temp\\lucyddeck-test" },
+            execPath: "C:\\Program Files\\LucydDeck\\LucydDeck.exe",
+            appPath: "C:\\Program Files\\LucydDeck\\resources\\app.asar",
+            loginItem: { setLoginItem },
+        });
+        isolated.reconcile(true);
+
+        expect(setLoginItem).not.toHaveBeenCalled();
+    });
+
+    it("applies the registration guard only to dev and isolated runs", () => {
+        expect(autostartRegistrationAllowed({ packaged: false, env: {} })).toBe(false);
+        expect(
+            autostartRegistrationAllowed({
+                packaged: false,
+                env: { [AUTOSTART_ALLOW_DEV_ENV]: "1" },
+            }),
+        ).toBe(true);
+        expect(autostartRegistrationAllowed({ packaged: true, env: {} })).toBe(true);
+        expect(
+            autostartRegistrationAllowed({
+                packaged: true,
+                env: { LUCYD_DECK_DATA_DIR: "/tmp/data" },
+            }),
+        ).toBe(false);
+        expect(
+            autostartRegistrationAllowed({
+                packaged: true,
+                env: {
+                    LUCYD_DECK_DATA_DIR: "/tmp/data",
+                    [AUTOSTART_ALLOW_DEV_ENV]: "1",
+                },
+            }),
+        ).toBe(true);
+        expect(
+            autostartRegistrationAllowed({
+                packaged: true,
+                env: { LUCYD_DECK_DATA_DIR: "   " },
+            }),
+        ).toBe(true);
     });
 
     it("reports a missing or failing login-item port", () => {

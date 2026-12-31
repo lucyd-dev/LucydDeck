@@ -3,6 +3,30 @@ import os from "node:os";
 import path from "node:path";
 
 export const AUTOSTART_DESKTOP_FILE = "lucyddeck.desktop";
+export const AUTOSTART_ALLOW_DEV_ENV = "LUCYD_AUTOSTART_ALLOW_DEV";
+
+/**
+ * OS sign-in registration is opt-out for development and isolated test runs:
+ * unpackaged runs and runs with `LUCYD_DECK_DATA_DIR` never touch the user's
+ * real autostart/login item unless `LUCYD_AUTOSTART_ALLOW_DEV=1` is set. A
+ * normal packaged launch stays enabled by default.
+ */
+export function autostartRegistrationAllowed(input: {
+    packaged: boolean;
+    env?: Record<string, string | undefined>;
+}): boolean {
+    const env = input.env ?? process.env;
+    if (env[AUTOSTART_ALLOW_DEV_ENV]?.trim() === "1") {
+        return true;
+    }
+    if (!input.packaged) {
+        return false;
+    }
+    if (env.LUCYD_DECK_DATA_DIR?.trim()) {
+        return false;
+    }
+    return true;
+}
 
 export interface AutostartLog {
     info(message: string): void;
@@ -114,6 +138,7 @@ export class Autostart {
     private readonly homeDir: string;
     private readonly loginItem?: LoginItemPort;
     private readonly log: AutostartLog;
+    private readonly osRegistrationAllowed: boolean;
 
     constructor(options: AutostartOptions) {
         this.platform = options.platform ?? process.platform;
@@ -124,6 +149,10 @@ export class Autostart {
         this.homeDir = options.homeDir ?? os.homedir();
         this.loginItem = options.loginItem;
         this.log = options.log ?? { info: () => undefined, warn: () => undefined };
+        this.osRegistrationAllowed = autostartRegistrationAllowed({
+            packaged: this.packaged,
+            env: this.env,
+        });
     }
 
     /** Linux XDG autostart file path (`$XDG_CONFIG_HOME` or `~/.config`). */
@@ -153,6 +182,12 @@ export class Autostart {
     }
 
     private apply(enabled: boolean): void {
+        if (!this.osRegistrationAllowed) {
+            this.log.info(
+                `[autostart] skipped OS registration for ${enabled ? "enable" : "disable"} (development or isolated data dir; set ${AUTOSTART_ALLOW_DEV_ENV}=1 to allow)`,
+            );
+            return;
+        }
         if (this.platform === "win32") {
             this.applyWindows(enabled);
             return;

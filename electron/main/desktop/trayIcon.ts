@@ -1,21 +1,18 @@
-import path from "node:path";
+import { resolveDesktopAssetPath } from "./desktopAssets";
+import type { DesktopAssetPathOptions } from "./desktopAssets";
 
-export interface TrayIconPathOptions {
-    /** Checkout root in development (`process.env.APP_ROOT`). */
-    appRoot: string;
-    /** Packaged resources folder (`process.resourcesPath`). */
-    resourcesPath: string;
-    packaged: boolean;
+export const TRAY_ICON_FILE = "tray.png";
+
+export type TrayIconPathOptions = DesktopAssetPathOptions & {
     platform?: NodeJS.Platform;
-}
+};
 
-/**
- * Dev builds load the icon from `public/`; packaged builds load the copy
- * placed in `resources/` by `config/electron-builder.json`'s `extraResources`.
- */
+/** Resolve the tray icon: `public/tray.png` in development, `resources/tray.png` packaged. */
 export function resolveTrayIconPath(options: TrayIconPathOptions): string {
-    if (options.packaged) {
-        return path.join(options.resourcesPath, "tray.png");
-    }
-    return path.join(options.appRoot, "public", "tray.png");
+    return resolveDesktopAssetPath({
+        appRoot: options.appRoot,
+        resourcesPath: options.resourcesPath,
+        packaged: options.packaged,
+        fileName: TRAY_ICON_FILE,
+    });
 }

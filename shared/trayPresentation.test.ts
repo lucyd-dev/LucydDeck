@@ -46,11 +46,20 @@ describe("shared/trayPresentation", () => {
         expect(trayHintCopy().body).toBe("Open it from the tray.");
     });
 
-    it("closes to the tray whenever a tray exists, otherwise quits", () => {
+    it("closes to the tray whenever a tray exists, otherwise quits, and keeps macOS close", () => {
         expect(windowCloseAction({ quitting: true, trayAvailable: true })).toBe("allow");
         expect(windowCloseAction({ quitting: true, trayAvailable: false })).toBe("allow");
         expect(windowCloseAction({ quitting: false, trayAvailable: true })).toBe("hide");
         expect(windowCloseAction({ quitting: false, trayAvailable: false })).toBe("quit");
+        expect(
+            windowCloseAction({ quitting: false, trayAvailable: false, platform: "darwin" }),
+        ).toBe("close");
+        expect(
+            windowCloseAction({ quitting: false, trayAvailable: true, platform: "darwin" }),
+        ).toBe("close");
+        expect(
+            windowCloseAction({ quitting: true, trayAvailable: false, platform: "darwin" }),
+        ).toBe("allow");
     });
 
     it("only starts hidden with a tray to reopen the app", () => {
