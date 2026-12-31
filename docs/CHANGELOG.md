@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.4.0](https://github.com/lucyd-dev/LucydDeck/compare/lucyddeck-v0.3.0...lucyddeck-v0.4.0) (2026-12-31)
+
+
+### Features
+
+* **device:** show the deck's active profile and page ([#71](https://github.com/lucyd-dev/LucydDeck/issues/71)) ([4b6206d](https://github.com/lucyd-dev/LucydDeck/commit/4b6206d25fc2c7146f0cb0381547b13272026e2b))
+* **editor:** add page names, duplication and shortcut polish ([#68](https://github.com/lucyd-dev/LucydDeck/issues/68)) ([b8086bb](https://github.com/lucyd-dev/LucydDeck/commit/b8086bbc007c2a49f94e33f714a510a4dca5c656))
+* **plugins:** show per-plugin session logs in the app ([#70](https://github.com/lucyd-dev/LucydDeck/issues/70)) ([f5f9c82](https://github.com/lucyd-dev/LucydDeck/commit/f5f9c82c571d0aa5aafc38fee70143cd52c993d4))
+
 ## [0.3.0](https://github.com/lucyd-dev/LucydDeck/compare/lucyddeck-v0.2.0...lucyddeck-v0.3.0) (2026-12-30)
 
 
