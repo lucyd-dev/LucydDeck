@@ -22,6 +22,7 @@ vi.mock("@/ipc/events", () => ({
     eventChannels: { toast: "toast", usb: "usb" },
 }));
 
+import { COALESCE_WINDOW_MS } from "@/editor/pageDocument";
 import { useAppStore } from "./appStore";
 import { useProfileStore } from "./profileStore";
 
@@ -636,6 +637,10 @@ describe("profileStore selection and editor intents", () => {
         mocks.savePage.mockResolvedValue({ ok: true, data: undefined });
     });
 
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
     it("adds keys to the selection without toggling them off", async () => {
         const { store } = await seed();
         store.intents.selectKey("0");
@@ -833,6 +838,39 @@ describe("profileStore selection and editor intents", () => {
         expect(store.editor.page.name).toBeUndefined();
     });
 
+    it("cancels and commits inline page-name bursts through intents", async () => {
+        vi.useFakeTimers();
+        const { store } = await seed({
+            files: { "main/0": { name: "Focus", buttons: { "0": { click: [] } } } },
+        });
+        store.intents.beginPageNameEdit();
+        store.intents.setPageName("Temporary");
+        await vi.advanceTimersByTimeAsync(COALESCE_WINDOW_MS + 1);
+        expect(mocks.savePage).not.toHaveBeenCalled();
+        store.intents.cancelPageNameEdit();
+        expect(store.editor.page.name).toBe("Focus");
+        expect(store.editor.save.dirty).toBe(false);
+        expect(store.editor.history.canUndo).toBe(false);
+        expect(store.editor.history.canRedo).toBe(false);
+        store.intents.undo();
+        expect(store.editor.page.name).toBe("Focus");
+        store.intents.redo();
+        expect(store.editor.page.name).toBe("Focus");
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(mocks.savePage).not.toHaveBeenCalled();
+
+        store.intents.beginPageNameEdit();
+        store.intents.setPageName("Media");
+        store.intents.endPageNameEdit();
+        store.intents.beginPageNameEdit();
+        store.intents.setPageName("Room");
+        store.intents.endPageNameEdit();
+        store.intents.undo();
+        expect(store.editor.page.name).toBe("Media");
+        store.intents.undo();
+        expect(store.editor.page.name).toBe("Focus");
+    });
+
     it("duplicates the active page after flushing and opens the copy", async () => {
         const { store, files, pagesByProfile } = await seed({
             files: {
@@ -876,6 +914,29 @@ describe("profileStore selection and editor intents", () => {
             files[`${profile}/${newId}`] = clone(files[`${profile}/${sourceId}`]!);
             pagesByProfile[profile]!.push({ id: newId, mtimeMs: 9000 });
             return { ok: true, data: { id: newId, mtimeMs: 9000 } };
+        });
+        await expect(store.intents.duplicatePage("0")).resolves.toBe(true);
+        expect(useAppStore().toasts).toContainEqual(
+            expect.objectContaining({ level: "success", message: "Duplicated Page 1" }),
+        );
+    });
+
+    it("uses the live cleared name for the duplicate toast instead of stale metadata", async () => {
+        const { store, files, pagesByProfile } = await seed({
+            files: { "main/0": { name: "Focus", buttons: {} } },
+        });
+        pagesByProfile.main![0]!.name = "Focus";
+        mocks.listPages.mockImplementation(async () => ({
+            ok: true,
+            data: clone(pagesByProfile.main ?? []),
+        }));
+        store.intents.setPageName("");
+        mocks.duplicatePage.mockImplementation(async (profile: string, sourceId: string) => {
+            const source = files[`${profile}/${sourceId}`]!;
+            const newId = "1";
+            files[`${profile}/${newId}`] = clone(source);
+            pagesByProfile[profile]!.push({ id: newId, name: source.name, mtimeMs: 9000 });
+            return { ok: true, data: { id: newId, name: source.name, mtimeMs: 9000 } };
         });
         await expect(store.intents.duplicatePage("0")).resolves.toBe(true);
         expect(useAppStore().toasts).toContainEqual(

@@ -534,6 +534,109 @@ describe("PageDocument page name, bulk label and selection operations", () => {
         expect(doc.projection().page.name).toBe("Focus Room!");
     });
 
+    it("cancels an inline page-name burst without history, dirty or save traces", async () => {
+        const storage = fakeStorage({
+            "main/0": { name: "Focus", buttons: { "0": { click: [] } } },
+        });
+        const clock = manualClock(1000);
+        const { doc } = makeDocument(storage, {
+            now: clock.now,
+            timers: clock.timers,
+            autosaveDelayMs: 400,
+        });
+        await open(doc, "main", "0");
+
+        expect(doc.beginPageNameEdit()).toBe(true);
+        expect(doc.setPageName("Temporary")).toBe(true);
+        expect(doc.dirty).toBe(true);
+        clock.advance(100);
+        expect(doc.setPageName("Temp")).toBe(true);
+        clock.advance(COALESCE_WINDOW_MS + 1);
+        expect(doc.setPageName("Discarded")).toBe(true);
+        expect(doc.projection().page.name).toBe("Discarded");
+        expect(storage.savePage).not.toHaveBeenCalled();
+
+        expect(doc.cancelPageNameEdit()).toBe(true);
+        expect(doc.projection().page.name).toBe("Focus");
+        expect(doc.dirty).toBe(false);
+        expect(doc.projection().canUndo).toBe(false);
+        expect(doc.projection().canRedo).toBe(false);
+        expect(clock.pendingCount()).toBe(0);
+        expect(doc.undo()).toBe(false);
+        expect(doc.redo()).toBe(false);
+        expect(doc.projection().page.name).toBe("Focus");
+
+        clock.advance(2000);
+        await tick();
+        expect(storage.savePage).not.toHaveBeenCalled();
+        expect(doc.projection().page.name).toBe("Focus");
+    });
+
+    it("restores earlier history and redo state after cancelling an inline rename", async () => {
+        const storage = fakeStorage({
+            "main/0": { name: "Focus", buttons: { "0": { click: [] } } },
+        });
+        const clock = manualClock(1000);
+        const { doc } = makeDocument(storage, {
+            now: clock.now,
+            timers: clock.timers,
+            autosaveDelayMs: 400,
+        });
+        await open(doc, "main", "0");
+
+        expect(doc.setPageName("Media")).toBe(true);
+        doc.breakCoalescing();
+        doc.undo();
+        expect(doc.projection().page.name).toBe("Focus");
+        expect(doc.projection().canRedo).toBe(true);
+
+        expect(doc.beginPageNameEdit()).toBe(true);
+        doc.setPageName("Temporary");
+        expect(doc.cancelPageNameEdit()).toBe(true);
+        expect(doc.projection().page.name).toBe("Focus");
+        expect(doc.projection().canUndo).toBe(false);
+        expect(doc.projection().canRedo).toBe(true);
+        expect(doc.dirty).toBe(true);
+        expect(doc.redo()).toBe(true);
+        expect(doc.projection().page.name).toBe("Media");
+    });
+
+    it("commits an inline rename as one undo entry and breaks coalescing", async () => {
+        const storage = fakeStorage({
+            "main/0": { name: "Focus", buttons: { "0": { click: [] } } },
+        });
+        const clock = manualClock(1000);
+        const { doc } = makeDocument(storage, {
+            now: clock.now,
+            timers: clock.timers,
+            autosaveDelayMs: 400,
+        });
+        await open(doc, "main", "0");
+
+        expect(doc.beginPageNameEdit()).toBe(true);
+        doc.setPageName("M");
+        clock.advance(100);
+        doc.setPageName("Media");
+        doc.endPageNameEdit();
+        expect(doc.dirty).toBe(true);
+        clock.advance(399);
+        expect(storage.savePage).not.toHaveBeenCalled();
+        clock.advance(1);
+        await tick();
+        expect(storage.savePage).toHaveBeenCalledTimes(1);
+        expect(storage.pages.get("main/0")?.name).toBe("Media");
+
+        doc.beginPageNameEdit();
+        doc.setPageName("Room");
+        doc.endPageNameEdit();
+        doc.undo();
+        expect(doc.projection().page.name).toBe("Media");
+        doc.undo();
+        expect(doc.projection().page.name).toBe("Focus");
+        doc.redo();
+        expect(doc.projection().page.name).toBe("Media");
+    });
+
     it("removes the name when cleared and saves the name with the page", async () => {
         const storage = fakeStorage({
             "main/0": { name: "Focus", buttons: { "0": { click: [] } } },

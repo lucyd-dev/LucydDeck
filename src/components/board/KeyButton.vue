@@ -60,6 +60,9 @@ function onClick(event: MouseEvent): void {
 }
 
 function onKeydown(event: KeyboardEvent): void {
+    if (event.ctrlKey || event.metaKey || event.altKey) {
+        return;
+    }
     if (
         event.key !== "ArrowLeft" &&
         event.key !== "ArrowRight" &&

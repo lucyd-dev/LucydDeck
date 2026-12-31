@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { createPageArtifact } from "./artifact";
 import type { LibraryScan } from "./deckSnapshot";
 import type { DeckInventory } from "./inventory";
 import { SyncPlanError, SyncPlanErrorCodes, planSync, type SyncPolicy } from "./syncPlan";
@@ -80,6 +81,23 @@ describe("planSync", () => {
             planSync(library({ main: { "0": 100 } }), deck({ main: { "0": null } }), policy())
                 .pagesToUpload,
         ).toEqual([{ profile: "main", id: "0" }]);
+    });
+
+    it("plans a renamed page for upload after its artifact CRC changes", () => {
+        const buttons = { "0": { label: "Home", click: [] } };
+        const unnamed = createPageArtifact("main", "0", { buttons });
+        const named = createPageArtifact("main", "0", { name: "Focus", buttons });
+        if (!unnamed.ok || !named.ok) {
+            throw new Error("expected valid page artifacts");
+        }
+        expect(named.artifact.crc32).not.toBe(unnamed.artifact.crc32);
+        const plan = planSync(
+            library({ main: { "0": named.artifact.crc32 } }),
+            deck({ main: { "0": unnamed.artifact.crc32 } }),
+            policy(),
+        );
+        expect(plan.pagesToUpload).toEqual([{ profile: "main", id: "0" }]);
+        expect(plan.pagesToDelete).toEqual([]);
     });
 
     it("plans removal by presence even when the deck hash is unreadable", () => {

@@ -370,10 +370,9 @@ export const useProfileStore = defineStore("profile", () => {
             useAppStore().pushToast("warning", DUPLICATE_PAGE_BLOCKED_MESSAGE);
             return false;
         }
-        const liveName =
-            currentPageId.value === id ? documentProjection.value.page.name : undefined;
         const sourceMeta = pages.value.find((page) => page.id === id);
-        const sourceName = liveName ?? sourceMeta?.name;
+        const sourceName =
+            currentPageId.value === id ? documentProjection.value.page.name : sourceMeta?.name;
         const result = await storageClient.duplicatePage(profileName, id);
         if (!result.ok) {
             useAppStore().pushToast("error", result.error);
@@ -632,6 +631,18 @@ export const useProfileStore = defineStore("profile", () => {
         document.setPageName(value);
     }
 
+    function beginPageNameEdit(): void {
+        document.beginPageNameEdit();
+    }
+
+    function endPageNameEdit(): void {
+        document.endPageNameEdit();
+    }
+
+    function cancelPageNameEdit(): void {
+        document.cancelPageNameEdit();
+    }
+
     function setBackgroundColor(value: string): void {
         const keys = selectedKeys.value;
         if (keys.length === 0) {
@@ -849,6 +860,9 @@ export const useProfileStore = defineStore("profile", () => {
         addKeyToSelection,
         setLabel,
         setPageName,
+        beginPageNameEdit,
+        endPageNameEdit,
+        cancelPageNameEdit,
         setBackgroundColor,
         setImageName,
         clearKeys,

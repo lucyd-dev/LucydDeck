@@ -166,7 +166,26 @@ describe("deleteWithReferences copy and models", () => {
                 { kind: "page", profile: "main", id: "3", name: "Focus" },
                 { kind: "two-sided", response: { ok: true, data: deletedBoth() } },
             ).toast,
-        ).toEqual({ level: "success", message: "Deleted focus" });
+        ).toEqual({ level: "success", message: "Deleted Focus" });
+        expect(
+            deleteReport(
+                { kind: "page", profile: "main", id: "3", name: "Focus" },
+                {
+                    kind: "two-sided",
+                    response: {
+                        ok: true,
+                        data: {
+                            deck: { status: "failed", error: "refused" },
+                            library: { status: "skipped" },
+                            remaining: "both",
+                        },
+                    },
+                },
+            ).toast,
+        ).toEqual({
+            level: "error",
+            message: "Could not delete Focus from the deck: refused. Nothing was deleted.",
+        });
         expect(deleteTargetNoun({ kind: "page", profile: "main", id: "3", name: "Focus" })).toBe(
             "Focus",
         );

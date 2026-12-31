@@ -40,15 +40,16 @@ export interface ShortcutInput {
     target?: ShortcutTarget | null;
 }
 
+/** Modal dialogs that block board shortcuts globally, whatever the target. */
+export const DIALOG_SELECTOR = "dialog[open], [role='dialog'], [role='alertdialog']";
+
 export const NATIVE_EDIT_SELECTOR = [
     "input",
     "textarea",
     "select",
     "[contenteditable='true']",
     "[contenteditable='']",
-    "dialog[open]",
-    "[role='dialog']",
-    "[role='alertdialog']",
+    DIALOG_SELECTOR,
     "[role='menu']",
     "[role='menubar']",
     "[role='listbox']",

@@ -68,6 +68,13 @@ interface PageHistory {
     coalescedAt: number;
 }
 
+export interface PageHistorySnapshot {
+    past: PageConfig[];
+    future: PageConfig[];
+    coalesceKey: string | null;
+    coalescedAt: number;
+}
+
 function emptyHistory(): PageHistory {
     return { past: [], future: [], coalesceKey: null, coalescedAt: 0 };
 }
@@ -157,6 +164,27 @@ export class PageDocumentHistory {
         if (state !== undefined) {
             this.resetCoalescing(state);
         }
+    }
+
+    /** Capture one page's history so an aborted edit can restore it exactly. */
+    snapshot(pageId: string): PageHistorySnapshot {
+        const state = this.state(pageId);
+        return {
+            past: state.past.map((page) => clonePageConfig(page)),
+            future: state.future.map((page) => clonePageConfig(page)),
+            coalesceKey: state.coalesceKey,
+            coalescedAt: state.coalescedAt,
+        };
+    }
+
+    /** Restore a page's history snapshot, e.g. after cancelling an inline edit. */
+    restore(pageId: string, snapshot: PageHistorySnapshot): void {
+        this.pages.set(pageId, {
+            past: snapshot.past.map((page) => clonePageConfig(page)),
+            future: snapshot.future.map((page) => clonePageConfig(page)),
+            coalesceKey: snapshot.coalesceKey,
+            coalescedAt: snapshot.coalescedAt,
+        });
     }
 
     /** Clear one page's history, or every page when `pageId` is omitted. */
@@ -348,6 +376,14 @@ export class PageDocument {
     private thumbIds: string[] = [];
     private thumbSignature = "";
 
+    private pageNameEdit: {
+        key: string;
+        page: PageConfig;
+        revision: number;
+        savedRevision: number;
+        history: PageHistorySnapshot;
+    } | null = null;
+
     constructor(options: PageDocumentOptions) {
         this.storage = options.storage;
         this.autosaveDelayMs = options.autosaveDelayMs ?? AUTOSAVE_DELAY_MS;
@@ -536,6 +572,7 @@ export class PageDocument {
                     this.history.breakCoalescing(previousKey);
                 }
                 this.deferredPages.delete(key);
+                this.pageNameEdit = null;
                 this.pageProfile = profile;
                 this.pageId = id;
                 this.page = clonePageConfig(deferred);
@@ -584,6 +621,7 @@ export class PageDocument {
         if (previousKey !== null && previousKey !== key) {
             this.history.breakCoalescing(previousKey);
         }
+        this.pageNameEdit = null;
         this.pageProfile = profile;
         this.pageId = id;
         this.page = cloned.page;
@@ -604,6 +642,7 @@ export class PageDocument {
     /** Drop the open page document, leaving histories and deferred pages intact. */
     clearDocument(): void {
         this.breakCoalescing();
+        this.pageNameEdit = null;
         this.clearAutosaveTimer();
         this.documentGeneration++;
         this.saveAgain = false;
@@ -639,6 +678,7 @@ export class PageDocument {
         }
         if (this.isActive(profile, id)) {
             this.clearAutosaveTimer();
+            this.pageNameEdit = null;
             this.documentGeneration++;
             this.saveAgain = false;
         }
@@ -658,6 +698,7 @@ export class PageDocument {
         }
         if (this.pageProfile === profile) {
             this.clearAutosaveTimer();
+            this.pageNameEdit = null;
             this.documentGeneration++;
             this.saveAgain = false;
         }
@@ -693,6 +734,11 @@ export class PageDocument {
 
     renameProfile(oldProfile: string, newProfile: string): void {
         this.history.renameProfile(oldProfile, newProfile);
+        if (this.pageNameEdit !== null && this.pageNameEdit.key.startsWith(`${oldProfile}/`)) {
+            this.pageNameEdit.key = `${newProfile}/${this.pageNameEdit.key.slice(
+                oldProfile.length + 1,
+            )}`;
+        }
         const oldPrefix = `${oldProfile}/`;
         const moved: Array<[string, string, PageConfig]> = [];
         for (const [key, page] of this.deferredPages) {
@@ -866,6 +912,11 @@ export class PageDocument {
         }
         this.saveStateValue = "dirty";
         this.emitChange();
+        // An inline page-name burst is committed or cancelled as a whole; it
+        // must not write a discarded intermediate name while the user types.
+        if (this.pageNameEdit !== null) {
+            return;
+        }
         if (this.activeSave !== null) {
             this.saveAgain = true;
             return;
@@ -1125,6 +1176,76 @@ export class PageDocument {
         }
     }
 
+    /** Start one inline page-name edit burst; cancel restores this baseline. */
+    beginPageNameEdit(): boolean {
+        const key = this.activeKey();
+        if (key === null) {
+            return false;
+        }
+        if (this.pageNameEdit !== null) {
+            this.endPageNameEdit();
+        }
+        this.clearAutosaveTimer();
+        this.breakCoalescing();
+        this.pageNameEdit = {
+            key,
+            page: clonePageConfig(this.page),
+            revision: this.revision,
+            savedRevision: this.savedRevision,
+            history: this.history.snapshot(key),
+        };
+        return true;
+    }
+
+    /** Commit the inline burst: keep its undo entry and queue the save. */
+    endPageNameEdit(): void {
+        if (this.pageNameEdit === null) {
+            return;
+        }
+        this.pageNameEdit = null;
+        this.breakCoalescing();
+        if (this.pageId !== null && this.dirty) {
+            this.scheduleAutosave();
+        }
+    }
+
+    /** Abort the inline burst: restore the baseline with no history/dirty trace. */
+    cancelPageNameEdit(): boolean {
+        const edit = this.pageNameEdit;
+        if (edit === null) {
+            return false;
+        }
+        this.pageNameEdit = null;
+        const key = this.activeKey();
+        if (key === null || key !== edit.key) {
+            return false;
+        }
+        const wasDirty = edit.revision !== edit.savedRevision;
+        this.clearAutosaveTimer();
+        this.history.restore(key, edit.history);
+        this.history.breakCoalescing(key);
+        this.page = clonePageConfig(edit.page);
+        this.revision++;
+        if (!wasDirty) {
+            this.savedRevision = this.revision;
+            this.saveStateValue = "saved";
+            this.rememberPreview();
+            this.emitChange();
+            return true;
+        }
+        this.savedRevision = edit.savedRevision;
+        this.rememberPreview();
+        this.emitChange();
+        if (this.invalidStepCount > 0) {
+            this.saveStateValue = "blocked";
+            this.emitChange();
+            return true;
+        }
+        this.saveStateValue = "dirty";
+        this.scheduleAutosave();
+        return true;
+    }
+
     setPageName(value: string): boolean {
         if (this.pageId === null) {
             return false;
@@ -1380,6 +1501,14 @@ export class PageDocument {
         if (sources.length === 0) {
             return null;
         }
+        const placed: string[] = [];
+        for (const key of sources) {
+            const target = moveKeyTarget(key, direction);
+            if (target === null) {
+                return null;
+            }
+            placed.push(target);
+        }
         const next = moveKeysOperation(this.page, sources, direction);
         if (next === null) {
             return null;
@@ -1387,11 +1516,7 @@ export class PageDocument {
         if (!this.commit(next)) {
             return null;
         }
-        const placed = sources.map((key) => moveKeyTarget(key, direction));
-        if (placed.some((key) => key === null)) {
-            return null;
-        }
-        return (placed as string[]).sort((a, b) => Number(a) - Number(b));
+        return placed.sort((a, b) => Number(a) - Number(b));
     }
 
     copyKeys(keys: readonly string[]): KeyClipboard | null {

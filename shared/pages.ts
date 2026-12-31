@@ -30,6 +30,11 @@ export function normalizePageName(value: unknown): string | undefined {
     return trimmed === "" ? undefined : trimmed;
 }
 
+/** Limit raw page-name input to 40 Unicode codepoints without trimming it. */
+export function clipPageNameInput(value: string): string {
+    return Array.from(value).slice(0, MAX_PAGE_NAME_LENGTH).join("");
+}
+
 /**
  * Human label for a page: its name when set, otherwise the one-based label
  * of its stable id (`"0"` -> `"Page 1"`).

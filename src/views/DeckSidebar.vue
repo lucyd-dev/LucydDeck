@@ -2,7 +2,7 @@
 import { nextTick, ref, watch } from "vue";
 import { CopyPlus, FilePlus2, PanelRight, Pencil, Plus, Trash2 } from "@lucide/vue";
 import { BOARD_SIZE } from "@shared/schema";
-import { pageLabel } from "@shared/pages";
+import { clipPageNameInput, pageLabel } from "@shared/pages";
 import type { PageMeta } from "@shared/types";
 import { shortcutLabel } from "@/editor/editorShortcuts";
 import { useAppStore } from "@/stores/appStore";
@@ -64,6 +64,7 @@ async function beginRename(page: PageMeta): Promise<void> {
     }
     const current =
         page.id === profile.session.currentPageId ? (profile.editor.page.name ?? "") : "";
+    profile.intents.beginPageNameEdit();
     renamingId.value = page.id;
     editName.value = current;
     renameOriginal.value = current;
@@ -74,7 +75,11 @@ async function beginRename(page: PageMeta): Promise<void> {
 }
 
 function onRenameInput(event: Event): void {
-    const value = (event.target as HTMLInputElement).value;
+    const input = event.target as HTMLInputElement;
+    const value = clipPageNameInput(input.value);
+    if (input.value !== value) {
+        input.value = value;
+    }
     editName.value = value;
     if (renamingId.value !== null && renamingId.value === profile.session.currentPageId) {
         profile.intents.setPageName(value);
@@ -88,6 +93,7 @@ function commitRename(): void {
     if (renamingId.value === profile.session.currentPageId) {
         profile.intents.setPageName(editName.value);
     }
+    profile.intents.endPageNameEdit();
     renamingId.value = null;
     editName.value = "";
     renameOriginal.value = "";
@@ -97,9 +103,7 @@ function cancelRename(): void {
     if (renamingId.value === null) {
         return;
     }
-    if (renamingId.value === profile.session.currentPageId) {
-        profile.intents.setPageName(renameOriginal.value);
-    }
+    profile.intents.cancelPageNameEdit();
     renamingId.value = null;
     editName.value = "";
     renameOriginal.value = "";
@@ -121,6 +125,7 @@ watch(
     () => profile.session.currentPageId,
     (id) => {
         if (renamingId.value !== null && renamingId.value !== id) {
+            profile.intents.cancelPageNameEdit();
             renamingId.value = null;
             editName.value = "";
             renameOriginal.value = "";
@@ -165,6 +170,7 @@ watch(
                 :class="{ 'page-card--active': page.id === profile.session.currentPageId }"
             >
                 <button
+                    v-if="renamingId !== page.id"
                     class="page-card__select"
                     type="button"
                     :aria-current="page.id === profile.session.currentPageId ? 'page' : undefined"
@@ -179,22 +185,31 @@ watch(
                         ></span>
                     </span>
                     <span class="page-card__body">
+                        <span class="page-card__name">{{ displayName(page) }}</span>
+                    </span>
+                </button>
+                <div v-else class="page-card__select page-card__select--renaming">
+                    <span class="page-thumb" aria-hidden="true">
+                        <span
+                            v-for="(background, cell) in cells(page.id)"
+                            :key="cell"
+                            class="page-thumb__cell"
+                            :style="background ? { '--page-cell': background } : undefined"
+                        ></span>
+                    </span>
+                    <span class="page-card__body">
                         <input
-                            v-if="renamingId === page.id"
                             data-rename-input
                             class="page-card__rename"
                             type="text"
-                            maxlength="40"
                             :value="editName"
                             :aria-label="`Page name for ${displayName(page)}`"
                             @input="onRenameInput"
                             @keydown="onRenameKeydown"
                             @blur="commitRename"
-                            @click.stop
                         />
-                        <span v-else class="page-card__name">{{ displayName(page) }}</span>
                     </span>
-                </button>
+                </div>
                 <span class="page-card__actions">
                     <IconButton
                         class="page-card__action"

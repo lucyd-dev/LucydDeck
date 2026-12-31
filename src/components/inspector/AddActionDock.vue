@@ -14,6 +14,7 @@ import {
 } from "@lucide/vue";
 import { validateActionString } from "@shared/actions";
 import { pluginRowId } from "@shared/plugins";
+import type { PageMeta } from "@shared/types";
 import type { ActionTypeDef, PluginRegistration } from "@/actions/registry";
 import { defaultFieldValues } from "@/actions/registry";
 import type { ProviderRow } from "@/actions/providers";
@@ -29,6 +30,7 @@ const props = defineProps<{
     submitLabel: string;
     appendAfter: string | null;
     resetKey: string | null;
+    pages: readonly PageMeta[];
 }>();
 
 const emit = defineEmits<{
@@ -216,6 +218,7 @@ watch(
                         v-if="picked.fields.length > 0"
                         :fields="picked.fields"
                         :values="values"
+                        :pages="props.pages"
                         @change="onFieldChange"
                     />
                     <p v-else class="add-config__note">

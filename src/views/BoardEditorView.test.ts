@@ -366,6 +366,42 @@ describe("BoardEditorView interactions", () => {
         expect(mocks.pushToast).toHaveBeenCalledWith("warning", "Those keys do not fit there.");
     });
 
+    it("moves the selected group with Ctrl/Cmd+Arrow while a key button has focus", async () => {
+        const profile = await setupPagesStore(
+            {
+                "0": {
+                    buttons: {
+                        "0": { label: "Source", click: [] },
+                        "1": { label: "Target", click: [] },
+                    },
+                },
+            },
+            [{ id: "0", mtimeMs: 1000 }],
+        );
+        profile.intents.addKeyToSelection("0");
+        profile.intents.addKeyToSelection("1");
+        wrapper = mount(BoardEditorView, { attachTo: document.body });
+        const keyButton = wrapper.find('[data-key-index="0"]').element as HTMLElement;
+        keyButton.focus();
+        expect(document.activeElement).toBe(keyButton);
+
+        const moved = pressEvent(keyButton, "ArrowRight", { ctrlKey: true });
+        await flushPromises();
+        expect(moved.defaultPrevented).toBe(true);
+        expect(profile.editor.page.buttons["1"]?.label).toBe("Source");
+        expect(profile.editor.page.buttons["2"]?.label).toBe("Target");
+        expect(profile.editor.selection.keys).toEqual(["1", "2"]);
+
+        profile.intents.selectKey("1");
+        await flushPromises();
+        const focused = wrapper.find('[data-key-index="1"]').element as HTMLElement;
+        focused.focus();
+        await wrapper.find('[data-key-index="1"]').trigger("keydown", { key: "ArrowRight" });
+        await flushPromises();
+        expect(profile.editor.selection.keys).toEqual(["2"]);
+        expect((document.activeElement as HTMLElement)?.dataset.keyIndex).toBe("2");
+    });
+
     it("switches pages with Ctrl/Cmd+PageUp/PageDown without wrapping and creates a page", async () => {
         const profile = await setupPagesStore(
             {
@@ -453,6 +489,7 @@ describe("BoardEditorView interactions", () => {
         const selectors = [
             "input",
             "[role='dialog']",
+            "[role='alertdialog']",
             "[role='menu']",
             "[role='listbox']",
             "[role='combobox']",
@@ -472,14 +509,17 @@ describe("BoardEditorView interactions", () => {
             element.remove();
         }
 
-        // An open dialog anywhere blocks board shortcuts even when the target is body.
-        const dialog = document.createElement("div");
-        dialog.setAttribute("role", "dialog");
-        document.body.appendChild(dialog);
-        const blocked = pressEvent(document.body, "Delete");
-        expect(blocked.defaultPrevented).toBe(false);
-        expect(profile.editor.page.buttons["0"]?.label).toBe("Source");
-        dialog.remove();
+        // An open dialog or alert dialog anywhere blocks board shortcuts even
+        // when the target is body.
+        for (const role of ["dialog", "alertdialog"]) {
+            const dialog = document.createElement("div");
+            dialog.setAttribute("role", role);
+            document.body.appendChild(dialog);
+            const blocked = pressEvent(document.body, "Delete");
+            expect(blocked.defaultPrevented, role).toBe(false);
+            expect(profile.editor.page.buttons["0"]?.label, role).toBe("Source");
+            dialog.remove();
+        }
 
         // A defaultPrevented event stays handled by its original handler.
         const preHandled = new KeyboardEvent("keydown", {

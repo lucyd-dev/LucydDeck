@@ -157,11 +157,12 @@ describe("InspectorPanel projection rendering", () => {
         expect(profile.editor.page.buttons["1"]?.label).toBeUndefined();
     });
 
-    it("lists local page names in the PAGE action picker", async () => {
-        await seedProfile([
+    it("lists local page names and the live active name in the PAGE action picker", async () => {
+        const profile = await seedProfile([
             { id: "0", mtimeMs: 1000 },
             { id: "1", name: "Focus", mtimeMs: 2000 },
         ]);
+        profile.intents.setPageName("Home");
         wrapper = mount(InspectorPanel);
         await flushPromises();
         await flushPromises();
@@ -171,7 +172,7 @@ describe("InspectorPanel projection rendering", () => {
             .findAll(".action-fields select option")
             .map((option) => ({ value: option.attributes("value"), label: option.text() }));
         expect(options).toContainEqual({ value: "1", label: "Focus" });
-        expect(options).toContainEqual({ value: "0", label: "Page 1" });
+        expect(options).toContainEqual({ value: "0", label: "Home" });
     });
 
     it("renders the empty-state copy when no profile exists", async () => {

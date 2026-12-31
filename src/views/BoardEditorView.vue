@@ -25,6 +25,7 @@ import Input from "@/components/ui/Input.vue";
 import LoadingState from "@/components/ui/LoadingState.vue";
 import { pasteOverwriteConfirm } from "@/editor/editorDialogs";
 import {
+    DIALOG_SELECTOR,
     resolveEditorShortcut,
     shortcutLabel,
     type EditorShortcut,
@@ -181,8 +182,7 @@ function onKeydown(event: KeyboardEvent): void {
         repeat: event.repeat,
         defaultPrevented: event.defaultPrevented,
         dialogOpen:
-            typeof document !== "undefined" &&
-            document.querySelector("[role='dialog'], dialog[open]") !== null,
+            typeof document !== "undefined" && document.querySelector(DIALOG_SELECTOR) !== null,
         target: event.target as HTMLElement | null,
     });
     if (shortcut === null || !canRunShortcut(shortcut)) {

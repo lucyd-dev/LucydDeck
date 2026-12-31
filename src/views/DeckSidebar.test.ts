@@ -46,6 +46,7 @@ vi.mock("@/stores/deviceStore", () => ({
 }));
 
 import DeckSidebar from "./DeckSidebar.vue";
+import { AUTOSAVE_DELAY_MS, COALESCE_WINDOW_MS } from "@/editor/pageDocument";
 import { useProfileStore } from "@/stores/profileStore";
 
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
@@ -85,6 +86,7 @@ describe("DeckSidebar thumbnails", () => {
         wrapper?.unmount();
         wrapper = null;
         document.body.innerHTML = "";
+        vi.useRealTimers();
     });
 
     it("renders thumbnails from the document, keeps the open page live and reuses previews", async () => {
@@ -176,7 +178,7 @@ describe("DeckSidebar thumbnails", () => {
         });
         const profile = useProfileStore();
         await profile.intents.init();
-        wrapper = mount(DeckSidebar);
+        wrapper = mount(DeckSidebar, { attachTo: document.body });
         await flushPromises();
 
         await wrapper.find('button[aria-label="Rename Focus"]').trigger("click");
@@ -184,7 +186,9 @@ describe("DeckSidebar thumbnails", () => {
         const input = wrapper.find<HTMLInputElement>("[data-rename-input]");
         expect(input.exists()).toBe(true);
         expect(input.element.value).toBe("Focus");
-        expect(input.attributes("maxlength")).toBe("40");
+        expect(input.attributes("maxlength")).toBeUndefined();
+        expect(input.element.closest("button")).toBeNull();
+        expect(document.activeElement).toBe(input.element);
 
         await input.setValue("  Media  Room  ");
         expect(profile.editor.page.name).toBe("Media  Room");
@@ -216,6 +220,87 @@ describe("DeckSidebar thumbnails", () => {
         expect(profile.editor.page.name).toBeUndefined();
         await empty.trigger("keydown", { key: "Enter" });
         expect(wrapper.find(".page-card__name").text()).toBe("Page 1");
+    });
+
+    it("limits inline rename to 40 Unicode codepoints", async () => {
+        mocks.listPages.mockResolvedValue({
+            ok: true,
+            data: [{ id: "0", name: "Focus", mtimeMs: 1000 }],
+        });
+        mocks.loadPage.mockResolvedValue({
+            ok: true,
+            data: { name: "Focus", buttons: {} },
+        });
+        const profile = useProfileStore();
+        await profile.intents.init();
+        wrapper = mount(DeckSidebar, { attachTo: document.body });
+        await flushPromises();
+
+        await wrapper.find('button[aria-label="Rename Focus"]').trigger("click");
+        await flushPromises();
+        const input = wrapper.find<HTMLInputElement>("[data-rename-input]");
+        await input.setValue("🎨".repeat(45));
+        expect(profile.editor.page.name).toBe("🎨".repeat(40));
+        expect(input.element.value).toBe("🎨".repeat(40));
+    });
+
+    it("cancels inline rename cleanly within and after the coalescing window", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+        mocks.listPages.mockResolvedValue({
+            ok: true,
+            data: [{ id: "0", name: "Focus", mtimeMs: 1000 }],
+        });
+        mocks.loadPage.mockResolvedValue({
+            ok: true,
+            data: { name: "Focus", buttons: {} },
+        });
+        const profile = useProfileStore();
+        await profile.intents.init();
+        wrapper = mount(DeckSidebar, { attachTo: document.body });
+        await flushPromises();
+
+        await wrapper.find('button[aria-label="Rename Focus"]').trigger("click");
+        await flushPromises();
+        const input = wrapper.find<HTMLInputElement>("[data-rename-input]");
+        await input.setValue("Temporary");
+        await input.trigger("keydown", { key: "Escape" });
+        expect(profile.editor.page.name).toBe("Focus");
+        expect(profile.editor.save.dirty).toBe(false);
+        expect(profile.editor.history.canUndo).toBe(false);
+        expect(profile.editor.history.canRedo).toBe(false);
+        await vi.advanceTimersByTimeAsync(COALESCE_WINDOW_MS + AUTOSAVE_DELAY_MS + 100);
+        expect(mocks.savePage).not.toHaveBeenCalled();
+
+        await wrapper.find('button[aria-label="Rename Focus"]').trigger("click");
+        await flushPromises();
+        const late = wrapper.find<HTMLInputElement>("[data-rename-input]");
+        await late.setValue("Discarded");
+        await vi.advanceTimersByTimeAsync(COALESCE_WINDOW_MS + 1);
+        await late.trigger("keydown", { key: "Escape" });
+        expect(profile.editor.page.name).toBe("Focus");
+        expect(profile.editor.save.dirty).toBe(false);
+        expect(profile.editor.history.canUndo).toBe(false);
+        expect(profile.editor.history.canRedo).toBe(false);
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(mocks.savePage).not.toHaveBeenCalled();
+
+        await wrapper.find('button[aria-label="Rename Focus"]').trigger("click");
+        await flushPromises();
+        const first = wrapper.find<HTMLInputElement>("[data-rename-input]");
+        await first.setValue("Media");
+        await first.trigger("keydown", { key: "Enter" });
+        await vi.advanceTimersByTimeAsync(AUTOSAVE_DELAY_MS + 100);
+        expect(mocks.savePage).toHaveBeenCalledTimes(1);
+
+        await wrapper.find('button[aria-label="Rename Media"]').trigger("click");
+        await flushPromises();
+        const second = wrapper.find<HTMLInputElement>("[data-rename-input]");
+        await second.setValue("Room");
+        await second.trigger("keydown", { key: "Enter" });
+        profile.intents.undo();
+        expect(profile.editor.page.name).toBe("Media");
+        profile.intents.undo();
+        expect(profile.editor.page.name).toBe("Focus");
     });
 
     it("selects another page before opening its inline rename", async () => {

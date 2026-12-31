@@ -201,7 +201,7 @@ describe("deviceStore two-sided delete", () => {
             id: "0",
         });
         expect(mocks.deletePageRequest).toHaveBeenCalledWith("main", "0");
-        expect(toast).toHaveBeenCalledWith("success", "Deleted focus");
+        expect(toast).toHaveBeenCalledWith("success", "Deleted Focus");
     });
 
     it("keeps the page and its editor state when the deck delete fails", async () => {

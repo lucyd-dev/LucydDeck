@@ -11,7 +11,7 @@
 import type { DeleteResult } from "@shared/delete";
 import type { InventoryRow } from "@shared/inventory";
 import type { IpcResponse, ReferenceQuery, ReferenceScanResult } from "@shared/ipc";
-import { pageLabel } from "@shared/pages";
+import { normalizePageName, pageLabel } from "@shared/pages";
 import {
     deleteConfirmation,
     deleteCopy,
@@ -250,7 +250,8 @@ export function deleteReport(target: DeleteTarget, execution: DeleteExecution): 
         return failureReport(execution.response.error);
     }
     const data = execution.response.data;
-    const outcome = deleteOutcome(deleteTargetNoun(target), data);
+    const literal = target.kind === "page" && normalizePageName(target.name) !== undefined;
+    const outcome = deleteOutcome(deleteTargetNoun(target), data, { literal });
     const libraryGone = data.library.status === "deleted";
     const deckGone = data.deck.status === "deleted" || data.deck.status === "missing";
     return {

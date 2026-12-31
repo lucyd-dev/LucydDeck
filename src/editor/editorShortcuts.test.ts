@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+    DIALOG_SELECTOR,
     NATIVE_EDIT_SELECTOR,
     SHORTCUT_LABELS,
     isNativeEditingTarget,
@@ -76,13 +77,15 @@ describe("editor shortcuts", () => {
         expect(
             resolveEditorShortcut({ key: "z", ctrlKey: true, target: dialogTarget() }),
         ).toBeNull();
-        for (const role of ["menu", "menubar", "listbox", "combobox"]) {
+        for (const role of ["dialog", "alertdialog", "menu", "menubar", "listbox", "combobox"]) {
             expect(isNativeEditingTarget(roleTarget(role))).toBe(true);
             expect(resolveEditorShortcut({ key: "Delete", target: roleTarget(role) })).toBeNull();
         }
         expect(isNativeEditingTarget(fieldTarget())).toBe(true);
         expect(isNativeEditingTarget(plainTarget())).toBe(false);
         expect(NATIVE_EDIT_SELECTOR).toContain("dialog[open]");
+        expect(NATIVE_EDIT_SELECTOR).toContain("[role='alertdialog']");
+        expect(DIALOG_SELECTOR).toBe("dialog[open], [role='dialog'], [role='alertdialog']");
     });
 
     it("ignores shortcuts while a dialog is open or the event was handled", () => {

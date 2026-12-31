@@ -64,6 +64,14 @@ const actionRows = computed(() => view.value.actions?.rows ?? []);
 
 const fallbackBackground = (): string => readCssToken("--color-bg-elevated", "#1c2129");
 
+const livePages = computed(() =>
+    profile.session.pages.map((page) =>
+        page.id === profile.session.currentPageId
+            ? { ...page, name: profile.editor.page.name }
+            : page,
+    ),
+);
+
 const view = computed(() => {
     // Re-read after a theme switch so the native picker and swatch agree.
     void settings.theme;
@@ -88,11 +96,7 @@ const view = computed(() => {
         preview: { resolved: previewResolved.value, dataUrl: previewDataUrl.value },
         plugins: pluginState.plugins,
         version: settings.version,
-        pages: profile.session.pages.map((page) =>
-            page.id === profile.session.currentPageId
-                ? { ...page, name: profile.editor.page.name }
-                : page,
-        ),
+        pages: livePages.value,
     });
 });
 
@@ -597,6 +601,7 @@ function onDragEnd(): void {
                                 v-if="openStep === 0"
                                 :raw="actionRows[0]?.raw ?? ''"
                                 :types="types"
+                                :pages="livePages"
                                 @update="updateStep(0, $event)"
                             />
                         </article>
@@ -692,6 +697,7 @@ function onDragEnd(): void {
                                 v-if="openStep === row.index"
                                 :raw="row.raw"
                                 :types="types"
+                                :pages="livePages"
                                 @update="updateStep(row.index, $event)"
                             />
                         </li>
@@ -706,6 +712,7 @@ function onDragEnd(): void {
                 :submit-label="view.actions?.submitLabel ?? ''"
                 :append-after="view.actions?.appendLabel ?? null"
                 :reset-key="profile.editor.selection.key"
+                :pages="livePages"
                 @add="addStep"
                 @cancel-append="cancelAppend"
             />

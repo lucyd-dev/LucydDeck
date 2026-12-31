@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { MAX_PAGE_NAME_LENGTH, nextPageId, normalizePageName, pageLabel } from "./pages";
+import {
+    MAX_PAGE_NAME_LENGTH,
+    clipPageNameInput,
+    nextPageId,
+    normalizePageName,
+    pageLabel,
+} from "./pages";
 
 describe("pageLabel", () => {
     it("shows one-based labels for numeric ids when unnamed", () => {
@@ -54,6 +60,12 @@ describe("normalizePageName", () => {
 
     it("drops a trailing space left by truncation", () => {
         expect(normalizePageName(`${"a".repeat(39)} b`)).toBe("a".repeat(39));
+    });
+
+    it("clips raw input by codepoints without trimming spaces for typing", () => {
+        expect(clipPageNameInput("  Media  ")).toBe("  Media  ");
+        expect(clipPageNameInput("x".repeat(60))).toBe("x".repeat(40));
+        expect(clipPageNameInput("🎨".repeat(45))).toBe("🎨".repeat(40));
     });
 });
 

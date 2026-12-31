@@ -82,6 +82,10 @@
     cursor: pointer;
 }
 
+.page-card__select--renaming {
+    cursor: default;
+}
+
 .page-card__actions {
     display: inline-flex;
     flex: 0 0 auto;
