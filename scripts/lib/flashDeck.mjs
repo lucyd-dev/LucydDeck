@@ -577,7 +577,7 @@ export function verifyFlashResult({ exitCode, signal, timedOut, output }) {
  * failures benefit from an OpenOCD reset; argument, permission and file read
  * errors need the user to fix the invocation or environment.
  */
-export function classifyFlashFailure({ exitCode, timedOut, output }, { firmwarePath } = {}) {
+export function classifyFlashFailure({ timedOut, output }, { firmwarePath } = {}) {
     if (timedOut) {
         return "connection";
     }
@@ -586,9 +586,10 @@ export function classifyFlashFailure({ exitCode, timedOut, output }, { firmwareP
     if (/permission denied|access is denied|\berrno\s*13\b|\beacces\b/.test(lower)) {
         return "permission";
     }
+    // esptool (argparse/Click) exits with code 2 on fatal errors too, so the
+    // exit code alone must not mean "bad arguments". Require positive markers.
     if (
-        exitCode === 2 ||
-        /unrecognized arguments|usage:\s*esptool|esptool(?:\.py)?:\s*error:\s*argument|invalid choice|no such option|unknown option|error:\s*argument/.test(
+        /unrecognized arguments|usage:\s*(?:esptool|flash|write[_-]flash)|esptool(?:\.py)?:\s*error:|invalid choice|no such option|unknown option|error:\s*argument/.test(
             lower,
         )
     ) {

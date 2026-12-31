@@ -143,6 +143,60 @@ describe("runProcess", () => {
         expect(stderr.text).toContain("no completion after");
     });
 
+    it("forwards SIGINT and SIGTERM to the process group and waits for close", async () => {
+        const child = new FakeChild({ pid: 321 });
+        const kills = [];
+        const signalSource = new EventEmitter();
+        const promise = runProcess("esptool", [], {
+            timeoutMs: 5000,
+            label: "esptool",
+            spawnImpl: () => child,
+            stdout: captureStream(),
+            stderr: captureStream(),
+            platform: "linux",
+            killImpl: (pid, signal) => {
+                kills.push([pid, signal]);
+                if (signal === "SIGTERM") {
+                    queueMicrotask(() => child.emit("close", null, "SIGTERM"));
+                }
+            },
+            signalSource,
+        });
+        signalSource.emit("SIGTERM");
+        const result = await promise;
+        expect(kills).toEqual([[-321, "SIGTERM"]]);
+        expect(result).toMatchObject({
+            timedOut: false,
+            interrupted: "SIGTERM",
+            signal: "SIGTERM",
+        });
+        expect(signalSource.listenerCount("SIGINT")).toBe(0);
+        expect(signalSource.listenerCount("SIGTERM")).toBe(0);
+
+        const secondChild = new FakeChild({ pid: 654 });
+        const secondKills = [];
+        const secondSource = new EventEmitter();
+        const second = runProcess("openocd", [], {
+            timeoutMs: 5000,
+            label: "openocd",
+            spawnImpl: () => secondChild,
+            stdout: captureStream(),
+            stderr: captureStream(),
+            platform: "linux",
+            killImpl: (pid, signal) => {
+                secondKills.push([pid, signal]);
+                if (signal === "SIGINT") {
+                    queueMicrotask(() => secondChild.emit("close", null, "SIGINT"));
+                }
+            },
+            signalSource: secondSource,
+        });
+        secondSource.emit("SIGINT");
+        const secondResult = await second;
+        expect(secondKills).toEqual([[-654, "SIGINT"]]);
+        expect(secondResult).toMatchObject({ interrupted: "SIGINT" });
+    });
+
     it("does not send SIGKILL when SIGTERM ends the process", async () => {
         const child = new FakeChild({ pid: 999 });
         const kills = [];
@@ -472,6 +526,34 @@ describe("flash runner main", () => {
         expect(openocdCalls[0].args).toContain(OPENOCD_BOARD_CONFIG);
         expect(openocdCalls[0].args).toContain("init; reset; shutdown");
         expect(stdout.text).toContain("[recovery] ROM bootloader port ready: /dev/ttyACM0");
+    });
+
+    it("runs one OpenOCD recovery and retries when esptool exits 2 on a connect error", async () => {
+        const { deps, state, calls, stdout } = createMainHarness();
+        state.flashResults = [
+            {
+                exitCode: 2,
+                output: "esptool v5.6.0\nA fatal error occurred: Failed to connect to ESP32-S3: No serial data received.",
+            },
+            { exitCode: 0, output: "Wrote...\nHash of data verified." },
+        ];
+        const code = await main(["/tmp/fw.bin"], deps);
+        expect(code).toBe(0);
+        const flashCalls = calls.filter((call) => call.options.label === "esptool");
+        const openocdCalls = calls.filter((call) => call.options.label === "openocd");
+        expect(flashCalls).toHaveLength(2);
+        expect(openocdCalls).toHaveLength(1);
+        expect(stdout.text).toContain("[recovery] ROM bootloader port ready: /dev/ttyACM0");
+    });
+
+    it("stops without recovery when esptool is interrupted by a signal", async () => {
+        const { deps, state, stderr, calls } = createMainHarness();
+        state.flashResults = [{ exitCode: null, interrupted: "SIGINT", output: "" }];
+        const code = await main(["/tmp/fw.bin"], deps);
+        expect(code).toBe(130);
+        expect(calls.filter((call) => call.options.label === "esptool")).toHaveLength(1);
+        expect(calls.filter((call) => call.options.label === "openocd")).toHaveLength(0);
+        expect(stderr.text).toContain("interrupted by SIGINT");
     });
 
     it("treats a missing hash as a failed attempt and recovers once", async () => {

@@ -635,9 +635,25 @@ describe("flash result and retry decisions", () => {
                 fail("PermissionError: [Errno 13] Permission denied: '/dev/ttyACM0'"),
             ),
         ).toBe("permission");
+        expect(
+            classifyFlashFailure(fail("A fatal error occurred: Failed to connect to ESP32-S3", 2)),
+        ).toBe("connection");
+        expect(
+            classifyFlashFailure(
+                fail("A fatal error occurred: Timed out waiting for packet header", 2),
+            ),
+        ).toBe("connection");
+        expect(
+            classifyFlashFailure(fail("A fatal error occurred: MD5 of file does not match", 2)),
+        ).toBe("connection");
         expect(classifyFlashFailure(fail("usage: esptool [-h] ...", 2))).toBe("argument");
         expect(
             classifyFlashFailure(fail("esptool: error: argument --port: expected one argument")),
+        ).toBe("argument");
+        expect(
+            classifyFlashFailure(
+                fail("usage: esptool [-h] ...\nesptool: error: unrecognized arguments: --fast", 2),
+            ),
         ).toBe("argument");
         expect(
             classifyFlashFailure(fail("FileNotFoundError: [Errno 2] No such file or directory")),

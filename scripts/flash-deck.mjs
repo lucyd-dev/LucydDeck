@@ -144,6 +144,7 @@ export function runProcess(
         platform = process.platform,
         killImpl = process.kill,
         hardKillDelayMs = 3000,
+        signalSource = process,
     },
 ) {
     return new Promise((resolve) => {
@@ -167,8 +168,11 @@ export function runProcess(
 
         let output = "";
         let timedOut = false;
+        let interrupted = null;
         let settled = false;
         let hardKillTimer = null;
+        let signalHardKillTimer = null;
+        const signalListeners = [];
 
         const signalChild = (signal) => {
             if (
@@ -202,8 +206,39 @@ export function runProcess(
             if (hardKillTimer !== null) {
                 clearTimeout(hardKillTimer);
             }
+            if (signalHardKillTimer !== null) {
+                clearTimeout(signalHardKillTimer);
+            }
+            for (const [source, signal, handler] of signalListeners) {
+                if (typeof source.off === "function") {
+                    source.off(signal, handler);
+                } else if (typeof source.removeListener === "function") {
+                    source.removeListener(signal, handler);
+                }
+            }
             resolve(result);
         };
+
+        // Forward terminal signals to the whole child process group so esptool
+        // or OpenOCD cannot survive as an orphan, then wait for it to close.
+        const onSignal = (signal) => {
+            if (interrupted === null) {
+                interrupted = signal;
+            }
+            signalChild(signal);
+            if (signalHardKillTimer === null) {
+                signalHardKillTimer = setTimeout(() => {
+                    signalChild("SIGKILL");
+                }, hardKillDelayMs);
+            }
+        };
+        if (platform !== "win32" && typeof signalSource?.on === "function") {
+            for (const signal of ["SIGINT", "SIGTERM"]) {
+                const handler = () => onSignal(signal);
+                signalSource.on(signal, handler);
+                signalListeners.push([signalSource, signal, handler]);
+            }
+        }
 
         const timeoutTimer = setTimeout(() => {
             timedOut = true;
@@ -232,7 +267,7 @@ export function runProcess(
             });
         });
         child.on("close", (code, signal) => {
-            finish({ exitCode: code, signal, timedOut, output });
+            finish({ exitCode: code, signal, timedOut, interrupted, output });
         });
     });
 }
@@ -494,6 +529,10 @@ function recoveryWaitError(result, port) {
     }
 }
 
+function signalExitCode(signal) {
+    return signal === "SIGINT" ? 130 : 143;
+}
+
 async function recoverWithOpenOcd({ port, entry, deckSerial, deps, log, listCandidates }) {
     const openocd = deps.resolveOpenOcd();
     const scriptsDir = deps.resolveOpenOcdScripts();
@@ -510,6 +549,11 @@ async function recoverWithOpenOcd({ port, entry, deckSerial, deps, log, listCand
         timeoutMs: RECOVERY_TIMEOUT_MS,
         label: "openocd",
     });
+    if (result.interrupted) {
+        const error = new Error(`Interrupted by ${result.interrupted}`);
+        error.interruptedSignal = result.interrupted;
+        throw error;
+    }
     if (result.spawnError) {
         throw new Error(
             `Could not start OpenOCD (${openocd}): ${result.spawnError.message}. ` +
@@ -552,6 +596,9 @@ async function bootToApp({ esptool, port, baud, deps, log, warn }) {
         timeoutMs: BOOT_RESET_TIMEOUT_MS,
         label: "esptool-reset",
     });
+    if (result.interrupted) {
+        return { app: null, resetError: null, interrupted: result.interrupted };
+    }
     const resetOk = !result.spawnError && !result.timedOut && result.exitCode === 0;
     let resetError = null;
     if (!resetOk) {
@@ -580,6 +627,11 @@ async function bootToApp({ esptool, port, baud, deps, log, warn }) {
                 timeoutMs: RECOVERY_TIMEOUT_MS,
                 label: "openocd-boot",
             });
+            if (ocd.interrupted) {
+                const error = new Error(`Interrupted by ${ocd.interrupted}`);
+                error.interruptedSignal = ocd.interrupted;
+                throw error;
+            }
             if (ocd.spawnError) {
                 throw new Error(`Could not start OpenOCD (${openocd}): ${ocd.spawnError.message}.`);
             }
@@ -593,6 +645,9 @@ async function bootToApp({ esptool, port, baud, deps, log, warn }) {
             }
             log("[deck] OpenOCD cleared the force-download bit and reset the chip");
         } catch (error) {
+            if (error?.interruptedSignal) {
+                return { app: null, resetError: null, interrupted: error.interruptedSignal };
+            }
             resetError = `esptool write-mem reset failed (${reason}); OpenOCD boot fallback failed: ${error.message}`;
             warn(`[deck] ${resetError}`);
         }
@@ -882,6 +937,10 @@ export async function main(argv, overrides = {}) {
             { timeoutMs: FLASH_TIMEOUT_MS, label: "esptool" },
         );
         lastResult = result;
+        if (result.interrupted) {
+            deps.stderr.write(`\n[flash] interrupted by ${result.interrupted}\n`);
+            return signalExitCode(result.interrupted);
+        }
         if (result.spawnError) {
             return fail(
                 `Could not start esptool (${esptool}): ${result.spawnError.message}. ` +
@@ -924,6 +983,10 @@ export async function main(argv, overrides = {}) {
                 currentEntry = recovered.entry;
             }
         } catch (error) {
+            if (error?.interruptedSignal) {
+                deps.stderr.write(`\n[flash] interrupted by ${error.interruptedSignal}\n`);
+                return signalExitCode(error.interruptedSignal);
+            }
             return fail(`Flash failed and OpenOCD recovery failed: ${error.message}`);
         }
     }
@@ -950,6 +1013,10 @@ export async function main(argv, overrides = {}) {
         log,
         warn,
     });
+    if (boot.interrupted) {
+        deps.stderr.write(`\n[flash] interrupted by ${boot.interrupted}\n`);
+        return signalExitCode(boot.interrupted);
+    }
     if (boot.app === null) {
         return fail(
             `The image was written and verified, but the deck did not return as a LucydDeck HID ` +
