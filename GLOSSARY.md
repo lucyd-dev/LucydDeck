@@ -72,6 +72,18 @@ _Avoid_: Action, command (when the meaning is the step)
 A key's use of an icon, or an action step that names another page or profile.
 _Avoid_: Dependency, link, usage
 
+**Tray**:
+The desktop's status-area icon for the running app (the notification area on Windows, the status area/AppIndicator on Linux). It keeps LucydDeck reachable while its window is hidden.
+_Avoid_: Dock, menu bar (macOS)
+
+**Tray menu**:
+The menu on the tray icon: Open LucydDeck, the deck connection line and Quit LucydDeck. It has no profiles or pages.
+_Avoid_: Tray popup, status menu
+
+**Background operation**:
+Keeping the app, deck connection, plugins and any running sync or flash alive while the main window is hidden in the tray. Closing the window enters background operation; minimizing still goes to the taskbar; Quit ends it.
+_Avoid_: Minimize to tray (for the close button), daemon, headless
+
 **View**:
 A screen of the desktop app: Deck, Device, Plugins or Settings.
 _Avoid_: Page, tab, section

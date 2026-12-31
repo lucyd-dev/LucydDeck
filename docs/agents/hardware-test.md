@@ -2,7 +2,7 @@
 
 Use this for a host or UI change that must be seen on the real deck. It runs the app against an isolated data directory, so the user's library is untouched.
 
-The serial and flashing setup is in [docs/wsl-usb.md](../wsl-usb.md). The deck's native USB port is `303a:1001`. The CH343 UART is `1a86` on a separate port. Stop any UART reader before flashing.
+The serial and flashing setup is in [docs/wsl-usb.md](../wsl-usb.md). The tray, background, autostart and single-instance pass is in [tray-test.md](tray-test.md). The deck's native USB port is `303a:1001`. The CH343 UART is `1a86` on a separate port. Stop any UART reader before flashing.
 
 ## 1. Start from the main checkout's Electron binary
 

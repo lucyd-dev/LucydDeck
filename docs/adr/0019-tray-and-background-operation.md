@@ -1,0 +1,30 @@
+# Tray and background operation
+
+Closing the window used to destroy it and quit the app on Linux and Windows. That ended the deck HID connection, plugin processes, syncs and firmware flashes with a single window X. LucydDeck now keeps running in the tray when the desktop offers one, and starts at sign-in by default in the tray.
+
+## Decisions
+
+- **Close hides to the tray, always when a tray exists.** The window X and OS close keep the one `BrowserWindow` alive and hidden, saving bounds and maximized state first. There is no `closeToTray` setting and no Settings toggle; minimizing still goes to the taskbar. Hiding does not ask the quit guard, so a running flash continues.
+- **No tray is a technical fallback, not an option.** When `new Tray(...)` cannot be created (for example Linux without a StatusNotifier/AppIndicator host), `trayAvailable` is false for the session, close runs the normal quit flow, and `--hidden` is ignored so no invisible process starts. Settings → General explains that closing quits the app on that desktop. Whether an icon that was created is visible cannot be detected reliably; the second-instance path (`Open LucydDeck`) remains the escape hatch.
+- **Explicit quit only.** Tray **Quit LucydDeck**, the app menu, OS quit and close without a tray all enter the one `before-quit` flow: `QuitGuard` dialog (showing a hidden window first), editor flush with the 1.5 s timeout, parallel `PluginService.stopAll()` and `UsbService.shutdown()` under `Promise.allSettled`, then `cleanupDone` and a final `app.quit()`. `will-quit` destroys the tray icon and notification; `window-all-closed` does nothing while a tray exists or while quitting. ADR-0007's plugin teardown deadline and ADR-0014's firmware session/guard stay in force.
+- **Tray menu and status:** Open LucydDeck, a non-clickable deck status line (connected / not connected from the live `UsbService` status), a separator and Quit LucydDeck. The tooltip mirrors the status and stays short for Windows. Click/double-click opens the window where the desktop delivers click events. No profile submenu, no page names and no badges or error notifications in 1.0. `shared/trayPresentation.ts` owns the copy and the close/hidden decisions.
+- **One-time hint:** the first hide to the tray shows one best-effort OS notification ("LucydDeck is still running" / "Open it from the tray."). `trayHintSeen` lives as an internal top-level key in `settings.json`, outside `AppSettings`, so the renderer never sees it. Notification support or failures never block hiding.
+- **Autostart on by default:** `AppSettings.launchAtLogin` defaults to `true` and is toggled by **Start when I sign in** in Settings → General ("Opens in the tray."). Autostart launches with `--hidden`: the window is created but not shown while a tray exists; a manual launch shows it. Linux writes `$XDG_CONFIG_HOME/autostart/lucyddeck.desktop` (default `~/.config/autostart`), quoting `Exec` per the Desktop Entry spec, using `$APPIMAGE` for AppImage builds, the executable for packaged builds and `electron <app-path>` for development. Windows uses `app.setLoginItemSettings` through a thin port with `--hidden` (and the app path in development). The startup reconcile is idempotent; `SettingsService.set` applies the OS registration first and rolls the preference back on failure, so the stored value and the OS agree. Development runs also register, so use an isolated `XDG_CONFIG_HOME` during tests. macOS is out of scope for this wave.
+- **Single instance:** `app.requestSingleInstanceLock()` runs before services, plugins, USB or windows. A second launch sends `second-instance`, which shows/focuses the one window (including a hidden tray start) and exits without duplicate plugin processes or HID handles. The lock belongs to Electron's userData path, not `LUCYD_DECK_DATA_DIR`; isolated manual runs use a separate `--user-data-dir` or stop the running instance.
+- **Settings extension:** `AppSettings` adds only `launchAtLogin`; `SettingsSnapshot` adds the read-only capability `trayAvailable`. `settings:get`/`settings:set` keep the same channel-map contract (ADR-0015) and `window.lucyd`/preload are unchanged. Settings → General sits before Appearance; existing section ids stay stable. ADR-0011's Settings list and ADR-0016's Settings notes are extended by this section.
+
+## Structure
+
+- `electron/main/desktop/TrayController.ts` owns tray creation/fallback, live menu/tooltip, click/context actions, the one-time hint and destroy; Electron Tray/Menu/Notification sit behind `electronAdapters.ts`.
+- `electron/main/desktop/WindowController.ts` owns the one `BrowserWindow`, bounds persistence, `showWindow` restore/show/focus, recreate-only-when-missing and the best-effort editor flush.
+- `electron/main/desktop/QuitCoordinator.ts` owns close decisions, the `before-quit` state machine and the `will-quit`/`window-all-closed` rules.
+- `electron/main/desktop/Autostart.ts` owns Linux `.desktop` and Windows login-item registration behind narrow ports.
+- `electron/main/desktop/startup.ts` parses `--hidden` and acquires the single-instance lock.
+- `electron/main.ts` stays the composition root wiring services, ports and Electron events.
+- `public/tray.png` is a dedicated 32×32 tray icon derived from the app icon; `config/electron-builder.json` ships it in `extraResources` to `resources/tray.png`. `resolveTrayIconPath` reads `public/tray.png` in development and `resources/tray.png` when packaged.
+
+## Consequences
+
+- Background work remains in the main process: USB reconnect/action timers, plugins, sync and firmware are not tied to window visibility. The renderer only runs in the hidden window, and the editor flush works while hidden.
+- The manual pass lives in `docs/agents/tray-test.md`; Linux/Windows tray visibility and click behaviour still depend on the desktop's status-area implementation, so a real tray pass on a desktop host and a Windows pass remain manual checks.
+- No firmware, wire, plugin API or `window.lucyd` change.

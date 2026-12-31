@@ -3,7 +3,8 @@
 Use this when a change has to be seen in the app on Windows, and for any
 firmware update pass: the Windows USB stack differs from WSL's, and three
 firmware-updater bugs only appeared here. The WSL loop is in
-[hardware-test.md](hardware-test.md); this is the Windows counterpart.
+[hardware-test.md](hardware-test.md); the tray/background pass is in
+[tray-test.md](tray-test.md); this is the Windows counterpart.
 
 ## 1. Sync the Windows clone
 

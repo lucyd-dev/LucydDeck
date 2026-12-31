@@ -28,4 +28,4 @@ All board shortcuts go through `resolveEditorShortcut` and `BoardEditorView`. Th
 - Ctrl/Cmd+PageUp/PageDown switches pages in numeric id order with no wrap; Ctrl/Cmd+Shift+N creates a page with the existing toasts.
 - The inspector bulk mode sets one label for all selected keys (`setLabel` / `PageDocument.setKeysLabel`, coalescence `bulk:…:label`). The bulk hint names label, colour, icon, clearing and the Ctrl+A / Esc / Ctrl+Arrow selection aids. Toolbar titles and sidebar tooltips show platform labels (`Ctrl` on Linux/Windows, `⌘`/`⇧⌘` on Mac).
 
-ADR-0012 (document owns edits, session owns selection), ADR-0013 (views render projections), ADR-0015 (channel map/use cases) and ADR-0010 (artifact owns bytes) continue in force.
+ADR-0012 (document owns edits, session owns selection), ADR-0013 (views render projections), ADR-0015 (channel map/use cases) and ADR-0010 (artifact owns bytes) continue in force. ADR-0019 adds Settings → General before Appearance (window and startup) without changing the page/editor rules here.
