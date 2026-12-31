@@ -65,25 +65,25 @@ npm run dev
 
 `scripts/flash-deck.mjs` is the CLI flash path for development and agents. It replaces ad-hoc esptool-js scripts with a timed spawn of the esptool CLI and returns the deck to the app.
 
-Prerequisites: the Windows usbipd auto-attach loop is running for both the app and ROM devices (`303A:1001`, bound as described above), and PlatformIO's `esptool` and OpenOCD are installed. The script finds them under `~/.platformio`; override with `ESPTOOL`, `OPENOCD` or `OPENOCD_SCRIPTS`.
+Prerequisites: the Windows usbipd auto-attach loop is running for both the app and ROM devices (`303A:1001`, bound as described above), and PlatformIO's `esptool` and OpenOCD are installed. The script finds them under `~/.platformio`; override with `ESPTOOL`, `OPENOCD` or `OPENOCD_SCRIPTS`. **Close the LucydDeck app and any serial monitor before running the script:** another HID host or UART reader fights over the sequence counter or the port.
 
 ```bash
 node scripts/flash-deck.mjs /home/lucyd/Code/LucydDeck-firmware/.pio/build/release/firmware.bin
 ```
 
-Optional: `--port <rom-port>` skips auto-detection and HID handoff (pass the ROM port when the deck is already in its bootloader), `--baud <rate>` changes the default `921600`. Use `--help` for usage.
+Optional: `--port <rom-port>` skips auto-detection, identity matching and HID handoff (pass the ROM port when the deck is already in its bootloader, or to explicitly choose a port in a non-interactive shell), `--baud <rate>` changes the default `921600`, and `--` ends options for firmware paths starting with `-`. Use `--help` for usage.
 
 What it does:
 
 1. Checks the image exists, is non-empty and fits the 8064 KiB app slot at `0x10000`.
-2. Uses an already-present ROM port (`/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_*-if00`) or opens the app HID interface, sends `CMD_ENTER_BOOTLOADER` (`0x05`) and waits up to 25 s for the ROM by-id port. A missing port fails with a usbipd hint.
+2. Uses an already-present ROM port (`/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_*-if00`) or opens the app HID interface, sends `CMD_RESET_SEQUENCE` (`0x04`), `CMD_FILE_CANCEL` (`0x33`, ignoring `ERR_NO_TRANSFER`), then `CMD_ENTER_BOOTLOADER` (`0x05`) and waits up to 25 s for the ROM by-id port. The ROM by-id serial is normalized and matched against the deck's USB serial from the app HID descriptor; multiple ROM candidates and a serial mismatch are rejected. Without a known deck serial (the deck is already in the bootloader or the HID interface is absent), the script asks for interactive confirmation; in a non-interactive shell pass `--port`. A `CMD_RESET_SEQUENCE` timeout or a definitive device error fails immediately; an `ERR_SEQUENCE` on enter is retried once after another reset with continued sequence numbers.
 3. Runs `esptool --chip esp32s3 --port <rom> --baud 921600 --before no-reset --after no-reset write-flash 0x10000 <bin>` with a 120 s timeout, streams output and requires `Hash of data verified`.
-4. On a failed or hung flash, runs one OpenOCD reset (`openocd -s <scripts> -f board/esp32s3-builtin.cfg -c "init; reset; shutdown"`), waits for the ROM port and retries once. A second failure exits non-zero with the esptool tail.
-5. Clears the force-download bit (`RTC_CNTL_OPTION1_REG` `0x6000812c`, bit 0) and triggers a watchdog reset via esptool `write-mem`/`--after watchdog-reset` (with an OpenOCD reset fallback), then waits up to 20 s for the `303a:1001` LucydDeck HID interface. It prints the elapsed time on success.
+4. On a connection, handshake, timeout or port failure, runs one OpenOCD reset (`openocd -s <scripts> -f board/esp32s3-builtin.cfg -c "init; reset; shutdown"`), waits for the old serial node to disappear and the ROM port to reappear (re-resolving `--port` through its by-id entry when known), and retries once. Argument, permission and file-read failures fail immediately without OpenOCD recovery. A second failure exits non-zero with the esptool tail.
+5. Clears the force-download bit (`RTC_CNTL_OPTION1_REG` `0x6000812c`, bit 0) and triggers a watchdog reset via esptool `write-mem`/`--after watchdog-reset`. If that fails, the OpenOCD fallback clears the bit with a read-modify-write (`mrw`/`mww` on `0x6000812c` with mask `0xfffffffe`) before reset, so the deck boots the app instead of the ROM; the messages distinguish esptool and OpenOCD failures. It then waits up to 20 s for the `303a:1001` LucydDeck HID interface. It prints the elapsed time on success.
 
 Limits: only the app slot at `0x10000` is written. The bootloader, partition table, NVS, profiles, pages and icons are untouched; the active profile/page is runtime state and may return to the deck's boot selection after a reboot.
 
-Troubleshooting: no ROM port after handoff means auto-attach or the bootloader usbipd binding is missing; `Waiting for the deck's bootloader mode` follows the same check. A repeated handshake failure after the one OpenOCD recovery usually means the ROM port is held by another tool or not attached through usbipd. If the app does not return within 20 s, check auto-attach for the app device or replug the deck.
+Troubleshooting: after handoff the CLI prints `[deck] waiting up to 25 s for the ROM bootloader port...`; if the port does not arrive it fails with `The ROM bootloader port (usb-Espressif_USB_JTAG_serial_debug_unit_*-if00) did not appear within 25 s.`, which means auto-attach or the bootloader usbipd binding is missing. `[hid]` handshake failures advise closing the deck app and any serial monitor (`[hid] opening ...`, `EnterBootloader acknowledged` on success). A repeated handshake failure after the one OpenOCD recovery usually means the ROM port is held by another tool or not attached through usbipd. If the app does not return within 20 s, check auto-attach for the app device or replug the deck.
 
 ## One-time bootstrap flash
 

@@ -8,30 +8,45 @@ import {
     DEFAULT_BAUD,
     HID_DEVICE_ACK,
     HID_DEVICE_ERROR,
+    HID_ERROR_NO_TRANSFER,
+    HID_ERROR_SEQUENCE,
+    HID_ERROR_UNKNOWN_COMMAND,
     HID_HOST_ENTER_BOOTLOADER,
+    HID_HOST_FILE_CANCEL,
     HID_HOST_RESET_SEQUENCE,
     HID_REPORT_ID,
     OPENOCD_BOARD_CONFIG,
     RTC_CNTL_FORCE_DOWNLOAD_MASK,
     RTC_CNTL_OPTION1_REG,
+    USAGE,
     buildEsptoolBootArgs,
     buildEsptoolFlashArgs,
     buildHidReport,
     buildOpenOcdArgs,
+    buildOpenOcdBootArgs,
+    classifyFlashFailure,
+    describeHidError,
     findRomPort,
+    findRomPortCandidates,
     formatDuration,
     formatKiB,
     isDeckVendorHid,
     nextFlashFailureAction,
+    normalizeSerial,
     parseArgs,
     parseHidFrame,
     pickRomByIdName,
     pollUntil,
     resolveRomPortFromNames,
+    romCandidatesFromNames,
+    romSerialFromByIdName,
     selectDeckHid,
+    selectRomCandidate,
     tailLines,
     validateFirmwareFile,
     verifyFlashResult,
+    waitForRomPortAfterReset,
+    waitForRomSelection,
 } from "./flashDeck.mjs";
 
 describe("parseArgs", () => {
@@ -60,6 +75,7 @@ describe("parseArgs", () => {
     it("allows --help without a path and ends options at --", () => {
         expect(parseArgs(["--help"])).toMatchObject({ help: true, firmwarePath: undefined });
         expect(parseArgs(["--", "-weird-name.bin"]).firmwarePath).toBe("-weird-name.bin");
+        expect(USAGE).toContain("  --              End of options");
     });
 
     it("rejects missing paths, extra paths and bad options", () => {
@@ -94,10 +110,14 @@ describe("validateFirmwareFile", () => {
             ok: false,
             code: "empty",
         });
-        expect(validateFirmwareFile("fw.bin", statOf(APP_SLOT_SIZE + 1))).toMatchObject({
-            ok: false,
-            code: "size",
-        });
+        const oversized = validateFirmwareFile("fw.bin", statOf(APP_SLOT_SIZE + 1));
+        expect(oversized).toMatchObject({ ok: false, code: "size" });
+        expect(oversized.message).toContain(`${APP_SLOT_SIZE + 1} bytes`);
+        expect(oversized.message).toContain("exceeds");
+        expect(oversized.message).not.toContain(
+            `${APP_SLOT_SIZE + 1} bytes (${formatKiB(APP_SLOT_SIZE + 1)})`,
+        );
+        expect(oversized.message).toContain("(8064 KiB)");
         expect(validateFirmwareFile("fw.bin", statOf(100, false))).toMatchObject({
             ok: false,
             code: "not-file",
@@ -144,6 +164,7 @@ describe("ROM bootloader port selection", () => {
             name: romJtag,
             link: `/dev/serial/by-id/${romJtag}`,
             port: "/dev/ttyACM0",
+            serial: "806599A5038C",
         });
         expect(
             resolveRomPortFromNames([romJtag], "/dev/serial/by-id", () => {
@@ -152,10 +173,23 @@ describe("ROM bootloader port selection", () => {
         ).toMatchObject({ port: `/dev/serial/by-id/${romJtag}` });
     });
 
-    it("reads /dev/serial/by-id and tolerates a missing directory", () => {
+    it("reads /dev/serial/by-id and rejects multiple ROM candidates", () => {
         expect(
             findRomPort({ readDir: () => [appCdc, romJtag], realpath: () => "/dev/ttyACM0" }),
-        ).toMatchObject({ port: "/dev/ttyACM0" });
+        ).toMatchObject({ port: "/dev/ttyACM0", serial: "806599A5038C" });
+        const otherRom = "usb-Espressif_USB_JTAG_serial_debug_unit_11:22:33:44:55:66-if00";
+        expect(
+            findRomPort({
+                readDir: () => [romJtag, otherRom],
+                realpath: () => "/dev/ttyACM0",
+            }),
+        ).toBeNull();
+        expect(
+            findRomPortCandidates({
+                readDir: () => [romJtag, otherRom],
+                realpath: (link) => (link.endsWith("66-if00") ? "/dev/ttyACM1" : "/dev/ttyACM0"),
+            }),
+        ).toHaveLength(2);
         expect(
             findRomPort({
                 readDir: () => {
@@ -163,6 +197,236 @@ describe("ROM bootloader port selection", () => {
                 },
             }),
         ).toBeNull();
+    });
+
+    it("extracts and normalizes the ROM serial from the by-id name", () => {
+        expect(romSerialFromByIdName(romJtag)).toBe("80:65:99:A5:03:8C");
+        expect(romSerialFromByIdName(appCdc)).toBeNull();
+        expect(normalizeSerial("80:65:99:a5:03:8c")).toBe("806599A5038C");
+        expect(normalizeSerial("  ")).toBeNull();
+        expect(
+            romCandidatesFromNames([romJtag], "/dev/serial/by-id", () => "/dev/ttyACM0"),
+        ).toEqual([
+            {
+                name: romJtag,
+                link: `/dev/serial/by-id/${romJtag}`,
+                port: "/dev/ttyACM0",
+                serial: "806599A5038C",
+            },
+        ]);
+    });
+
+    it("matches a ROM candidate against the app HID serial and rejects ambiguity", () => {
+        const entry = {
+            name: romJtag,
+            link: `/dev/serial/by-id/${romJtag}`,
+            port: "/dev/ttyACM0",
+            serial: "806599A5038C",
+        };
+        const foreign = {
+            ...entry,
+            name: "usb-Espressif_USB_JTAG_serial_debug_unit_11:22:33:44:55:66-if00",
+            serial: "112233445566",
+        };
+        expect(selectRomCandidate([], { deckSerial: "80:65:99:A5:03:8C" })).toEqual({
+            status: "none",
+        });
+        expect(selectRomCandidate([entry], { deckSerial: "80:65:99:A5:03:8C" })).toMatchObject({
+            status: "matched",
+            entry,
+        });
+        expect(selectRomCandidate([entry], { deckSerial: null })).toEqual({
+            status: "unidentified",
+            entry,
+        });
+        expect(selectRomCandidate([foreign], { deckSerial: "806599A5038C" })).toMatchObject({
+            status: "mismatch",
+            entry: foreign,
+        });
+        expect(selectRomCandidate([entry, foreign], { deckSerial: "806599A5038C" })).toMatchObject({
+            status: "ambiguous",
+        });
+    });
+
+    it("waits for a ROM selection and times out on an empty list", async () => {
+        let clock = 0;
+        let calls = 0;
+        const entry = { name: romJtag, port: "/dev/ttyACM0", serial: "806599A5038C" };
+        const found = await waitForRomSelection({
+            timeoutMs: 1000,
+            pollMs: 100,
+            deckSerial: "806599A5038C",
+            listCandidates: () => (++calls === 3 ? [entry] : []),
+            now: () => clock,
+            sleep: async (ms) => {
+                clock += ms;
+            },
+        });
+        expect(found).toMatchObject({ status: "matched", entry });
+
+        const timedOut = await waitForRomSelection({
+            timeoutMs: 300,
+            pollMs: 100,
+            listCandidates: () => [],
+            now: () => clock,
+            sleep: async (ms) => {
+                clock += ms;
+            },
+        });
+        expect(timedOut).toEqual({ status: "timeout" });
+    });
+});
+
+describe("OpenOCD port reappearance wait", () => {
+    const romJtag = "usb-Espressif_USB_JTAG_serial_debug_unit_80:65:99:A5:03:8C-if00";
+    const entry = {
+        name: romJtag,
+        link: `/dev/serial/by-id/${romJtag}`,
+        port: "/dev/ttyACM0",
+        serial: "806599A5038C",
+    };
+
+    const fakeClock = () => {
+        const state = { clock: 0 };
+        return {
+            now: () => state.clock,
+            sleep: async (ms) => {
+                state.clock += ms;
+            },
+        };
+    };
+
+    it("waits for the stale node to disappear before accepting the port", async () => {
+        const { now, sleep } = fakeClock();
+        let checks = 0;
+        const result = await waitForRomPortAfterReset({
+            port: "/dev/ttyACM0",
+            name: romJtag,
+            serial: entry.serial,
+            wasPresent: true,
+            // stale node exists twice, then disappears, then reappears
+            exists: () => {
+                checks++;
+                return checks <= 2 || checks >= 5;
+            },
+            listCandidates: () => [entry],
+            timeoutMs: 5000,
+            disappearTimeoutMs: 2000,
+            settleMs: 100,
+            pollMs: 50,
+            now,
+            sleep,
+        });
+        expect(result).toEqual({ ok: true, port: "/dev/ttyACM0", entry });
+        expect(checks).toBeGreaterThanOrEqual(5);
+    });
+
+    it("re-resolves a new ttyACM path through the by-id entry", async () => {
+        const { now, sleep } = fakeClock();
+        let gone = false;
+        const moved = { ...entry, port: "/dev/ttyACM1" };
+        let existsCalls = 0;
+        const result = await waitForRomPortAfterReset({
+            port: "/dev/ttyACM0",
+            name: romJtag,
+            serial: entry.serial,
+            wasPresent: true,
+            exists: (port) => {
+                existsCalls++;
+                if (port === "/dev/ttyACM0") {
+                    if (existsCalls >= 2) gone = true;
+                    return !gone;
+                }
+                return gone;
+            },
+            listCandidates: () => (gone ? [moved] : []),
+            timeoutMs: 5000,
+            disappearTimeoutMs: 2000,
+            settleMs: 100,
+            pollMs: 50,
+            now,
+            sleep,
+        });
+        expect(result).toEqual({ ok: true, port: "/dev/ttyACM1", entry: moved });
+    });
+
+    it("fails on a stale port that never disappears", async () => {
+        const { now, sleep } = fakeClock();
+        const result = await waitForRomPortAfterReset({
+            port: "/dev/ttyACM0",
+            exists: () => true,
+            timeoutMs: 5000,
+            disappearTimeoutMs: 300,
+            settleMs: 0,
+            pollMs: 100,
+            now,
+            sleep,
+        });
+        expect(result).toMatchObject({ ok: false, reason: "stale" });
+    });
+
+    it("rejects multiple candidates and a different serial", async () => {
+        const { now, sleep } = fakeClock();
+        const other = {
+            ...entry,
+            name: "usb-Espressif_USB_JTAG_serial_debug_unit_11:22:33:44:55:66-if00",
+            port: "/dev/ttyACM1",
+            serial: "112233445566",
+        };
+        const ambiguous = await waitForRomPortAfterReset({
+            port: "/dev/ttyACM0",
+            serial: entry.serial,
+            wasPresent: false,
+            exists: () => true,
+            listCandidates: () => [entry, other],
+            timeoutMs: 1000,
+            settleMs: 0,
+            pollMs: 50,
+            now,
+            sleep,
+        });
+        expect(ambiguous).toMatchObject({ ok: false, reason: "ambiguous" });
+
+        const mismatch = await waitForRomPortAfterReset({
+            port: "/dev/ttyACM0",
+            serial: entry.serial,
+            wasPresent: false,
+            exists: () => true,
+            listCandidates: () => [other],
+            timeoutMs: 1000,
+            settleMs: 0,
+            pollMs: 50,
+            now,
+            sleep,
+        });
+        expect(mismatch).toMatchObject({ ok: false, reason: "mismatch" });
+    });
+
+    it("uses the path cycle for a custom port without by-id identity", async () => {
+        const { now, sleep } = fakeClock();
+        let phase = "present";
+        const result = await waitForRomPortAfterReset({
+            port: "/dev/ttyUSB9",
+            wasPresent: true,
+            exists: () => {
+                if (phase === "present") {
+                    phase = "gone";
+                    return true;
+                }
+                if (phase === "gone") {
+                    phase = "back";
+                    return false;
+                }
+                return true;
+            },
+            timeoutMs: 1000,
+            disappearTimeoutMs: 1000,
+            settleMs: 50,
+            pollMs: 50,
+            now,
+            sleep,
+        });
+        expect(result).toMatchObject({ ok: true, port: "/dev/ttyUSB9" });
     });
 });
 
@@ -222,6 +486,10 @@ describe("HID helpers", () => {
             opcode: HID_DEVICE_ERROR,
             sequence: 2,
         });
+        expect(describeHidError(HID_ERROR_SEQUENCE)).toBe("ERR_SEQUENCE");
+        expect(describeHidError(HID_ERROR_UNKNOWN_COMMAND)).toBe("ERR_UNKNOWN_COMMAND");
+        expect(describeHidError(HID_ERROR_NO_TRANSFER)).toBe("ERR_NO_TRANSFER");
+        expect(describeHidError(0x99)).toBe("ERR_UNKNOWN(0x99)");
     });
 });
 
@@ -282,6 +550,22 @@ describe("command builders", () => {
             "init; reset; shutdown",
         ]);
     });
+
+    it("builds the OpenOCD boot fallback with force-download read-modify-write", () => {
+        const args = buildOpenOcdBootArgs({ scriptsDir: "/opt/openocd/scripts" });
+        expect(args.slice(0, 4)).toEqual([
+            "-s",
+            "/opt/openocd/scripts",
+            "-f",
+            OPENOCD_BOARD_CONFIG,
+        ]);
+        const commands = args.at(-1);
+        expect(commands).toContain("mrw 0x6000812c");
+        expect(commands).toContain("mww 0x6000812c");
+        expect(commands).toContain("& 0xfffffffe");
+        expect(commands).toContain("reset; shutdown");
+        expect(HID_HOST_FILE_CANCEL).toBe(0x33);
+    });
 });
 
 describe("flash result and retry decisions", () => {
@@ -320,10 +604,49 @@ describe("flash result and retry decisions", () => {
         ).toMatchObject({ ok: false, reason: "timeout" });
     });
 
-    it("allows exactly one OpenOCD recovery", () => {
+    it("allows exactly one OpenOCD recovery only for connection failures", () => {
         expect(nextFlashFailureAction(0)).toBe("openocd-recovery");
         expect(nextFlashFailureAction(1)).toBe("fail");
         expect(nextFlashFailureAction(2)).toBe("fail");
+        expect(nextFlashFailureAction(0, "permission")).toBe("fail");
+        expect(nextFlashFailureAction(0, "argument")).toBe("fail");
+        expect(nextFlashFailureAction(0, "read")).toBe("fail");
+    });
+
+    it("classifies esptool failures to decide recovery", () => {
+        const fail = (output, exitCode = 1) => ({ exitCode, timedOut: false, output });
+        expect(
+            classifyFlashFailure({
+                exitCode: null,
+                timedOut: true,
+                output: "Connecting...",
+            }),
+        ).toBe("connection");
+        expect(
+            classifyFlashFailure(fail("A fatal error occurred: Failed to connect to ESP32-S3")),
+        ).toBe("connection");
+        expect(
+            classifyFlashFailure(
+                fail("Could not open port /dev/ttyACM0: No such file or directory"),
+            ),
+        ).toBe("connection");
+        expect(
+            classifyFlashFailure(
+                fail("PermissionError: [Errno 13] Permission denied: '/dev/ttyACM0'"),
+            ),
+        ).toBe("permission");
+        expect(classifyFlashFailure(fail("usage: esptool [-h] ...", 2))).toBe("argument");
+        expect(
+            classifyFlashFailure(fail("esptool: error: argument --port: expected one argument")),
+        ).toBe("argument");
+        expect(
+            classifyFlashFailure(fail("FileNotFoundError: [Errno 2] No such file or directory")),
+        ).toBe("read");
+        expect(
+            classifyFlashFailure(fail("Failed to read /tmp/fw.bin", 1), {
+                firmwarePath: "/tmp/fw.bin",
+            }),
+        ).toBe("read");
     });
 });
 
