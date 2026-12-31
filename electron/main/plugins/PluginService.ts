@@ -12,10 +12,15 @@ import type {
     PluginConfigSnapshot,
     PluginEventPayload,
     PluginInspectResult,
+    PluginLogEntry,
+    PluginLogLevel,
+    PluginLogSnapshot,
+    PluginLogSource,
     PluginMeta,
 } from "@shared/ipc";
 import type { StorageService } from "../services/StorageService";
 import { errorText, type ToastNotifier } from "../services/NotificationPort";
+import { maskSecrets, PluginLogBuffer, splitLogLines, truncateLogLine } from "./PluginLogBuffer";
 import { readInstalledIcon, readInstalledManifest, readPluginFolder } from "./manifest";
 
 /**
@@ -53,7 +58,13 @@ export interface PluginServiceHost {
 export type PluginServiceHostEvent =
     | { type: "status"; handle: string; status: PluginStatus; error: string | null }
     | { type: "registrations"; handle: string }
-    | { type: "log"; handle: string; level: "debug" | "info" | "warn" | "error"; message: string };
+    | {
+          type: "log";
+          handle: string;
+          level: PluginLogLevel;
+          message: string;
+          source: PluginLogSource;
+      };
 
 export interface PluginServiceDialogs {
     /** Native folder picker; `null` when cancelled. */
@@ -85,6 +96,23 @@ function messageOf(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
 }
 
+function secretValuesOf(
+    fields: readonly { key: string; kind: string }[],
+    values: PluginConfigValues,
+): string[] {
+    const secrets: string[] = [];
+    for (const field of fields) {
+        if (field.kind !== "secret") {
+            continue;
+        }
+        const value = values[field.key];
+        if (typeof value === "string" && value !== "") {
+            secrets.push(value);
+        }
+    }
+    return secrets;
+}
+
 function readJsonFile(file: string): unknown {
     if (!fs.existsSync(file)) {
         return {};
@@ -104,6 +132,8 @@ export class PluginService {
     private readonly notify: ToastNotifier | undefined;
     private readonly entries = new Map<string, InstalledPlugin>();
     private readonly listeners = new Set<(event: PluginEventPayload) => void>();
+    private readonly logBuffer = new PluginLogBuffer();
+    private readonly secrets = new Map<string, string[]>();
 
     constructor(options: PluginServiceOptions) {
         this.storage = options.storage;
@@ -129,12 +159,7 @@ export class PluginService {
                     this.emit({ type: "registrations" });
                     return;
                 case "log":
-                    this.emit({
-                        type: "log",
-                        handle: event.handle,
-                        level: event.level,
-                        message: event.message,
-                    });
+                    this.recordLog(event.handle, event.level, event.message, event.source);
                     return;
                 default:
                     return;
@@ -274,10 +299,13 @@ export class PluginService {
         if (!exists) {
             this.storage.setPluginEnabled(handle, true);
         }
-        log.info(
-            `[plugin:${handle}] ${exists ? "replaced" : "installed"} version ${source.manifest.version}`,
-        );
         this.discover();
+        this.recordLog(
+            handle,
+            "info",
+            `${exists ? "replaced" : "installed"} version ${source.manifest.version}`,
+            "host",
+        );
         if (this.storage.isPluginEnabled(handle)) {
             await this.start(handle);
         }
@@ -303,7 +331,9 @@ export class PluginService {
         fs.rmSync(this.storage.pluginDir(handle), { recursive: true, force: true });
         this.storage.removePluginEnabled(handle);
         this.entries.delete(handle);
-        log.info(`[plugin:${handle}] removed`);
+        this.logBuffer.clear(handle);
+        this.secrets.delete(handle);
+        this.recordLog(handle, "info", "removed", "host");
         this.emit({ type: "registrations" });
     }
 
@@ -342,6 +372,69 @@ export class PluginService {
         await this.host.restart(this.specFor(entry));
     }
 
+    /** One plugin's bounded log snapshot. Works for stopped and failed plugins. */
+    logs(handle: string): PluginLogSnapshot {
+        this.discover();
+        this.requireEntry(handle);
+        return this.logBuffer.snapshot(handle);
+    }
+
+    /**
+     * The single log sink for a plugin: mask current secret values, split and
+     * truncate through the ring buffer, write each line to electron-log and
+     * emit the `plugin:event` log payload.
+     */
+    recordLog(
+        handle: string,
+        level: PluginLogLevel,
+        message: string,
+        source: PluginLogSource = "host",
+    ): PluginLogEntry[] {
+        const secrets = this.secretsFor(handle);
+        if (!this.entries.has(handle)) {
+            // Router diagnostics can name a handle that is not installed.
+            // Keep them in main.log without growing an unowned ring buffer.
+            for (const raw of splitLogLines(maskSecrets(message, secrets))) {
+                this.writeLogLine(handle, level, truncateLogLine(raw));
+            }
+            return [];
+        }
+        const entries = this.logBuffer.record(handle, { level, source, message, secrets });
+        for (const entry of entries) {
+            this.writeLogLine(handle, level, entry.message);
+            this.emit({ type: "log", handle, ...entry });
+        }
+        return entries;
+    }
+
+    private writeLogLine(handle: string, level: PluginLogLevel, message: string): void {
+        const line = `[plugin:${handle}] ${message}`;
+        if (level === "error") {
+            log.error(line);
+        } else if (level === "warn") {
+            log.warn(line);
+        } else if (level === "debug") {
+            log.debug(line);
+        } else {
+            log.info(line);
+        }
+    }
+
+    private secretsFor(handle: string): string[] {
+        const cached = this.secrets.get(handle);
+        if (cached !== undefined) {
+            return cached;
+        }
+        const entry = this.entries.get(handle);
+        if (entry === undefined) {
+            return [];
+        }
+        const snapshot = this.readConfig(entry);
+        const secrets = secretValuesOf(snapshot.fields, snapshot.values);
+        this.secrets.set(handle, secrets);
+        return secrets;
+    }
+
     getConfig(handle: string): PluginConfigSnapshot {
         this.discover();
         const entry = this.requireEntry(handle);
@@ -365,7 +458,8 @@ export class PluginService {
             this.storage.pluginConfigPath(handle),
             JSON.stringify(sanitized.values, null, 2) + "\n",
         );
-        log.info(`[plugin:${handle}] config saved`);
+        this.secrets.set(handle, secretValuesOf(fields, sanitized.values));
+        this.recordLog(handle, "info", "config saved", "host");
         if (this.storage.isPluginEnabled(handle) && entry.manifest !== null) {
             await this.host.restart(this.specFor(entry));
         }
@@ -382,7 +476,12 @@ export class PluginService {
             try {
                 await this.start(entry.handle);
             } catch (error) {
-                log.warn(`[plugin:${entry.handle}] could not start: ${messageOf(error)}`);
+                this.recordLog(
+                    entry.handle,
+                    "warn",
+                    `could not start: ${messageOf(error)}`,
+                    "host",
+                );
             }
         }
     }

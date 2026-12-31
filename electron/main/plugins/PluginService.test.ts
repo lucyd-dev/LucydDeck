@@ -2,7 +2,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import log from "electron-log/main";
 import type { PluginCommand, PluginStatus } from "@shared/plugins";
+import type { PluginEventPayload } from "@shared/ipc";
 import { StorageService } from "../services/StorageService";
 import { PluginService } from "./PluginService";
 import type { PluginServiceHost, PluginServiceHostEvent } from "./PluginService";
@@ -70,6 +72,12 @@ class FakeHost implements PluginServiceHost {
         return () => this.listeners.delete(listener);
     }
 
+    emit(event: PluginServiceHostEvent): void {
+        for (const listener of [...this.listeners]) {
+            listener(event);
+        }
+    }
+
     async stopAll(): Promise<void> {
         await Promise.all([...this.statuses.keys()].map((handle) => this.stop(handle)));
     }
@@ -77,7 +85,12 @@ class FakeHost implements PluginServiceHost {
 
 function writeSource(
     root: string,
-    options: { handle?: string; version?: string; name?: string } = {},
+    options: {
+        handle?: string;
+        version?: string;
+        name?: string;
+        configFields?: unknown[];
+    } = {},
 ): string {
     const handle = options.handle ?? "hello";
     const dir = path.join(root, `source-${handle}-${options.version ?? "1.0.0"}-${Date.now()}`);
@@ -93,7 +106,7 @@ function writeSource(
                 description: "Example",
                 icon: "icon.png",
                 main: "main.mjs",
-                configFields: [
+                configFields: options.configFields ?? [
                     {
                         key: "greeting",
                         label: "Greeting",
@@ -375,6 +388,160 @@ describe("PluginService", () => {
             level: "error",
             message: "picker failed",
         });
+    });
+
+    it("records logs in the buffer, writes electron-log lines and emits live events", async () => {
+        await service.install({ path: writeSource(root) });
+        const events: PluginEventPayload[] = [];
+        service.onEvent((event) => events.push(event));
+        vi.mocked(log.info).mockClear();
+        vi.mocked(log.warn).mockClear();
+
+        const entries = service.recordLog("hello", "warn", "first\nsecond", "plugin");
+
+        expect(entries).toHaveLength(2);
+        expect(entries.map((entry) => entry.seq)).toEqual([2, 3]);
+        expect(entries.every((entry) => entry.source === "plugin")).toBe(true);
+        expect(service.logs("hello")).toMatchObject({ handle: "hello", dropped: 0 });
+        expect(
+            service
+                .logs("hello")
+                .entries.slice(-2)
+                .map((entry) => entry.message),
+        ).toEqual(["first", "second"]);
+        expect(vi.mocked(log.warn).mock.calls).toEqual([
+            ["[plugin:hello] first"],
+            ["[plugin:hello] second"],
+        ]);
+        expect(events).toEqual([
+            { type: "log", handle: "hello", ...entries[0] },
+            { type: "log", handle: "hello", ...entries[1] },
+        ]);
+
+        const fromHost: PluginEventPayload[] = [];
+        service.onEvent((event) => fromHost.push(event));
+        host.emit({
+            type: "log",
+            handle: "hello",
+            level: "info",
+            source: "stdout",
+            message: "from stdout",
+        });
+        const last = service.logs("hello").entries.at(-1);
+        expect(last).toMatchObject({ source: "stdout", message: "from stdout" });
+        expect(fromHost.at(-1)).toMatchObject({
+            type: "log",
+            handle: "hello",
+            source: "stdout",
+            message: "from stdout",
+        });
+    });
+
+    it("masks non-empty secret config values in the buffer and main log", async () => {
+        const fields = [
+            {
+                key: "greeting",
+                label: "Greeting",
+                kind: "text",
+                default: "Hello",
+                required: true,
+            },
+            {
+                key: "token",
+                label: "Token",
+                kind: "secret",
+                default: "initial-secret",
+                required: false,
+            },
+        ];
+        await service.install({ path: writeSource(root, { configFields: fields }) });
+        await service.setConfig("hello", { greeting: "Hi", token: "top-secret-value" });
+        vi.mocked(log.info).mockClear();
+        vi.mocked(log.warn).mockClear();
+        vi.mocked(log.error).mockClear();
+        vi.mocked(log.debug).mockClear();
+
+        service.recordLog(
+            "hello",
+            "info",
+            "direct top-secret-value and again top-secret-value",
+            "plugin",
+        );
+        service.recordLog("hello", "error", "stderr says top-secret-value", "stderr");
+        service.recordLog("hello", "debug", "host top-secret-value", "host");
+
+        const snapshot = service.logs("hello");
+        expect(snapshot.entries.slice(-3).map((entry) => entry.message)).toEqual([
+            "direct [redacted] and again [redacted]",
+            "stderr says [redacted]",
+            "host [redacted]",
+        ]);
+        const allLogged = JSON.stringify([
+            ...vi.mocked(log.info).mock.calls,
+            ...vi.mocked(log.warn).mock.calls,
+            ...vi.mocked(log.error).mock.calls,
+            ...vi.mocked(log.debug).mock.calls,
+        ]);
+        expect(allLogged).not.toContain("top-secret-value");
+        expect(allLogged).toContain("[plugin:hello] direct [redacted] and again [redacted]");
+    });
+
+    it("rejects unknown, invalid and removed handles for logs", async () => {
+        await service.install({ path: writeSource(root) });
+        expect(() => service.logs("missing")).toThrow("not installed");
+        expect(() => service.logs("Bad Handle")).toThrow("Invalid plugin handle");
+        service.recordLog("hello", "info", "kept");
+        await service.remove("hello");
+        expect(() => service.logs("hello")).toThrow("not installed");
+        await service.install({ path: writeSource(root) });
+        const snapshot = service.logs("hello");
+        expect(snapshot.entries.map((entry) => entry.message)).toEqual(["installed version 1.0.0"]);
+        expect(snapshot.dropped).toBe(0);
+    });
+
+    it("keeps logs for stopped and failed plugins", async () => {
+        await service.install({ path: writeSource(root) });
+        service.recordLog("hello", "info", "before stop");
+        await service.setEnabled("hello", false);
+
+        expect(service.logs("hello").entries.map((entry) => entry.message)).toEqual([
+            "installed version 1.0.0",
+            "before stop",
+        ]);
+
+        host.statuses.set("hello", "failed");
+        host.errors.set("hello", "boom");
+        service.recordLog("hello", "error", "after fail", "plugin");
+        const snapshot = service.logs("hello");
+        expect(snapshot.entries.at(-1)).toMatchObject({
+            level: "error",
+            source: "plugin",
+            message: "after fail",
+        });
+    });
+
+    it("keeps history when replacing an installed handle", async () => {
+        await service.install({ path: writeSource(root) });
+        service.recordLog("hello", "info", "old copy");
+        await service.install({
+            path: writeSource(root, { version: "2.0.0" }),
+            replace: true,
+        });
+
+        const messages = service.logs("hello").entries.map((entry) => entry.message);
+        expect(messages).toContain("old copy");
+        expect(messages).toContain("replaced version 2.0.0");
+    });
+
+    it("routes service diagnostics through the sink", async () => {
+        await service.install({ path: writeSource(root) });
+        await service.setConfig("hello", { greeting: "Hi" });
+        const entries = service.logs("hello").entries;
+        expect(entries.map((entry) => entry.message)).toEqual(
+            expect.arrayContaining(["installed version 1.0.0", "config saved"]),
+        );
+        expect(entries.find((entry) => entry.message === "config saved")?.source).toBe("host");
+        expect(JSON.stringify(entries)).not.toContain("Hi");
     });
 
     it("finds local pages that run a plugin command", async () => {

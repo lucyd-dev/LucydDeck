@@ -86,6 +86,7 @@ const samples: Record<IpcChannel, Sample> = {
         args: ["hello", "greet"],
         payload: { handle: "hello", command: "greet" },
     },
+    "plugins:logs": { args: ["hello"], payload: { handle: "hello" } },
     "updater:state": { args: [], payload: undefined },
     "updater:check": { args: [], payload: undefined },
     "firmware:getState": { args: [], payload: undefined },

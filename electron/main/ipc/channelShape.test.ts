@@ -92,6 +92,19 @@ const INSPECT = {
     iconDataUrl: null,
 };
 const PLUGIN_CONFIG = { handle: "hello", fields: [], values: { greeting: "Hi" } };
+const PLUGIN_LOGS = {
+    handle: "hello",
+    entries: [
+        {
+            seq: 1,
+            timestamp: 1000,
+            level: "info" as const,
+            source: "plugin" as const,
+            message: "Hello",
+        },
+    ],
+    dropped: 0,
+};
 const FIRMWARE_STATE = { ...idleFirmwareState(), installedVersion: "0.4.0" };
 
 function fakeServices() {
@@ -152,6 +165,7 @@ function fakeServices() {
         remove: vi.fn(async () => undefined),
         getConfig: vi.fn(() => PLUGIN_CONFIG),
         setConfig: vi.fn(async () => PLUGIN_CONFIG),
+        logs: vi.fn(() => PLUGIN_LOGS),
         invoke: vi.fn(async () => undefined),
     };
     const commands = { invoke: vi.fn(async () => undefined) };
@@ -469,6 +483,12 @@ function channelCases(parts: ReturnType<typeof fakeServices>): Record<SuccessCha
             data: undefined,
             spy: commands.invoke,
             args: ["hello", "greet"],
+        },
+        [channels.plugins.logs]: {
+            payload: { handle: "hello" },
+            data: PLUGIN_LOGS,
+            spy: plugins.logs,
+            args: ["hello"],
         },
         [channels.firmware.getState]: {
             payload: undefined,

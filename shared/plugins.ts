@@ -10,6 +10,14 @@
 /** Only API version this build understands. A newer manifest is refused. */
 export const PLUGIN_API_VERSION = 1;
 
+/** In-memory log ring size per plugin. */
+export const PLUGIN_LOG_MAX_ENTRIES = 500;
+
+/** Maximum characters of one masked log line, truncation suffix included. */
+export const PLUGIN_LOG_MAX_LINE_LENGTH = 2000;
+
+export const PLUGIN_LOG_TRUNCATED_SUFFIX = "… (truncated)";
+
 /** Handle and command grammar: 2 to 32 characters, starting with a letter. */
 export const PLUGIN_HANDLE_PATTERN = /^[a-z][a-z0-9_-]{1,31}$/;
 

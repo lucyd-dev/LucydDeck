@@ -17,6 +17,8 @@ describe("shared/ipc contract", () => {
         }
         expect(channelMap.firmware.getState.name).toBe("firmware:getState");
         expect(channelMap.firmware.getState.clientMethod).toBe("state");
+        expect(channelMap.plugins.logs.name).toBe("plugins:logs");
+        expect(channelMap.plugins.logs.request("hello")).toEqual({ handle: "hello" });
     });
 
     it("keeps request builders producing the documented wire payloads", () => {
