@@ -22,7 +22,7 @@ Closing the window used to destroy it and quit the app on Linux and Windows. Tha
 - `electron/main/desktop/startup.ts` parses `--hidden` and acquires the single-instance lock.
 - `electron/main/desktop/desktopAssets.ts` owns the one public/resources path rule; `appIcon.ts` selects `icon.ico` on Windows or `icon.png` otherwise, and `trayIcon.ts` resolves `tray.png`. `WindowController` forwards the app icon path to the `BrowserWindow` factory.
 - `electron/main.ts` stays the composition root wiring services, ports and Electron events.
-- `public/tray.png` is a dedicated 32×32 tray icon derived from the app icon; `config/electron-builder.json` ships `tray.png`, `icon.png` and `icon.ico` in `extraResources` to `resources/`. Development reads the same files from `public/`, so replacing a logo only swaps those assets and keeps the generic resolvers.
+- `public/icon.png` is the 512×512 RGBA app icon (vector source in `public/icon.svg`), `public/icon.ico` its multi-size Windows icon (16–256 px), `public/tray.png` a dedicated 32×32 RGBA tray icon derived from it, and `public/favicon.ico` the 16/32/48 px favicon; the renderer's favicon in `index.html` points at `/icon.png`. `config/electron-builder.json` ships `tray.png`, `icon.png` and `icon.ico` in `extraResources` to `resources/`. Development reads the same files from `public/`, so replacing a logo only swaps those assets and keeps the generic resolvers.
 
 ## Consequences
 

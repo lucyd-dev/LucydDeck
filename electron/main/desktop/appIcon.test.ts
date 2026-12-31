@@ -6,6 +6,33 @@ import { resolveDesktopAssetPath } from "./desktopAssets";
 
 const root = path.resolve(__dirname, "../../..");
 
+function pngHeader(file: string): { width: number; height: number; colorType: number } {
+    const bytes = fs.readFileSync(file);
+    expect(bytes.subarray(0, 8)).toEqual(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+    return {
+        width: bytes.readUInt32BE(16),
+        height: bytes.readUInt32BE(20),
+        colorType: bytes.readUInt8(25),
+    };
+}
+
+function icoSizes(file: string): number[] {
+    const bytes = fs.readFileSync(file);
+    expect(bytes.readUInt16LE(0)).toBe(0);
+    expect(bytes.readUInt16LE(2)).toBe(1);
+    const count = bytes.readUInt16LE(4);
+    expect(count).toBeGreaterThan(0);
+    const sizes: number[] = [];
+    for (let i = 0; i < count; i++) {
+        const entry = 6 + i * 16;
+        expect(bytes.readUInt32LE(entry + 8)).toBeGreaterThan(0);
+        const width = bytes.readUInt8(entry) || 256;
+        expect(bytes.readUInt8(entry + 1) || 256).toBe(width);
+        sizes.push(width);
+    }
+    return sizes.sort((a, b) => a - b);
+}
+
 describe("app icon resolution", () => {
     it("picks the platform file name", () => {
         expect(appIconFileName("win32")).toBe(APP_ICON_ICO);
@@ -82,5 +109,17 @@ describe("app icon resolution", () => {
                 to: file,
             });
         }
+    });
+
+    it("ships the 512px RGBA app icon, multi-size Windows icon and favicon", () => {
+        expect(pngHeader(path.join(root, "public", APP_ICON_PNG))).toEqual({
+            width: 512,
+            height: 512,
+            colorType: 6,
+        });
+        expect(icoSizes(path.join(root, "public", APP_ICON_ICO))).toEqual([
+            16, 24, 32, 48, 64, 128, 256,
+        ]);
+        expect(icoSizes(path.join(root, "public", "favicon.ico"))).toEqual([16, 32, 48]);
     });
 });

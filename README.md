@@ -1,4 +1,4 @@
-# LucydDeck
+# <img src="public/icon.png" width="24" alt="LucydDeck Icon"> LucydDeck
 
 [![CI](https://github.com/lucyd-dev/LucydDeck/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/lucyd-dev/LucydDeck/actions/workflows/ci.yml)
 
