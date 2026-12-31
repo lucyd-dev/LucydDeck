@@ -2,7 +2,7 @@
 
 Use this for a host or UI change that must be seen on the real deck. It runs the app against an isolated data directory, so the user's library is untouched.
 
-The serial and flashing setup is in [docs/wsl-usb.md](../wsl-usb.md). The deck's native USB port is `303a:1001`. The CH343 UART is `1a86` on a separate port. Stop any UART reader before flashing.
+The serial and flashing setup is in [docs/wsl-usb.md](../wsl-usb.md). The tray, background, autostart and single-instance pass is in [tray-test.md](tray-test.md). The deck's native USB port is `303a:1001`. The CH343 UART is `1a86` on a separate port. Stop any UART reader before flashing.
 
 ## 1. Start from the main checkout's Electron binary
 
@@ -15,17 +15,19 @@ ELECTRON="$MAIN/node_modules/electron/dist/electron"
 [ -x "$ELECTRON" ] || ELECTRON="$APP/node_modules/electron/dist/electron"
 
 D=/tmp/opencode/deck-test
-rm -rf "$D"
-mkdir -p "$D"
+X=/tmp/opencode/deck-test-xdg
+rm -rf "$D" "$X"
+mkdir -p "$D" "$X"
 cp -a "$HOME/.config/LucydDeck/profiles" "$D/profiles"
 cp -a "$HOME/.config/LucydDeck/icons" "$D/icons"
 cp "$HOME/.config/LucydDeck/settings.json" "$D/settings.json"
 
 cd "$APP"
-LUCYD_DECK_DATA_DIR="$D" "$ELECTRON" --no-sandbox --remote-debugging-port=9224 .
+XDG_CONFIG_HOME="$X" LUCYD_DECK_DATA_DIR="$D" \
+  "$ELECTRON" --no-sandbox --remote-debugging-port=9224 .
 ```
 
-The copied `profiles` and `icons` are deliberate. A sync with removals would otherwise delete every deck profile and icon missing from an empty local library.
+The copied `profiles` and `icons` are deliberate. A sync with removals would otherwise delete every deck profile and icon missing from an empty local library. Keep `XDG_CONFIG_HOME="$X"` too: the autostart guard skips real `.desktop`/login-item writes for this unpackaged, isolated run, and an explicit autostart check needs the opt-in described in [tray-test.md](tray-test.md).
 
 ## 2. Drive the renderer over CDP
 

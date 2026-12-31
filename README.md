@@ -1,4 +1,4 @@
-# LucydDeck
+# <img src="public/icon.png" width="24" alt="LucydDeck Icon"> LucydDeck
 
 [![CI](https://github.com/lucyd-dev/LucydDeck/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/lucyd-dev/LucydDeck/actions/workflows/ci.yml)
 
@@ -73,6 +73,7 @@ The app checks for the latest stable firmware release when it starts and on **Ch
 - **Page Management:** Organize keys across multiple pages in each profile. Name a page inline in the sidebar (up to 40 characters), duplicate it into the next free page id, and switch or delete pages; unnamed pages keep their `Page N` label.
 - **Plugins:** Install, configure and test host-side plugins in the Plugins view, and read each plugin's messages and errors in its in-app Logs view. Start with [Build your first plugin](docs/plugin-development.md); the full reference is [docs/plugin-api.md](docs/plugin-api.md).
 - **Device Management:** Compare profiles, pages and icons with the deck, review and sync pending changes, and delete local and deck copies together. Firmware versions and in-app updates from the latest stable release live in Device → Firmware; a local firmware image for development lives in Settings → Advanced.
+- **Tray and startup:** Closing the window keeps LucydDeck running in the tray so the deck, plugins and any transfer keep working; reopen it from the tray icon. It can start when you sign in, on by default, opening in the tray; turn that off under Settings → General.
 
 ### Firmware & Hardware
 

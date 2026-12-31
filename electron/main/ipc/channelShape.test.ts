@@ -69,6 +69,7 @@ const SETTINGS: SettingsSnapshot = {
     version: "1.2.3",
     repository: "https://github.com/lucyd-dev/LucydDeck",
     license: "MIT",
+    trayAvailable: true,
 };
 const PLUGIN: PluginMeta = {
     handle: "hello",
@@ -147,7 +148,7 @@ function fakeServices() {
     };
     const settings = {
         get: vi.fn(() => SETTINGS),
-        set: vi.fn(() => SETTINGS),
+        set: vi.fn(async () => SETTINGS),
         revealDataFolder: vi.fn(async () => undefined),
         openLogsFolder: vi.fn(async () => undefined),
     };

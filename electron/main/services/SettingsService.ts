@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import log from "electron-log/main";
 import type { SettingsSnapshot } from "@shared/ipc";
 import type { AppSettings } from "@shared/settings";
 import type { StorageService } from "./StorageService";
@@ -12,6 +13,10 @@ export interface SettingsServiceOptions {
     version: () => string;
     /** Opens a folder in the OS file browser; resolves with an error string or "". */
     openPath: (folder: string) => Promise<string>;
+    /** Applies the OS sign-in registration; may reject to roll the setting back. */
+    autostart: { setEnabled(enabled: boolean): void | Promise<void> };
+    /** Whether the main process created a tray icon for this session. */
+    trayAvailable: () => boolean;
 }
 
 /**
@@ -23,11 +28,15 @@ export class SettingsService {
     private readonly storage: SettingsServiceOptions["storage"];
     private readonly version: () => string;
     private readonly openPath: (folder: string) => Promise<string>;
+    private readonly autostart: SettingsServiceOptions["autostart"];
+    private readonly trayAvailable: () => boolean;
 
     constructor(options: SettingsServiceOptions) {
         this.storage = options.storage;
         this.version = options.version;
         this.openPath = options.openPath;
+        this.autostart = options.autostart;
+        this.trayAvailable = options.trayAvailable;
     }
 
     get(): SettingsSnapshot {
@@ -38,11 +47,41 @@ export class SettingsService {
             version: this.version(),
             repository: REPOSITORY_URL,
             license: APP_LICENSE,
+            trayAvailable: this.trayAvailable(),
         };
     }
 
-    set(patch: Partial<AppSettings>): SettingsSnapshot {
-        this.storage.setAppSettings(patch);
+    /**
+     * Persist a partial settings update. A sign-in toggle applies to the OS
+     * first: if registration fails, the setting is not persisted, so the
+     * stored preference and the OS never disagree.
+     */
+    async set(patch: Partial<AppSettings>): Promise<SettingsSnapshot> {
+        const previous = this.storage.getAppSettings();
+        const launchRequested =
+            Object.prototype.hasOwnProperty.call(patch, "launchAtLogin") &&
+            typeof patch.launchAtLogin === "boolean"
+                ? patch.launchAtLogin
+                : null;
+        if (launchRequested !== null) {
+            await this.autostart.setEnabled(launchRequested);
+        }
+        try {
+            this.storage.setAppSettings(patch);
+        } catch (error) {
+            if (launchRequested !== null && launchRequested !== previous.launchAtLogin) {
+                try {
+                    await this.autostart.setEnabled(previous.launchAtLogin);
+                } catch (rollbackError) {
+                    log.warn(
+                        `[settings] could not roll back the sign-in setting: ${String(
+                            rollbackError,
+                        )}`,
+                    );
+                }
+            }
+            throw error;
+        }
         return this.get();
     }
 

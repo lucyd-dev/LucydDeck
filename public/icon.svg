@@ -1,0 +1,32 @@
+<svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g clip-path="url(#clip0_1008_2)">
+<rect width="512" height="512" rx="80" fill="#1D1B20"/>
+<use xlink:href="#stroke0_1008_2" fill="#181818"/>
+<use xlink:href="#stroke0_1008_2" fill="url(#paint0_radial_1008_2)"/>
+<rect x="112" y="170" width="46.4" height="48" rx="12" fill="#ECECEC"/>
+<rect x="172.4" y="170" width="46.4" height="48" rx="12" fill="#ECECEC"/>
+<rect x="232.8" y="170" width="46.4" height="48" rx="12" fill="#ECECEC"/>
+<rect x="293.2" y="170" width="46.4" height="48" rx="12" fill="#ECECEC"/>
+<rect x="353.6" y="170" width="46.4" height="48" rx="12" fill="#ECECEC"/>
+<rect x="112" y="232" width="46.4" height="48" rx="12" fill="#ECECEC"/>
+<rect x="172.4" y="232" width="46.4" height="48" rx="12" fill="#ECECEC"/>
+<rect x="232.8" y="232" width="46.4" height="48" rx="12" fill="#ECECEC"/>
+<rect x="293.2" y="232" width="46.4" height="48" rx="12" fill="#ECECEC"/>
+<rect x="353.6" y="232" width="46.4" height="48" rx="12" fill="#ECECEC"/>
+<rect x="112" y="294" width="46.4" height="48" rx="12" fill="#ECECEC"/>
+<rect x="172.4" y="294" width="46.4" height="48" rx="12" fill="#ECECEC"/>
+<rect x="232.8" y="294" width="46.4" height="48" rx="12" fill="#ECECEC"/>
+<rect x="293.2" y="294" width="46.4" height="48" rx="12" fill="#ECECEC"/>
+<rect x="353.6" y="294" width="46.4" height="48" rx="12" fill="#ECECEC"/>
+</g>
+<defs>
+<radialGradient id="paint0_radial_1008_2" cx="0" cy="0" r="1" gradientTransform="matrix(-426.095 -510.208 453.095 -479.804 472 509.679)" gradientUnits="userSpaceOnUse">
+<stop stop-color="#DB2777"/>
+<stop offset="1" stop-color="#7C6CF0"/>
+</radialGradient>
+<clipPath id="clip0_1008_2">
+<rect width="512" height="512" fill="white"/>
+</clipPath>
+<path id="stroke0_1008_2" d="M236 18.1313C248.376 10.9861 263.624 10.9861 276 18.1313L452 119.745C464.376 126.89 472 140.096 472 154.386V357.614C472 371.904 464.376 385.109 452 392.254L276 493.869C263.624 501.014 248.376 501.014 236 493.869L59.999 392.254C47.6233 385.109 39.999 371.904 39.999 357.614V154.386C39.999 140.096 47.623 126.89 59.999 119.745L236 18.1313ZM270 74.2964C261.337 69.2947 250.663 69.2947 242 74.2964L105.641 153.024C96.9774 158.026 91.6406 167.27 91.6406 177.273V334.727C91.6406 344.73 96.9766 353.974 105.64 358.976L242 437.704C250.663 442.705 261.337 442.705 270 437.704L406.359 358.976C415.023 353.974 420.359 344.73 420.359 334.727V177.273C420.359 167.27 415.023 158.026 406.359 153.024L270 74.2964Z"/>
+</defs>
+</svg>

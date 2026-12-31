@@ -18,6 +18,15 @@ describe("shared/settings", () => {
         expect(sanitizeAppSettings({ theme: "neon", accent: "gold", window: "wide" })).toEqual(
             DEFAULT_APP_SETTINGS,
         );
+        expect(sanitizeAppSettings({ launchAtLogin: "yes" })).toEqual(DEFAULT_APP_SETTINGS);
+    });
+
+    it("defaults start at sign-in to on and accepts only booleans", () => {
+        expect(DEFAULT_APP_SETTINGS.launchAtLogin).toBe(true);
+        expect(sanitizeAppSettings({}).launchAtLogin).toBe(true);
+        expect(sanitizeAppSettings({ launchAtLogin: false }).launchAtLogin).toBe(false);
+        expect(sanitizeAppSettings({ launchAtLogin: 0 }).launchAtLogin).toBe(true);
+        expect("closeToTray" in DEFAULT_APP_SETTINGS).toBe(false);
     });
 
     it("keeps valid values and clamps the window size", () => {
@@ -26,11 +35,13 @@ describe("shared/settings", () => {
                 theme: "light",
                 accent: "blue",
                 window: { width: 100, height: 99999, maximized: true },
+                launchAtLogin: false,
             }),
         ).toEqual({
             theme: "light",
             accent: "blue",
             window: { width: WINDOW_MIN_WIDTH, height: 4320, maximized: true },
+            launchAtLogin: false,
         });
         expect(sanitizeAppSettings({ window: { height: 1 } }).window.height).toBe(
             WINDOW_MIN_HEIGHT,
@@ -52,6 +63,8 @@ describe("shared/settings", () => {
             accent: "green",
         });
         expect(mergeAppSettings(current, {})).toEqual(current);
+        expect(mergeAppSettings(current, { launchAtLogin: false }).launchAtLogin).toBe(false);
+        expect(mergeAppSettings(current, { theme: "light" }).launchAtLogin).toBe(true);
     });
 
     it("resolves the system theme against the OS preference", () => {

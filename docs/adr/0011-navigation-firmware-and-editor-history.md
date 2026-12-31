@@ -6,6 +6,8 @@ Firmware information, the release update and the current deck firmware live in t
 
 Pages keep their stored IDs when keys or pages are rearranged; sorting never renumbers a page. The editor supports dragging icons onto keys and dragging a key onto another key. Dragging a key onto an occupied key asks whether to Swap or Cancel and never replaces content silently. Copy, paste and duplicate act on keys; undo and redo cover every change to the open page's document, keep up to 100 entries per page, survive page switches, and never undo device actions. The save state is shown in the editor toolbar so closing the inspector does not hide whether the page is saved.
 
+ADR-0019 extends the Settings list with a General section before Appearance (window and startup); the existing section criteria and linkable section queries stay the same.
+
 ## Consequences
 
 - Page labels remain the one-based "Page N" display of stable page IDs; sorting or drag-and-drop does not renumber or migrate references.
