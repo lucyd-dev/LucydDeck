@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.5.0](https://github.com/lucyd-dev/LucydDeck/compare/lucyddeck-v0.4.0...lucyddeck-v0.5.0) (2027-01-01)
+
+
+### Features
+
+* **desktop:** add tray, background operation and autostart ([#72](https://github.com/lucyd-dev/LucydDeck/issues/72)) ([cc5a24e](https://github.com/lucyd-dev/LucydDeck/commit/cc5a24ee173a0c34a4ae43504d3753f7e23c09f0))
+* **scripts:** add reliable deck flash helper ([#76](https://github.com/lucyd-dev/LucydDeck/issues/76)) ([6dd5f94](https://github.com/lucyd-dev/LucydDeck/commit/6dd5f940bf7e369da65d37f353d6b07e6e6ae70c))
+
+
+### Bug Fixes
+
+* **flash:** stop blocking on serial writes and retry connect ([#75](https://github.com/lucyd-dev/LucydDeck/issues/75)) ([bae0d0c](https://github.com/lucyd-dev/LucydDeck/commit/bae0d0ce4bd927b886fa9de7a21e8a9ca31a29f7))
+* **sidebar:** keep page names readable in page cards ([#74](https://github.com/lucyd-dev/LucydDeck/issues/74)) ([19f6d4d](https://github.com/lucyd-dev/LucydDeck/commit/19f6d4d0e8d1f664204427d6b61383f3fa75c482))
+
 ## [0.4.0](https://github.com/lucyd-dev/LucydDeck/compare/lucyddeck-v0.3.0...lucyddeck-v0.4.0) (2026-12-31)
 
 
